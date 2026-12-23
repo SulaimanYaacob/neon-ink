@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+.blob/
+*.log
+.DS_Store
+Thumbs.db
+feedback.txt
+pnpm-lock.yaml

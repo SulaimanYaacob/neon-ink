@@ -1,0 +1,90 @@
+{
+  "name": "NEON INK",
+  "version": "1.0.0",
+  "created": "2026-12-23",
+  "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and two open-source (SIL OFL) font families bundled by Vite.",
+  "assets": [
+    {
+      "id": "art-character-rigs",
+      "kind": "code-generated",
+      "description": "All character and enemy rig part textures, drawn with Canvas 2D at boot: Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher, The Curator, plus shadow texture.",
+      "source": "src/game/rigs.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "art-backgrounds",
+      "kind": "code-generated",
+      "description": "Six 1280x720 district backdrops (drained + lit for Lantern Market, Arcade Alley, Rooftop Marquee), baked with Canvas 2D at boot.",
+      "source": "src/game/backgrounds.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "art-pose-animation",
+      "kind": "code-generated",
+      "description": "Procedural keyframe poses, body tilt and squash/stretch for every rig (idle, walk, attacks, dash, jump, dive kick, hurt, launch, getup, KO, boss moves).",
+      "source": "src/game/pose.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "vfx",
+      "kind": "code-generated",
+      "description": "Runtime Graphics-based effects: rain, telegraphs, timed-blast markers, paint zones, shockwave rings, slashes, sparks, floating damage text, screen flashes, camera shake.",
+      "source": "src/game/GameScene.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "audio-sfx",
+      "kind": "code-generated",
+      "description": "All 50+ sound effects are synthesized at runtime with the Web Audio API (oscillator + filtered noise patches).",
+      "source": "src/core/audio.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "audio-music",
+      "kind": "code-generated",
+      "description": "Two original procedural music loops (stage: 108 BPM Am-F-C-G synthwave; boss: 132 BPM Dm-Bb-F-C) sequenced in real time with the Web Audio API.",
+      "source": "src/core/audio.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "ui",
+      "kind": "code-generated",
+      "description": "DOM/CSS interface: title, style select, intro comic panels, map, HUD, reward cards, shop, refuge, pause, results, hideout, controls & options.",
+      "source": "src/app.ts, src/styles.css, index.html",
+      "license": "Original project code"
+    },
+    {
+      "id": "font-bungee",
+      "kind": "open-source-font",
+      "package": "@fontsource/bungee@5.3.1",
+      "family": "Bungee",
+      "license": "SIL Open Font License 1.1",
+      "files": [
+        "node_modules/@fontsource/bungee/LICENSE",
+        "node_modules/@fontsource/bungee/latin-400.css"
+      ]
+    },
+    {
+      "id": "font-rajdhani",
+      "kind": "open-source-font",
+      "package": "@fontsource/rajdhani@5.3.1",
+      "family": "Rajdhani (500, 600, 700)",
+      "license": "SIL Open Font License 1.1",
+      "files": [
+        "node_modules/@fontsource/rajdhani/LICENSE",
+        "node_modules/@fontsource/rajdhani/latin-500.css",
+        "node_modules/@fontsource/rajdhani/latin-600.css",
+        "node_modules/@fontsource/rajdhani/latin-700.css"
+      ]
+    },
+    {
+      "id": "engine-phaser",
+      "kind": "dependency",
+      "package": "phaser@4.3.0",
+      "license": "MIT",
+      "files": [
+        "node_modules/phaser/LICENSE.md"
+      ]
+    }
+  ]
+}

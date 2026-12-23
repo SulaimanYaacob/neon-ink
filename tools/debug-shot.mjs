@@ -1,0 +1,17 @@
+import { chromium } from '@playwright/test';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+page.on('console', m => { if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 200)); });
+page.on('pageerror', e => console.log('PAGEERROR', e.message));
+await page.goto('http://127.0.0.1:5173/?test=1');
+await page.waitForFunction(() => window.__NEONINK__?.getState().ready === true);
+await page.waitForTimeout(500);
+await page.evaluate(() => window.__NEONINK__.unlockAll());
+await page.waitForTimeout(3200);
+console.log('state1', await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, fps: s.avgFps, toasts: document.querySelectorAll('.toast').length }; }));
+await page.screenshot({ path: 'test-results/shots/t3.png', timeout: 8000 }).then(() => console.log('title2 shot ok')).catch(e => console.log('title2 shot ERR', e.message.slice(0, 200)));
+await page.evaluate(() => window.__NEONINK__.startRun({ seed: 'QA-SEED', style: 'street', skipIntro: true }));
+await page.waitForTimeout(400);
+console.log('state2', await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, fps: s.avgFps, toasts: document.querySelectorAll('.toast').length, html: document.querySelector('#ui-root').innerHTML.length }; }));
+await page.screenshot({ path: 'test-results/shots/t4.png', timeout: 8000 }).then(() => console.log('map2 shot ok')).catch(e => console.log('map2 shot ERR', e.message.slice(0, 200)));
+await browser.close();

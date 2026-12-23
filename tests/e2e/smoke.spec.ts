@@ -1,0 +1,131 @@
+import { test, expect } from '@playwright/test';
+import { openGame, getState, startDebugRun, enterFirstCombat, waitForScreen, frames } from './helpers';
+
+test.describe('Smoke & UI shell', () => {
+  test('boots to the title, opens menus, and produces no console errors', async ({ page }) => {
+    const errors = await openGame(page);
+    await expect(page.locator('.logo')).toContainText('NEON');
+    await expect(page.locator('[data-act="open-style"]')).toBeVisible();
+    await expect(page.locator('.title-kicker')).toContainText("ROGUELIKE BEAT 'EM UP");
+
+    // How to Play overlay opens and closes (button + backdrop + Escape)
+    await page.locator('[data-act="open-howto"]').click();
+    await expect(page.locator('.overlay')).toBeVisible();
+    await expect(page.locator('.overlay')).toContainText('HOW TO PLAY');
+    await page.locator('[data-act="close-howto"]').click();
+    await expect(page.locator('.overlay')).toHaveCount(0);
+    await page.locator('[data-act="open-howto"]').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.overlay')).toHaveCount(0);
+
+    // Hideout
+    await page.locator('[data-act="open-hideout"]').click();
+    await expect(page.locator('.screen-title')).toContainText('INK MARKS');
+    await expect(page.locator('.unlock-card')).toHaveCount(8);
+    await page.locator('[data-act="go-title"]').click();
+    await expect(page.locator('.logo')).toBeVisible();
+
+    // Settings
+    await page.locator('[data-act="open-settings-title"]').click();
+    await expect(page.locator('.screen-title')).toContainText('CONTROLS');
+    await page.locator('[data-act="settings-back"]').click();
+    await expect(page.locator('.logo')).toBeVisible();
+
+    const st = await getState(page);
+    expect(st.screen).toBe('title');
+    expect(st.errors).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => (window as any).__NEONINK_GAME__.renderer.type)).toBe(1); // Canvas fallback in software WebGL
+  });
+
+  test('new run flow: style select → intro comic → map → combat → tag reward → save & continue', async ({ page }) => {
+    const errors = await openGame(page);
+    await page.locator('[data-act="open-style"]').click();
+    await expect(page.locator('.style-card')).toHaveCount(3);
+    // Fresh profile: Flow and Ink are locked, Street is selected.
+    await expect(page.locator('.style-card[data-style="flow"]')).toBeDisabled();
+    await expect(page.locator('.style-card[data-style="ink"]')).toBeDisabled();
+    await expect(page.locator('.style-card[data-style="street"]')).toHaveClass(/is-selected/);
+    // Seed input sanitizes characters and uppercases.
+    await page.locator('#seed-input').fill('qa-flow-one!');
+    await expect(page.locator('#seed-input')).toHaveValue('QA-FLOW-ONE');
+    await page.locator('[data-act="begin-run"]').click();
+
+    // Intro comic appears once
+    await expect(page.locator('.comic-panel')).toHaveCount(3);
+    await expect(page.locator('.comic-grid')).toContainText('RIN');
+    await expect(page.locator('.comic-grid')).toContainText('CURATOR');
+    await page.locator('[data-act="intro-done"]').click();
+    await waitForScreen(page, 'map');
+    let st = await getState(page);
+    expect(st.run.seed).toBe('QA-FLOW-ONE');
+    expect(st.run.style).toBe('street');
+    expect(st.run.hp).toBe(100);
+    expect(st.run.nextStep).toBe(0);
+    await expect(page.locator('.map-node.is-available')).toHaveCount(1);
+
+    // Enter first room and let the heuristic bot play it via real InputFrames.
+    await page.locator('.map-node.is-available').first().click();
+    await waitForScreen(page, 'combat');
+    await expect(page.locator('#hud')).not.toHaveClass(/is-hidden/);
+    await expect(page.locator('#hud-banner')).toContainText(/WAVE 1|THE CURATOR/);
+    st = await getState(page);
+    expect(st.sim).not.toBeNull();
+    const res = await page.evaluate(() => (window as any).__NEONINK__.autoPlayCombat(60000));
+    expect(res.ended).toBe(true);
+    expect(res.victory).toBe(true);
+
+    // Reward screen: three tag cards; reroll once, then choose one.
+    await waitForScreen(page, 'reward');
+    await expect(page.locator('.reward-grid .tag-card')).toHaveCount(3);
+    st = await getState(page);
+    expect(st.run.rerolls).toBe(1);
+    await expect(page.locator('[data-act="reroll-reward"]')).toBeEnabled();
+    await page.locator('[data-act="reroll-reward"]').click();
+    await expect(page.locator('.reward-grid .tag-card')).toHaveCount(3);
+    st = await getState(page);
+    expect(st.run.rerolls).toBe(0);
+    await expect(page.locator('[data-act="reroll-reward"]')).toBeDisabled();
+    const tagId = await page.locator('.reward-grid .tag-card').first().getAttribute('data-tag');
+    expect(tagId).toBeTruthy();
+    await page.locator('.reward-grid .tag-card').first().click();
+    await waitForScreen(page, 'map');
+    st = await getState(page);
+    expect(st.run.nextStep).toBe(1);
+    expect(st.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.tag-pill')).not.toHaveCount(0);
+
+    // Saved at map screen; reload and Continue Run restores seed, step and tags.
+    await page.reload();
+    await page.waitForFunction(() => (window as any).__NEONINK__?.getState().ready === true);
+    await expect(page.locator('[data-act="continue-run"]')).toBeVisible();
+    await page.locator('[data-act="continue-run"]').click();
+    await waitForScreen(page, 'map');
+    st = await getState(page);
+    expect(st.run.seed).toBe('QA-FLOW-ONE');
+    expect(st.run.nextStep).toBe(1);
+    expect(st.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
+    expect(st.errors).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('continue hides when there is no saved run, and map nodes expose structure', async ({ page }) => {
+    await openGame(page);
+    await expect(page.locator('[data-act="continue-run"]')).toHaveCount(0);
+    await startDebugRun(page, { seed: 'MAP-UI-TEST' });
+    // 6 regular steps with 1-2 nodes each + boss. D1: 1 + 2 = 3 nodes, D2: 2 + 2 = 4, D3: 2 + 2 = 4 + boss.
+    await expect(page.locator('.district-col')).toHaveCount(3);
+    await expect(page.locator('.map-node')).toHaveCount(12);
+    await expect(page.locator('.map-node.is-available')).toHaveCount(1);
+    await expect(page.locator('.map-node.is-future').first()).toBeDisabled();
+    await expect(page.locator('.map-node.node--boss')).toHaveClass(/is-future/);
+    // Available node is the opening skirmish
+    const firstId = await page.locator('.map-node.is-available').first().getAttribute('data-node');
+    expect(firstId).toBe('s0-skirmish');
+    // Abandon requires two clicks
+    await page.locator('[data-act="abandon-run"]').click();
+    await expect(page.locator('[data-act="abandon-run"]')).toContainText('Confirm Abandon');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-act="abandon-run"]')).toContainText('Abandon Run');
+  });
+});

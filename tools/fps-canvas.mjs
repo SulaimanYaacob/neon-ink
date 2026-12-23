@@ -1,0 +1,10 @@
+﻿import { chromium } from '@playwright/test';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await page.addInitScript(() => { window.FORCE_CANVAS = true; });
+await page.goto('http://127.0.0.1:5173/?test=1');
+await page.waitForFunction(() => window.__NEONINK__?.getState().ready === true);
+await page.waitForTimeout(3000);
+console.log('renderer', await page.evaluate(() => window.__NEONINK_GAME__.renderer.type));
+console.log('title', await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { fps: Math.round(s.avgFps*10)/10, p95: Math.round(s.p95FrameMs*10)/10, frames: s.totalFrames, errors: s.errors }; }));
+await browser.close();

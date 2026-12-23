@@ -1,0 +1,13 @@
+﻿import { chromium } from '@playwright/test';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await page.goto('http://127.0.0.1:5173/?test=1');
+await page.waitForFunction(() => window.__NEONINK__?.getState().ready === true);
+await page.waitForTimeout(3500);
+console.log('title', await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { fps: s.avgFps, p95: s.p95FrameMs, frames: s.totalFrames }; }));
+await page.evaluate(() => { window.__NEONINK__.startRun({ seed: 'FPS-1', style: 'street', skipIntro: true }); });
+await page.waitForTimeout(300);
+await page.locator('.map-node.is-available').first().click();
+await page.waitForTimeout(4000);
+console.log('combat', await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { fps: s.avgFps, p95: s.p95FrameMs, screen: s.screen, frames: s.totalFrames, enemies: s.sim?.aliveEnemies }; }));
+await browser.close();

@@ -1,0 +1,28 @@
+{
+  "name": "neon-ink",
+  "private": true,
+  "version": "1.0.0",
+  "description": "NEON INK — a code-drawn roguelike beat 'em up",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "validate": "node tools/validate-assets.mjs"
+  },
+  "dependencies": {
+    "@fontsource/bungee": "5.3.1",
+    "@fontsource/rajdhani": "5.3.1",
+    "phaser": "4.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "latest",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,336 @@
+/** Static game data: styles, tags, unlocks, ascension, palette. */
+
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+export const FLOOR_MIN_Y = 500;
+export const FLOOR_MAX_Y = 640;
+export const ARENA_MIN_X = 62;
+export const ARENA_MAX_X = 1218;
+
+export const PALETTE = {
+  ink: 0x080812,
+  midnight: 0x0b1026,
+  indigo: 0x221a4d,
+  magenta: 0xff2e88,
+  cyan: 0x22e6ff,
+  yellow: 0xffe14a,
+  paper: 0xfff4e0,
+  violet: 0x6c4cff,
+  green: 0x63ffb0,
+  orange: 0xff8a3d,
+  red: 0xff4d5e,
+  slate: 0x3b3f5c,
+  steel: 0x8c93b8,
+  white: 0xffffff,
+} as const;
+
+export type StyleId = 'street' | 'flow' | 'ink';
+export type Archetype = 'fists' | 'flow' | 'ink' | 'grit';
+export type Rarity = 'common' | 'rare' | 'epic';
+export type TagId = string;
+
+export interface TagDef {
+  id: TagId;
+  name: string;
+  archetype: Archetype;
+  rarity: Rarity;
+  description: string;
+  stackable: boolean;
+  maxStacks: number;
+  /** Hideout unlock required before it appears in the pool. null = base pool. */
+  unlockId: string | null;
+  glyph: string;
+}
+
+export interface StyleDef {
+  id: StyleId;
+  name: string;
+  tagline: string;
+  description: string;
+  unlockId: string | null;
+  color: string;
+  glyph: string;
+}
+
+export interface UnlockDef {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  kind: 'style' | 'tag' | 'perk';
+  glyph: string;
+}
+
+export interface AscensionDef {
+  level: number;
+  name: string;
+  description: string;
+}
+
+export const STYLES: StyleDef[] = [
+  {
+    id: 'street',
+    name: 'Street',
+    tagline: 'Balanced brawler',
+    description: 'Finishers deal +15% damage. A little bit of everything.',
+    unlockId: null,
+    color: '#22e6ff',
+    glyph: 'ST',
+  },
+  {
+    id: 'flow',
+    name: 'Flow',
+    tagline: 'Fast and slippery',
+    description: 'Move speed +10%, dash cooldown −25%, max HP −10.',
+    unlockId: 'style_flow',
+    color: '#63ffb0',
+    glyph: 'FL',
+  },
+  {
+    id: 'ink',
+    name: 'Ink',
+    tagline: 'Paint-fueled special',
+    description: 'Start rooms with +25 Ink, Ink Burst radius +15% and damage +10%, melee damage −10%.',
+    unlockId: 'style_ink',
+    color: '#ff2e88',
+    glyph: 'IN',
+  },
+];
+
+export const STYLE_BY_ID: Record<StyleId, StyleDef> = Object.fromEntries(
+  STYLES.map((s) => [s.id, s]),
+) as Record<StyleId, StyleDef>;
+
+export const TAGS: TagDef[] = [
+  // ── FISTS ────────────────────────────────────────────────────────────────
+  {
+    id: 'heavy_line', name: 'Heavy Line', archetype: 'fists', rarity: 'common',
+    description: 'Finisher damage +25% per stack.', stackable: true, maxStacks: 3,
+    unlockId: null, glyph: 'HL',
+  },
+  {
+    id: 'one_two', name: 'One-Two', archetype: 'fists', rarity: 'common',
+    description: 'Jab and Cross damage +30% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: '12',
+  },
+  {
+    id: 'echo_jab', name: 'Echo Jab', archetype: 'fists', rarity: 'rare',
+    description: 'Jab fires a piercing ink wave for 50% damage.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'EJ',
+  },
+  {
+    id: 'aftershock', name: 'Aftershock', archetype: 'fists', rarity: 'epic',
+    description: 'Finisher releases a shockwave: 10 damage and strong knockback in a radius around you.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'AS',
+  },
+  {
+    id: 'stain', name: 'Stain', archetype: 'fists', rarity: 'rare',
+    description: 'Hits apply Stain: each stack deals 2 damage every 0.5s for 3s (max 5 stacks). Extra copies add +2 max stacks.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'ST',
+  },
+  {
+    id: 'ricochet_ink', name: 'Ricochet Ink', archetype: 'fists', rarity: 'rare',
+    description: 'Finisher fires a piercing ink wave for 60% damage.', stackable: false, maxStacks: 1,
+    unlockId: 'tag_ricochet_ink', glyph: 'RI',
+  },
+
+  // ── FLOW ─────────────────────────────────────────────────────────────────
+  {
+    id: 'slick_steps', name: 'Slick Steps', archetype: 'flow', rarity: 'common',
+    description: 'Dash cooldown −20% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'SS',
+  },
+  {
+    id: 'ghost_step', name: 'Ghost Step', archetype: 'flow', rarity: 'common',
+    description: 'Dash invulnerability +40 ms per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'GS',
+  },
+  {
+    id: 'splat_dash', name: 'Splat Dash', archetype: 'flow', rarity: 'rare',
+    description: 'Dash leaves an ink puddle that bursts after 0.45s for 8 damage per stack (radius 85, +15 per extra stack).', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'SD',
+  },
+  {
+    id: 'skyline', name: 'Skyline', archetype: 'flow', rarity: 'rare',
+    description: 'Dive kick hitbox +30% and damage +50% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'SK',
+  },
+  {
+    id: 'phantom_mark', name: 'Phantom Mark', archetype: 'flow', rarity: 'epic',
+    description: 'Dashing through an enemy marks it. Your next hit on a marked enemy deals +50% damage and grants +10 Ink.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'PM',
+  },
+  {
+    id: 'double_step', name: 'Double Step', archetype: 'flow', rarity: 'rare',
+    description: 'Gain a second dash charge.', stackable: false, maxStacks: 1,
+    unlockId: 'tag_double_step', glyph: 'DS',
+  },
+
+  // ── INK ──────────────────────────────────────────────────────────────────
+  {
+    id: 'overflow', name: 'Overflow', archetype: 'ink', rarity: 'common',
+    description: 'Start each room with +20 Ink and gain +15% Ink per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'OV',
+  },
+  {
+    id: 'big_burst', name: 'Big Burst', archetype: 'ink', rarity: 'common',
+    description: 'Ink Burst radius +20% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'BB',
+  },
+  {
+    id: 'quick_dry', name: 'Quick Dry', archetype: 'ink', rarity: 'common',
+    description: 'Ink gain +20% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'QD',
+  },
+  {
+    id: 'vampiric_ink', name: 'Vampiric Ink', archetype: 'ink', rarity: 'rare',
+    description: 'Ink Burst heals 5 HP per enemy hit (up to 20 per burst) per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'VI',
+  },
+  {
+    id: 'lingering_color', name: 'Lingering Color', archetype: 'ink', rarity: 'epic',
+    description: 'Ink Burst leaves a paint zone for 3s that deals 5 damage every 0.5s.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'LC',
+  },
+  {
+    id: 'chromatic_echo', name: 'Chromatic Echo', archetype: 'ink', rarity: 'rare',
+    description: 'Ink Burst fires 8 ink bolts that deal 6 damage each.', stackable: false, maxStacks: 1,
+    unlockId: 'tag_chromatic_echo', glyph: 'CE',
+  },
+
+  // ── GRIT ─────────────────────────────────────────────────────────────────
+  {
+    id: 'thick_skin', name: 'Thick Skin', archetype: 'grit', rarity: 'common',
+    description: '+20 max HP and heal 20 HP per stack.', stackable: true, maxStacks: 3,
+    unlockId: null, glyph: 'TS',
+  },
+  {
+    id: 'fresh_coat', name: 'Fresh Coat', archetype: 'grit', rarity: 'common',
+    description: 'Heal 5 HP after clearing each room per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'FC',
+  },
+  {
+    id: 'paint_blood', name: 'Paint Blood', archetype: 'grit', rarity: 'rare',
+    description: 'When an enemy hits you, it takes 6 damage per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'PB',
+  },
+  {
+    id: 'second_wind', name: 'Second Wind', archetype: 'grit', rarity: 'epic',
+    description: 'Once per run, survive a lethal hit at 30% max HP with 1.5s of invulnerability.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'SW',
+  },
+  {
+    id: 'last_stroke', name: 'Last Stroke', archetype: 'grit', rarity: 'rare',
+    description: 'While below 35% HP, deal +30% damage.', stackable: false, maxStacks: 1,
+    unlockId: null, glyph: 'LS',
+  },
+  {
+    id: 'tough_hide', name: 'Tough Hide', archetype: 'grit', rarity: 'rare',
+    description: 'Damage taken −10% per stack.', stackable: true, maxStacks: 2,
+    unlockId: 'tag_tough_hide', glyph: 'TH',
+  },
+];
+
+export const TAG_BY_ID: Record<TagId, TagDef> = Object.fromEntries(TAGS.map((t) => [t.id, t]));
+
+export const BASE_TAG_IDS = TAGS.filter((t) => t.unlockId === null).map((t) => t.id);
+
+export const RARITY_WEIGHT: Record<'normal' | 'elite', Record<Rarity, number>> = {
+  normal: { common: 62, rare: 30, epic: 8 },
+  elite: { common: 32, rare: 43, epic: 25 },
+};
+
+export const RARITY_COLOR: Record<Rarity, string> = {
+  common: '#22e6ff',
+  rare: '#ffe14a',
+  epic: '#ff2e88',
+};
+
+export const RARITY_PRICE: Record<Rarity, number> = {
+  common: 28,
+  rare: 48,
+  epic: 72,
+};
+
+export const ARCHETYPE_COLOR: Record<Archetype, string> = {
+  fists: '#ff8a3d',
+  flow: '#63ffb0',
+  ink: '#ff2e88',
+  grit: '#ffe14a',
+};
+
+export const ARCHETYPE_LABEL: Record<Archetype, string> = {
+  fists: 'FISTS',
+  flow: 'FLOW',
+  ink: 'INK',
+  grit: 'GRIT',
+};
+
+export const UNLOCKS: UnlockDef[] = [
+  {
+    id: 'style_flow', name: 'Fighting Style: Flow', kind: 'style',
+    description: 'Unlock the Flow starting style: faster movement and dash, slightly lower HP.',
+    cost: 30, glyph: 'FL',
+  },
+  {
+    id: 'style_ink', name: 'Fighting Style: Ink', kind: 'style',
+    description: 'Unlock the Ink starting style: rooms begin with Ink and your burst is larger.',
+    cost: 30, glyph: 'IN',
+  },
+  {
+    id: 'tag_ricochet_ink', name: 'Ink Tag: Ricochet Ink', kind: 'tag',
+    description: 'Adds Ricochet Ink to the reward pool: Finishers fire a piercing ink wave.',
+    cost: 25, glyph: 'RI',
+  },
+  {
+    id: 'tag_double_step', name: 'Ink Tag: Double Step', kind: 'tag',
+    description: 'Adds Double Step to the reward pool: gain a second dash charge.',
+    cost: 25, glyph: 'DS',
+  },
+  {
+    id: 'tag_chromatic_echo', name: 'Ink Tag: Chromatic Echo', kind: 'tag',
+    description: 'Adds Chromatic Echo to the reward pool: Ink Burst fires 8 ink bolts.',
+    cost: 25, glyph: 'CE',
+  },
+  {
+    id: 'tag_tough_hide', name: 'Ink Tag: Tough Hide', kind: 'tag',
+    description: 'Adds Tough Hide to the reward pool: take less damage.',
+    cost: 25, glyph: 'TH',
+  },
+  {
+    id: 'reroll_plus', name: 'Extra Reroll', kind: 'perk',
+    description: 'Start every run with +1 reward reroll token.',
+    cost: 20, glyph: 'RR',
+  },
+  {
+    id: 'start_ink', name: 'Fresh Can', kind: 'perk',
+    description: 'Start every run with 25 Ink.',
+    cost: 20, glyph: 'FC',
+  },
+];
+
+export const UNLOCK_BY_ID: Record<string, UnlockDef> = Object.fromEntries(UNLOCKS.map((u) => [u.id, u]));
+
+export const ASCENSIONS: AscensionDef[] = [
+  { level: 0, name: 'Fresh Paint', description: 'The standard Night Run.' },
+  { level: 1, name: 'Ink Pressure I', description: 'Enemies: +12% HP, +8% damage. Shops: +10% prices. Chroma: −5%.' },
+  { level: 2, name: 'Ink Pressure II', description: 'Enemies: +24% HP, +16% damage. Shops: +20% prices. Chroma: −10%.' },
+  { level: 3, name: 'Ink Pressure III', description: 'Enemies: +36% HP, +24% damage. Shops: +30% prices. Chroma: −15%. Elites bring extra backup.' },
+  { level: 4, name: 'Ink Pressure IV', description: 'Enemies: +48% HP, +32% damage. Shops: +40% prices. Chroma: −20%. Elites bring extra backup.' },
+  { level: 5, name: 'Ink Pressure V', description: 'Enemies: +60% HP, +40% damage. Shops: +50% prices. Chroma: −25%. Elites bring extra backup.' },
+];
+
+export const DISTRICT_NAMES: Record<1 | 2 | 3, string> = {
+  1: 'Lantern Market',
+  2: 'Arcade Alley',
+  3: 'Rooftop Marquee',
+};
+
+export const DISTRICT_SUBTITLES: Record<1 | 2 | 3, string> = {
+  1: 'Where the night begins.',
+  2: 'Wires, rain, and bad intentions.',
+  3: 'The Curator is waiting.',
+};
+
+export const BASE_HP = 100;
+export const BASE_INK_CAP = 100;

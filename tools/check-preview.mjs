@@ -1,0 +1,24 @@
+// Smoke-check the built production site (dist/) via vite preview on :4173.
+import { chromium } from '@playwright/test';
+const url = process.env.PREVIEW_URL ?? 'http://127.0.0.1:4173/?test=1';
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()}`));
+await page.goto(url, { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => window.__NEONINK__?.getState().ready === true, null, { timeout: 30000 });
+await page.waitForTimeout(600);
+console.log('title', await page.locator('.logo').innerText(), '| renderer', await page.evaluate(() => window.__NEONINK_GAME__.renderer.type));
+await page.evaluate(() => window.__NEONINK__.unlockAll());
+await page.waitForTimeout(2800);
+await page.evaluate(() => window.__NEONINK__.startRun({ seed: 'QA-WIN-1', style: 'street', skipIntro: true }));
+await page.waitForTimeout(300);
+await page.locator('.map-node.is-available').first().click();
+await page.waitForTimeout(700);
+const res = await page.evaluate(() => window.__NEONINK__.autoPlayCombat(60000));
+const st = await page.evaluate(() => window.__NEONINK__.getState());
+console.log('built combat', JSON.stringify({ victory: res.victory, ended: res.ended, screen: st.screen, errors: st.errors, consoleErrors: errors }));
+await browser.close();
+if (!res.victory || st.errors.length || errors.length) process.exit(1);
