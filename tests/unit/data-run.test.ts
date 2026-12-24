@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { Rng, hashString } from '../../src/game/rng';
 import { generateMap, generateEncounter, mapChoices } from '../../src/game/map';
-import { TAGS, TAG_BY_ID, UNLOCKS, BASE_TAG_IDS, STYLES } from '../../src/game/data';
+import { TAGS, TAG_BY_ID, UNLOCKS, BASE_TAG_IDS, STYLES, CURSES, WARDEN_BONUS_CHROMA } from '../../src/game/data';
 import {
   startRun, createReward, rerollReward, chooseReward, applyCombatOutcome, makeShop, buyShopOffer,
   canBuyOffer, leaveShop, chooseRefuge, finalizeRun, saveRun, loadSavedRun, sanitizeRun, unlockWithMarks,
-  maxAscension, isStyleUnlocked, tagCount, choicesForRun, clearSavedRun,
+  maxAscension, isStyleUnlocked, tagCount, choicesForRun, clearSavedRun, makeShrineOffer, resolveShrine,
+  applyCurseToRun, makeForgeOffers, canBuyTemper, buyTemper, leaveForge,
 } from '../../src/game/run';
 import { defaultMeta, loadSettings, sanitizeSettings, defaultSettings, defaultStore, sanitizeMeta, type StorageLike } from '../../src/core/storage';
 import { rollTagChoices } from '../../src/game/tags';
@@ -65,35 +66,61 @@ describe('Map generation', () => {
       const a = generateMap(seed);
       const b = generateMap(seed);
       expect(a).toEqual(b);
-      expect(a.steps.length).toBe(6);
+      // 9-room run: 8 regular steps + boss at step 8
+      expect(a.steps.length).toBe(8);
       expect(a.steps[0]!.length).toBe(1);
       expect(a.steps[0]![0]!.type).toBe('skirmish');
       expect(a.boss.type).toBe('boss');
-      // every step 2..6 offers two choices
-      for (let s = 1; s < 6; s++) expect(a.steps[s]!.length).toBe(2);
-      // support guarantee: at least one supply and one refuge appear across steps 2,4,6 (index 1,3,5)
-      const supports = [1, 3, 5].flatMap((i) => a.steps[i]!).filter((n) => n.type === 'supply' || n.type === 'refuge').map((n) => n.type);
-      expect(supports).toContain('supply');
-      expect(supports).toContain('refuge');
-      // districts follow 1,1,2,2,3,3
+      expect(a.boss.step).toBe(8);
+      expect(a.boss.district).toBe(4);
+      // Warden chamber fixed at step 4; all other steps 1..7 offer two choices
+      expect(a.steps[4]!.length).toBe(1);
+      expect(a.steps[4]![0]!.type).toBe('warden');
+      for (const s of [1, 2, 3, 5, 6, 7]) expect(a.steps[s]!.length).toBe(2);
+      // both support types and both event types are offered exactly once across the run
+      const allTypes = a.steps.flat().map((n) => n.type);
+      expect(allTypes.filter((t) => t === 'supply').length).toBe(1);
+      expect(allTypes.filter((t) => t === 'refuge').length).toBe(1);
+      expect(allTypes.filter((t) => t === 'shrine').length).toBe(1);
+      expect(allTypes.filter((t) => t === 'forge').length).toBe(1);
+      expect(allTypes.includes('elite')).toBe(true);
+      // event rooms are offered at steps 3 and 6; supports at steps 1 and 6
+      expect(a.steps[3]!.some((n) => n.type === 'shrine' || n.type === 'forge')).toBe(true);
+      expect(a.steps[1]!.some((n) => n.type === 'supply' || n.type === 'refuge')).toBe(true);
+      expect(a.steps[6]!.some((n) => n.type === 'supply' || n.type === 'refuge' || n.type === 'shrine' || n.type === 'forge')).toBe(true);
+      // districts follow 1,1,2,2,3,3,4,4
       const districts = a.steps.map((st) => st[0]!.district);
-      expect(districts).toEqual([1, 1, 2, 2, 3, 3]);
-      // each step has at least one combat option
-      for (let s = 1; s < 6; s++) {
+      expect(districts).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
+      // each of steps 1,2,3,5,7 offers a combat option
+      for (const s of [1, 2, 3, 5, 7]) {
         expect(a.steps[s]!.some((n) => n.type === 'skirmish' || n.type === 'elite')).toBe(true);
       }
-      expect(mapChoices(a, 6).map((n) => n.id)).toEqual(['boss-curator']);
-      expect(mapChoices(a, 7)).toEqual([]);
+      expect(mapChoices(a, 8).map((n) => n.id)).toEqual(['boss-curator']);
+      expect(mapChoices(a, 9)).toEqual([]);
+      expect(mapChoices(a, 10)).toEqual([]);
     }
   });
-  it('generates encounters for every node type deterministically', () => {
+  it('generates encounters for every combat node type deterministically (including Wardens and district 4)', () => {
     const map = generateMap('ENC');
-    for (let s = 0; s < 6; s++) {
+    let sawShrine = false; let sawForge = false;
+    for (let s = 0; s < 8; s++) {
       for (const node of map.steps[s]!) {
         if (node.type === 'supply' || node.type === 'refuge') continue;
+        if (node.type === 'shrine' || node.type === 'forge') {
+          if (node.type === 'shrine') sawShrine = true; else sawForge = true;
+          expect(generateEncounter(node, 0).waves).toEqual([]);
+          continue;
+        }
         const e1 = generateEncounter(node, 0);
         const e2 = generateEncounter(node, 0);
         expect(e1).toEqual(e2);
+        if (node.type === 'warden') {
+          expect(e1.waves.length).toBe(1);
+          expect(e1.waves[0]!.length).toBe(1);
+          expect(['iron', 'sparks']).toContain(e1.warden);
+          expect(e1.waves[0]![0]).toBe(e1.warden === 'iron' ? 'gilded' : 'neon_rusher');
+          continue;
+        }
         expect(e1.waves.length).toBe(2);
         for (const w of e1.waves) expect(w.length).toBeGreaterThan(0);
         if (node.type === 'elite') {
@@ -101,8 +128,11 @@ describe('Map generation', () => {
         }
       }
     }
+    expect(sawShrine).toBe(true);
+    expect(sawForge).toBe(true);
     const boss = generateEncounter(map.boss, 0);
     expect(boss.waves[0]).toEqual(['curator']);
+    expect(boss.district).toBe(4);
   });
 });
 
@@ -247,16 +277,20 @@ describe('Run flow', () => {
     const meta = freshMeta();
     const run = startRun('FULLRUN', 'street', 0, meta);
     let guard = 0;
-    while (run.nextStep < 6 && guard++ < 30) {
+    while (run.nextStep < 8 && guard++ < 40) {
       const choices = choicesForRun(run);
-      // prefer combat
-      const node = choices.find((n) => n.type === 'skirmish' || n.type === 'elite') ?? choices[0]!;
+      // prefer combat (skirmish / elite / warden)
+      const node = choices.find((n) => n.type === 'skirmish' || n.type === 'elite' || n.type === 'warden') ?? choices[0]!;
       if (node.type === 'supply') {
         makeShop(run, node);
         run.shop = makeShop(run, node);
         leaveShop(run, node);
       } else if (node.type === 'refuge') {
         chooseRefuge(run, node, 'rest');
+      } else if (node.type === 'shrine') {
+        resolveShrine(run, node, false);
+      } else if (node.type === 'forge') {
+        leaveForge(run, node);
       } else {
         const prevStep = run.nextStep;
         winNode(run, node);
@@ -269,15 +303,16 @@ describe('Run flow', () => {
         expect(run.nextStep).toBeGreaterThan(prevStep);
       }
     }
-    expect(run.nextStep).toBe(6);
-    expect(run.path.length).toBeGreaterThanOrEqual(4);
+    expect(run.nextStep).toBe(8);
+    expect(run.path.length).toBeGreaterThanOrEqual(5);
+    expect(run.path.some((p) => p.type === 'warden')).toBe(true);
     // boss
     const boss = run.map.boss;
     applyCombatOutcome(run, boss, {
       victory: true, hp: 70, ink: 10, chromaEarned: 40, kills: 4, elitesKilled: 0, maxCombo: 12,
       damageDealt: 200, damageTaken: 20, timeMs: 90000, secondWindUsed: false,
     });
-    expect(run.nextStep).toBe(7);
+    expect(run.nextStep).toBe(9);
     expect(run.reward).toBeNull();
     const marks = finalizeRun(run, meta, 'victory');
     expect(marks).toBeGreaterThan(15);
@@ -336,13 +371,100 @@ describe('Run flow', () => {
     saveRun(run, store);
     const loaded2 = loadSavedRun(store);
     expect(loaded2!.nextStep).toBe(0); // old snapshot unchanged
-    // invalid snapshots are rejected
+    // invalid snapshots are rejected (v1 / unknown versions, bad hp, bad nextStep)
     expect(sanitizeRun(null)).toBeNull();
-    expect(sanitizeRun({ ...run, version: 2 })).toBeNull();
+    expect(sanitizeRun({ ...run, version: 1 })).toBeNull();
+    expect(sanitizeRun({ ...run, version: 3 })).toBeNull();
     expect(sanitizeRun({ ...run, reward: null, shop: null, hp: -5 })).toBeNull();
     expect(sanitizeRun({ ...run, reward: null, shop: null, nextStep: 99 })).toBeNull();
     clearSavedRun(store);
     expect(loadSavedRun(store)).toBeNull();
+  });
+
+  it('Shrine bargains, Forge tempers and Warden rewards follow the dark-fantasy run rules', () => {
+    const run = startRun('DARK-RUN', 'street', 0, freshMeta());
+    const map = generateMap(run.seed);
+    const shrineNode = [...map.steps[3]!, ...map.steps[6]!].find((n) => n.type === 'shrine')!;
+    const forgeNode = [...map.steps[3]!, ...map.steps[6]!].find((n) => n.type === 'forge')!;
+    expect(shrineNode).toBeTruthy();
+    expect(forgeNode).toBeTruthy();
+    run.nextStep = shrineNode.step;
+
+    // Offer is deterministic and offers a curse + a rare/epic tag.
+    const offer = makeShrineOffer(run, shrineNode);
+    expect(makeShrineOffer(run, shrineNode)).toEqual(offer);
+    expect(offer.curse).toBeTruthy();
+    expect(['rare', 'epic']).toContain(TAG_BY_ID[offer.tagId!]!.rarity);
+    // Declining advances with no curse/tag.
+    const declined = resolveShrine(run, shrineNode, false);
+    expect(declined.accepted).toBe(false);
+    expect(run.curses).toEqual([]);
+    expect(run.tags[offer.tagId!] ?? 0).toBe(0);
+    expect(run.nextStep).toBe(shrineNode.step + 1);
+
+    // Accepting applies the curse, grants the tag, and Frail lowers max HP by 15%.
+    const run2 = startRun('DARK-RUN-2', 'street', 0, freshMeta());
+    run2.nextStep = shrineNode.step;
+    // Force a known curse outcome by checking whichever is offered; Frail is validated separately below.
+    const offer2 = makeShrineOffer(run2, shrineNode);
+    const oldMax = run2.maxHp;
+    const accepted = resolveShrine(run2, shrineNode, true);
+    expect(accepted.accepted).toBe(true);
+    expect(accepted.curse).toBe(offer2.curse);
+    expect(accepted.tagId).toBe(offer2.tagId);
+    expect(run2.curses).toContain(offer2.curse!);
+    expect(run2.tags[offer2.tagId!]).toBe(1);
+    if (offer2.curse === 'frail') expect(run2.maxHp).toBe(Math.round(oldMax * 0.85));
+    expect(run2.nextStep).toBe(shrineNode.step + 1);
+    // A held curse is never offered again and cannot stack.
+    applyCurseToRun(run2, 'frail');
+    expect(run2.curses.filter((c) => c === 'frail').length).toBeLessThanOrEqual(1);
+    // When every curse is already held, the shrine is silent.
+    for (const c of CURSES) applyCurseToRun(run2, c.id);
+    expect(makeShrineOffer(run2, shrineNode)).toEqual({ nodeId: shrineNode.id, curse: null, tagId: null });
+
+    // Forge: three unowned tempers, deterministic offers, buy once, Chroma deducted, leave advances.
+    const run3 = startRun('DARK-FORGE', 'street', 0, freshMeta());
+    run3.nextStep = forgeNode.step;
+    run3.chroma = 500;
+    const offers = makeForgeOffers(run3, forgeNode);
+    expect(offers.length).toBe(3);
+    expect(new Set(offers.map((o) => o.id)).size).toBe(3);
+    expect(makeForgeOffers(run3, forgeNode)).toEqual(offers);
+    const first = offers[0]!;
+    expect(canBuyTemper(run3, first).ok).toBe(true);
+    const beforeChroma = run3.chroma;
+    expect(buyTemper(run3, first).ok).toBe(true);
+    expect(run3.tempers).toEqual([first.id]);
+    expect(run3.chroma).toBe(beforeChroma - first.price);
+    expect(buyTemper(run3, first).ok).toBe(false);
+    const offersAfter = makeForgeOffers(run3, forgeNode);
+    expect(offersAfter.some((o) => o.id === first.id)).toBe(false);
+    expect(offersAfter.length).toBe(2);
+    leaveForge(run3, forgeNode);
+    expect(run3.nextStep).toBe(forgeNode.step + 1);
+
+    // Warden victory: +10 bonus Chroma and elite-odds reward.
+    const run4 = startRun('DARK-WARDEN', 'street', 0, freshMeta());
+    const wardenNode = map.steps[4]![0]!;
+    run4.nextStep = wardenNode.step;
+    const chromaBefore = run4.chroma;
+    const wres = winNode(run4, wardenNode, { chromaEarned: 14 });
+    expect(run4.chroma).toBe(chromaBefore + 14 + WARDEN_BONUS_CHROMA);
+    expect(wres.reward).not.toBeNull();
+    expect(wres.reward!.elite).toBe(true);
+    expect(wres.reward!.choices.length).toBe(3);
+    expect(run4.nextStep).toBe(5);
+
+    // Saving a v2 snapshot round-trips curses, tempers and elite flags.
+    const store = mem();
+    run3.reward = null; run3.shop = null;
+    saveRun(run3, store);
+    const loaded = loadSavedRun(store);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.version).toBe(2);
+    expect(loaded!.tempers).toEqual([first.id]);
+    expect(loaded!.curses).toEqual([]);
   });
 });
 

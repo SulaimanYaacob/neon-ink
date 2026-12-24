@@ -182,6 +182,25 @@ for (let iter = 0; iter < 60; iter++) {
       if (hpNow.hp < hpNow.maxHp * 0.65) await page.locator('[data-act="refuge-rest"]').click();
       else await page.locator('[data-act="refuge-meditate"]').click();
       await page.waitForTimeout(160);
+    } else if (now === 'shrine') {
+      if (wantShots) await shot(`shrine-${st.run?.nextStep}`);
+      const offer = await page.evaluate(() => window.__NEONINK__.currentShrineOffer());
+      const accept = !!offer && !!offer.tagId && offer.curse !== 'frail' && offer.curse !== 'blood_price';
+      report.events.push(`  shrine: ${accept ? 'accept' : 'leave'} (${offer?.curseName ?? 'silent'} / ${offer?.tagName ?? '-'})`);
+      await page.locator(`[data-act="${accept ? 'shrine-accept' : 'shrine-leave'}"]`).click();
+      await page.waitForTimeout(180);
+    } else if (now === 'forge') {
+      if (wantShots) await shot(`forge-${st.run?.nextStep}`);
+      const offers = await page.evaluate(() => window.__NEONINK__.currentForgeOffers());
+      for (const offer of offers) {
+        const cur = await page.evaluate(() => { const r = window.__NEONINK__.getState().run; return { chroma: r.chroma, tempers: r.tempers ?? [] }; });
+        if (!offer.buyable || cur.tempers.includes(offer.id) || cur.chroma - offer.price < 15) continue;
+        await page.locator(`[data-act="buy-temper"][data-temper="${offer.id}"]`).click();
+        await page.waitForTimeout(110);
+        report.events.push(`  forge: bought ${offer.id} for ${offer.price}`);
+      }
+      await page.locator('[data-act="leave-forge"]').click();
+      await page.waitForTimeout(180);
     }
   } else if (st.screen === 'combat') {
     const res = await page.evaluate((maxMs) => window.__NEONINK__.autoPlayCombat(maxMs), maxRunMs);

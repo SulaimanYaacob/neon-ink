@@ -1,12 +1,13 @@
-import type { StyleId, TagId } from './data';
+import type { CurseId, StyleId, TagId, TemperId } from './data';
 import {
-  ASCENSIONS, BASE_HP, RARITY_PRICE, STYLES, STYLE_BY_ID, TAG_BY_ID, UNLOCK_BY_ID, UNLOCKS,
+  ASCENSIONS, BASE_HP, CURSES, RARITY_PRICE, STYLES, STYLE_BY_ID, TAG_BY_ID,
+  TEMPERS, UNLOCK_BY_ID, UNLOCKS, WARDEN_BONUS_CHROMA,
 } from './data';
 import type { MetaState } from '../core/types';
 import type { DistrictId, MapNode, NodeType, RunMap } from './map';
-import { generateMap, mapChoices } from './map';
+import { BOSS_STEP, generateMap, mapChoices, REGULAR_STEP_COUNT, RUN_COMPLETE_STEP } from './map';
 import { Rng, hashString } from './rng';
-import { rollRandomTag, rollTagChoices } from './tags';
+import { availableTagPool, rollRandomTag, rollTagChoices } from './tags';
 import type { StorageLike } from '../core/storage';
 import { clearRunRaw, loadRunRaw, saveRunRaw } from '../core/storage';
 
@@ -50,8 +51,11 @@ export interface RunStats {
   chromaEarned: number;
 }
 
+export type RunMode = 'story' | 'endless';
+
 export interface RunState {
-  version: 1;
+  version: 2;
+  mode: RunMode;
   seed: string;
   style: StyleId;
   ascension: number;
@@ -69,6 +73,10 @@ export interface RunState {
   rerolls: number;
   reward: RewardState | null;
   shop: ShopState | null;
+  /** Shrine curses currently afflicting this run (each at most once). */
+  curses: CurseId[];
+  /** Gauntlet tempers bought at Forges for this run. */
+  tempers: TemperId[];
   flags: { secondWindUsed?: boolean };
   stats: RunStats;
   result: 'victory' | 'defeat' | null;
@@ -127,7 +135,8 @@ export function startRun(seed: string, style: StyleId, ascension: number, meta: 
   const rerolls = 1 + (meta.unlocks.includes('reroll_plus') ? 1 : 0);
   const asc = Math.min(Math.max(0, Math.round(ascension)), maxAscension(meta));
   return {
-    version: 1,
+    version: 2,
+    mode: 'story',
     seed,
     style,
     ascension: asc,
@@ -144,6 +153,8 @@ export function startRun(seed: string, style: StyleId, ascension: number, meta: 
     rerolls,
     reward: null,
     shop: null,
+    curses: [],
+    tempers: [],
     flags: {},
     stats: {
       kills: 0, roomsCleared: 0, elitesCleared: 0, maxCombo: 0,
@@ -184,13 +195,19 @@ function freshCoatHeal(run: RunState): void {
 function recordClearedNode(run: RunState, node: MapNode): void {
   run.path.push({ step: node.step, nodeId: node.id, type: node.type, cleared: true });
   run.stats.roomsCleared += 1;
-  run.nextStep = node.step >= 6 ? 7 : node.step + 1;
+  run.nextStep = node.step >= BOSS_STEP ? RUN_COMPLETE_STEP : node.step + 1;
+}
+
+/** Warden chambers and Elite rooms roll their tag rewards at elite rarity weights. */
+export function isEliteRewardNode(node: MapNode): boolean {
+  return node.type === 'elite' || node.type === 'warden';
 }
 
 export function createReward(run: RunState, node: MapNode, rerollsUsed = 0): RewardState {
   const rng = new Rng(hashString(`${run.seed}:reward:${node.id}:${rerollsUsed}:${run.path.length}`));
-  const choices = rollTagChoices(rng, run.tags, run.unlocks, node.type === 'elite' ? 'elite' : 'normal', 3);
-  return { nodeId: node.id, elite: node.type === 'elite', choices, rerollsUsed };
+  const elite = isEliteRewardNode(node);
+  const choices = rollTagChoices(rng, run.tags, run.unlocks, elite ? 'elite' : 'normal', 3);
+  return { nodeId: node.id, elite, choices, rerollsUsed };
 }
 
 export function rerollReward(run: RunState): boolean {
@@ -234,7 +251,7 @@ export function applyCombatOutcome(run: RunState, node: MapNode, summary: Combat
 
   if (!summary.victory) {
     run.result = 'defeat';
-    run.nextStep = 7;
+    run.nextStep = RUN_COMPLETE_STEP;
     run.reward = null;
     run.shop = null;
     return { reward: null };
@@ -243,7 +260,13 @@ export function applyCombatOutcome(run: RunState, node: MapNode, summary: Combat
   recordClearedNode(run, node);
   freshCoatHeal(run);
 
-  if (node.type === 'boss' || run.nextStep >= 7) {
+  // Warden chambers pay bonus Chroma on top of the room clear bonus and use elite tag odds.
+  if (node.type === 'warden') {
+    run.chroma += WARDEN_BONUS_CHROMA;
+    run.stats.chromaEarned += WARDEN_BONUS_CHROMA;
+  }
+
+  if (node.type === 'boss' || run.nextStep >= RUN_COMPLETE_STEP) {
     run.reward = null;
     return { reward: null };
   }
@@ -368,6 +391,88 @@ export function chooseRefuge(run: RunState, node: MapNode, choice: 'rest' | 'med
   return { tagId };
 }
 
+// ── Event rooms: Shrine & Forge ──────────────────────────────────────────
+
+export interface ShrineOffer { nodeId: string; curse: CurseId | null; tagId: TagId | null; }
+
+/** Deterministic Shrine bargain: one unheld curse paired with an offered rare/epic tag. */
+export function makeShrineOffer(run: RunState, node: MapNode): ShrineOffer {
+  const rng = new Rng(hashString(`${node.seed}:shrine:${run.ascension}:${run.path.length}:${run.curses.join(',')}`));
+  const availableCurses = CURSES.filter((c) => !run.curses.includes(c.id));
+  if (availableCurses.length === 0) return { nodeId: node.id, curse: null, tagId: null };
+  const curse = rng.pick(availableCurses).id;
+  // The bargain always offers a rare or epic tag when one is left in the pool.
+  const rarePool = availableTagPool(run.tags, run.unlocks).filter((t) => t.rarity === 'rare' || t.rarity === 'epic');
+  let tagId: TagId | null = null;
+  if (rarePool.length > 0) {
+    const idx = rng.weighted(rarePool.map((t, i) => ({ value: i, weight: t.rarity === 'epic' ? 35 : 65 })));
+    tagId = rarePool[idx]!.id;
+  } else {
+    tagId = rollTagChoices(rng, run.tags, run.unlocks, 'elite', 1)[0] ?? null;
+  }
+  return { nodeId: node.id, curse, tagId };
+}
+
+/** Apply a curse's immediate run-state effect (ongoing effects are read from run.curses by the sim). */
+export function applyCurseToRun(run: RunState, curse: CurseId): void {
+  if (run.curses.includes(curse)) return;
+  run.curses.push(curse);
+  if (curse === 'frail') {
+    run.maxHp = Math.max(1, Math.round(run.maxHp * 0.85));
+    run.hp = Math.min(run.hp, run.maxHp);
+  }
+}
+
+/** Accept or decline the Shrine bargain. Accepting applies the curse then grants the tag. */
+export function resolveShrine(run: RunState, node: MapNode, accept: boolean): { accepted: boolean; curse: CurseId | null; tagId: TagId | null } {
+  if (accept) {
+    const offer = makeShrineOffer(run, node);
+    if (offer.curse && offer.tagId && !run.curses.includes(offer.curse)) {
+      applyCurseToRun(run, offer.curse);
+      const granted = grantTagToRun(run, offer.tagId);
+      recordClearedNode(run, node);
+      freshCoatHeal(run);
+      return { accepted: granted, curse: offer.curse, tagId: granted ? offer.tagId : null };
+    }
+  }
+  recordClearedNode(run, node);
+  freshCoatHeal(run);
+  return { accepted: false, curse: null, tagId: null };
+}
+
+export interface ForgeOffer { id: TemperId; name: string; description: string; glyph: string; price: number; sold: boolean; }
+
+/** Deterministic Forge stock: up to three unowned gauntlet tempers priced by district/ascension. */
+export function makeForgeOffers(run: RunState, node: MapNode): ForgeOffer[] {
+  const rng = new Rng(hashString(`${node.seed}:forge:${run.ascension}:${run.path.length}`));
+  const scale = priceScale(run, node.district);
+  const pool = TEMPERS.filter((t) => !run.tempers.includes(t.id));
+  const picked = rng.shuffle(pool.slice()).slice(0, 3);
+  return picked.map((t) => ({
+    id: t.id, name: t.name, description: t.description, glyph: t.glyph,
+    price: Math.round(t.basePrice * scale), sold: false,
+  }));
+}
+
+export function canBuyTemper(run: RunState, offer: ForgeOffer): { ok: boolean; reason: string } {
+  if (offer.sold || run.tempers.includes(offer.id)) return { ok: false, reason: 'Forged already' };
+  if (run.chroma < offer.price) return { ok: false, reason: 'Not enough Chroma' };
+  return { ok: true, reason: '' };
+}
+
+export function buyTemper(run: RunState, offer: ForgeOffer): { ok: boolean; reason?: string } {
+  const check = canBuyTemper(run, offer);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  run.chroma -= offer.price;
+  run.tempers.push(offer.id);
+  return { ok: true };
+}
+
+export function leaveForge(run: RunState, node: MapNode): void {
+  recordClearedNode(run, node);
+  freshCoatHeal(run);
+}
+
 // ── Run finalization / meta rewards ────────────────────────────────────────
 
 export function calculateMarks(run: RunState): number {
@@ -382,7 +487,7 @@ export function calculateMarks(run: RunState): number {
 export function finalizeRun(run: RunState, meta: MetaState, result: 'victory' | 'defeat'): number {
   if (run.marksAwarded !== undefined) return 0;
   run.result = result;
-  run.nextStep = 7;
+  run.nextStep = RUN_COMPLETE_STEP;
   run.reward = null;
   run.shop = null;
   run.finishedAt = Date.now();
@@ -404,7 +509,7 @@ export function finalizeRun(run: RunState, meta: MetaState, result: 'victory' | 
 // ── Persistence ────────────────────────────────────────────────────────────
 
 export function canSaveRun(run: RunState): boolean {
-  return run.result === null && run.nextStep <= 6 && run.reward === null && run.shop === null;
+  return run.result === null && run.nextStep <= BOSS_STEP && run.reward === null && run.shop === null;
 }
 
 export function saveRun(run: RunState, store?: StorageLike): void {
@@ -420,15 +525,18 @@ export function clearSavedRun(store?: StorageLike): void {
 export function sanitizeRun(raw: unknown): RunState | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  if (r.version !== 1) return null;
+  // v1 saves (old 7-room maps) are intentionally discarded; the loader returns null so the app clears them.
+  if (r.version !== 2) return null;
   if (typeof r.seed !== 'string' || r.seed.length === 0) return null;
   if (!STYLES.some((s) => s.id === r.style)) return null;
   const map = r.map as RunMap | undefined;
-  if (!map || !Array.isArray(map.steps) || map.steps.length !== 6 || !map.boss) return null;
+  if (!map || !Array.isArray(map.steps) || map.steps.length !== REGULAR_STEP_COUNT || !map.boss) return null;
+  if (!map.steps.every((st) => Array.isArray(st) && st.length > 0)) return null;
   const nextStep = r.nextStep;
-  if (typeof nextStep !== 'number' || !Number.isInteger(nextStep) || nextStep < 0 || nextStep > 6) return null;
+  if (typeof nextStep !== 'number' || !Number.isInteger(nextStep) || nextStep < 0 || nextStep > BOSS_STEP) return null;
   if (r.result !== null && r.result !== undefined) return null;
   if (r.reward || r.shop) return null;
+  if (r.mode !== 'story' && r.mode !== 'endless') return null;
   if (typeof r.hp !== 'number' || typeof r.maxHp !== 'number' || !Number.isFinite(r.hp) || !Number.isFinite(r.maxHp)) return null;
   if (r.hp <= 0 || r.maxHp <= 0) return null;
   if (!r.stats || typeof r.stats !== 'object') return null;
@@ -438,8 +546,17 @@ export function sanitizeRun(raw: unknown): RunState | null {
   const statsIn = r.stats as Record<string, unknown>;
   const num = (v: unknown, f = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : f);
   const style = r.style as StyleId;
+  const curseIds = new Set<string>(CURSES.map((c) => c.id));
+  const temperIds = new Set<string>(TEMPERS.map((t) => t.id));
+  const curses = Array.isArray(r.curses)
+    ? Array.from(new Set(r.curses.filter((c): c is CurseId => typeof c === 'string' && curseIds.has(c))))
+    : [];
+  const tempers = Array.isArray(r.tempers)
+    ? Array.from(new Set(r.tempers.filter((t): t is TemperId => typeof t === 'string' && temperIds.has(t))))
+    : [];
   const run: RunState = {
-    version: 1,
+    version: 2,
+    mode: r.mode,
     seed: r.seed,
     style,
     ascension: asc,
@@ -455,6 +572,8 @@ export function sanitizeRun(raw: unknown): RunState | null {
     rerolls: Math.max(0, Math.floor(num(r.rerolls, 1))),
     reward: null,
     shop: null,
+    curses,
+    tempers,
     flags: r.flags && typeof r.flags === 'object' ? (r.flags as { secondWindUsed?: boolean }) : {},
     stats: {
       kills: num(statsIn.kills), roomsCleared: num(statsIn.roomsCleared), elitesCleared: num(statsIn.elitesCleared),
@@ -465,7 +584,7 @@ export function sanitizeRun(raw: unknown): RunState | null {
     startedAt: num(r.startedAt, Date.now()),
   };
   // Ensure the snapshot is internally consistent with the map.
-  if (run.nextStep < 6 && map.steps[run.nextStep]!.length === 0) return null;
+  if (run.nextStep < REGULAR_STEP_COUNT && map.steps[run.nextStep]!.length === 0) return null;
   return run;
 }
 

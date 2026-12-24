@@ -58,6 +58,10 @@ export interface Settings {
   deadzone: number;
   rumble: boolean;
   screenShake: boolean;
+  /** Accessibility: brighter washes, thicker outlines and larger class badges/telegraphs. */
+  highContrast: boolean;
+  /** Accessibility: fewer particles / flashes and lighter screen shake. */
+  reducedFx: boolean;
   volumes: { master: number; music: number; sfx: number };
   lastStyle: StyleId;
 }

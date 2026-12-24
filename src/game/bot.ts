@@ -73,40 +73,12 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
       const eta = Math.max(0, def.startup - t);
       if (eta > 980) continue;
       const dir = e.facing;
-      const kind = e.attack;
 
-      if (kind === 'dull_swing' || kind === 'gilded_slam') {
-        const cx = e.x + dir * def.offset;
-        const halfW = def.width / 2;
-        const halfD = def.depth / 2;
-        if (Math.abs(p.x - cx) < halfW + 30 && Math.abs(p.y - e.y) < halfD + 22) {
-          let side = p.x >= cx ? 1 : -1;
-          let safeX = cx + side * (halfW + 52);
-          if (safeX < minX || safeX > maxX) {
-            side *= -1;
-            safeX = cx + side * (halfW + 52);
-          }
-          candidates.push({ safeX: clamp(safeX, minX, maxX), safeY: clamp(p.y + (p.y >= e.y ? 1 : -1) * 44, minY, maxY), urgency: eta, kind: 'melee', attackClass: cls });
-        }
-      } else if (kind === 'can_crusher' || kind === 'fault_line') {
-        // RED Guard-Breaker: block/parry fail; outspace, roll through, or jump over.
-        const cx = e.x + dir * def.offset;
-        const halfW = def.width / 2;
-        const halfD = def.depth / 2;
-        if (Math.abs(p.x - cx) < halfW + 28 && Math.abs(p.y - e.y) < halfD + 22) {
-          let side = p.x >= cx ? 1 : -1;
-          let safeX = cx + side * (halfW + 56);
-          if (safeX < minX || safeX > maxX) {
-            side *= -1;
-            safeX = cx + side * (halfW + 56);
-          }
-          candidates.push({ safeX: clamp(safeX, minX, maxX), safeY: clamp(p.y + (p.y >= e.y ? 1 : -1) * 40, minY, maxY), urgency: eta, kind: 'slam', attackClass: cls });
-        }
-      } else if (kind === 'rusher_dash' || kind === 'neon_dash' || kind === 'boss_charge' || kind === 'slide_sweep') {
+      if (def.moveSpeed) {
+        // Dashes, slides and charges travel down a lane while active.
         const speed = def.moveSpeed ?? 600;
         const band = def.depth / 2 + 22;
         if (Math.abs(p.y - e.y) < band) {
-          // While winding up, the lane runs from the enemy forward across its full active travel.
           const x0 = e.x;
           const x1 = e.x + dir * (speed * (def.active / 1000) + 80);
           const lo = Math.min(x0, x1) - 42;
@@ -117,33 +89,27 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
             candidates.push({ safeX: p.x, safeY, urgency: eta, kind: 'lane', attackClass: cls });
           }
         }
-      } else if (kind === 'boss_sweep') {
+      } else if (def.width > 0) {
+        // Melee boxes (forward swings, radial stomps/backhands/tolls).
         const cx = e.x + dir * def.offset;
         const halfW = def.width / 2;
         const halfD = def.depth / 2;
         if (Math.abs(p.x - cx) < halfW + 30 && Math.abs(p.y - e.y) < halfD + 22) {
           let side = p.x >= cx ? 1 : -1;
-          let safeX = cx + side * (halfW + 52);
+          let safeX = cx + side * (halfW + 54);
           if (safeX < minX || safeX > maxX) {
             side *= -1;
-            safeX = cx + side * (halfW + 52);
+            safeX = cx + side * (halfW + 54);
           }
-          candidates.push({ safeX: clamp(safeX, minX, maxX), safeY: p.y, urgency: eta, kind: 'sweep', attackClass: cls });
-        }
-      } else if (kind === 'verdict') {
-        const cx = e.x + dir * def.offset;
-        const halfW = def.width / 2;
-        const halfD = def.depth / 2;
-        if (Math.abs(p.x - cx) < halfW + 28 && Math.abs(p.y - e.y) < halfD + 20) {
-          let side = p.x >= cx ? 1 : -1;
-          let safeX = cx + side * (halfW + 58);
-          if (safeX < minX || safeX > maxX) {
-            side *= -1;
-            safeX = cx + side * (halfW + 58);
-          }
-          candidates.push({ safeX: clamp(safeX, minX, maxX), safeY: clamp(p.y + (p.y >= e.y ? 1 : -1) * 44, minY, maxY), urgency: eta, kind: 'slam', attackClass: cls });
+          // Step out along depth if the box is wide enough that no side room exists.
+          let safeY = clamp(e.y + (p.y >= e.y ? 1 : -1) * (halfD + 36), minY, maxY);
+          candidates.push({
+            safeX: clamp(safeX, minX, maxX), safeY, urgency: eta,
+            kind: halfW + 30 > 100 ? 'slam' : 'melee', attackClass: cls,
+          });
         }
       }
+      // Projectile-only moves are covered by their blast markers in snap.blastInfo below.
     }
 
     for (const b of snap.blastInfo) {

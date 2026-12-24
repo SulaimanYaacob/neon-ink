@@ -1,76 +1,75 @@
-# NEON INK — Game Plan v1.4 (LF2-simple pixel roguelike + entry/defense/animation rework pass) — DELIVERED
+# NEON INK — Game Plan v1.5 (dark-fantasy rework, Slice A) — DELIVERED
 
 **Working title:** NEON INK  
 **Platform:** Desktop browser, 16:9 1280×720 stage on a 640×360 logical pixel grid (×2 nearest-neighbour)  
 **Stack:** Phaser 4.3.0 + TypeScript 7 + Vite 8; DOM/CSS pixel UI; Web Audio synthesis; Playwright + Vitest  
 **Location:** `D:\beat-em-up`  
-**Status:** The **rework pass** (full chibi character/enemy redesign, side-lane entry warnings, class-based defense matrix, diegetic guard/poise indicators, tiered deaths, compact Next screen) is implemented and verified. Training room, run inventory, dedicated audio pass, optional Aseprite pipeline, real-hardware checks and optimisation remain deferred.
+**Status:** **Slice A — dark-fantasy rework** is implemented and verified (full art/UI re-theme, male Inkbound Exile Rin with one neon-ink gauntlet, muted dark-fantasy enemy redesigns with second basic attacks and dedicated guard-stance art, RED Perfect-Parry rule, Warden champions, Shrine/Forge event rooms, 9-room 4-district story run, Accessibility toggles, Bestiary). **Slice B — Endless Depths** (endless mode, depth-gated Hideout unlocks, Cinder Pact / Ember Ward / Grave Tithe, persistent records) follows as the next slice.
 
 ---
 
 ## 1. Vision
 
-**Pitch:** A fast, readable LF2-simple pixel beat ’em up roguelike. Pick a fighter style, use three action buttons + directions, read color-coded enemy specials, clear six branching rooms, run for the exit gate after every clear, pick a tag and next room on one compact screen, and take the color back from The Curator.
+**Pitch:** A fast, readable dark-fantasy pixel beat ’em up roguelike. Pick a fighter style, use three action buttons + directions, read colour-coded enemy specials, cut through nine rooms across four gothic districts, bargain at Shrines and temper your gauntlet at Forges, break two Warden champions, run for the exit gate after every clear, pick a tag and next room on one compact screen, and take the Reliquary back from The Curator.
 
 **Design pillars**
 
-1. **Simple controls, expressive combinations** — Attack / Jump / Defend + directions; `Defend + direction + Attack` supre; double jump; fresh Defend tap = Perfect Parry; `Defend + Jump` Evade Roll. Jump is mobility/air positioning — it does not dodge normal attacks, only special classes.
-2. **Readable characters first** — 3–4-head chibi brawlers with big heads/hands/feet, strong props, bold 1 px ink outlines and flat 4–6 colour palettes, each on an 80×80 LF2-style cell (79×79 art + 1 px transparent safety border, 2× nearest-neighbour). Every enemy has its own body plan and redrawn frames.
-3. **Color-coded defense language** — Normal (block/roll/parry), PURPLE Roll-Breaker (block/parry/jump; roll fails), RED Guard-Breaker (roll/jump/outspace; block+parry fail), YELLOW Jump-Only (jump only). Guard Badge absorbs one hit of any class.
-4. **Diegetic feedback** — no HUD stagger/poise bars: a segmented guard ring cracks around Rin, strong enemies show crack shards, a golden shell when fortified and shatter on BREAK; telegraphed entry warnings, class badges and blast markers carry the rest.
-5. **Playable cleared rooms + compact Next screen** — beating the last wave opens the exit gate; run through it and one screen shows Ink Tag cards + next-room buttons (locked until a tag is picked). Supply/Refuge return to the Next screen without reward cards.
-6. **Roguelike replayability kept** — 3 style-fighters × 25 Ink Tags × seeded 6-room branch map × Curator × Supply/Refuge × Ascension 0–5 × Hideout unlocks.
-7. **Testable from day one** — deterministic 60 Hz sim, 123 unit tests, 20 E2E tests, a deterministic bot soak, visual QA tools, contact sheets.
+1. **Simple controls, expressive combinations** — Attack / Jump / Defend + directions; `Defend + direction + Attack` supers; double jump; fresh Defend tap = Perfect Parry (now also negates RED); `Defend + Jump` Evade Roll.
+2. **Readable dark-fantasy characters** — muted gothic silhouettes with tuned value ladders, warm-dark 1 px ink outlines, baked rim light, one signature detail each (Rin: a single oversized neon-ink gauntlet); class colours stay vivid (normal amber/paper, PURPLE violet, RED hot ember, YELLOW gold). Action-first poses: every windup reads by silhouette alone.
+3. **Color-coded defense language** — Normal (block/roll/parry), PURPLE Roll-Breaker (block/parry/jump; roll fails), **RED Guard-Breaker (parry, roll, jump, outspace; block fails)**, YELLOW Jump-Only (jump only). Guard Badge absorbs one hit of any class.
+4. **Diegetic feedback** — no HUD stagger/poise bars: a segmented rune-etched iron ward ring cracks around Rin, strong enemies show crack shards, a golden shell when fortified and shatter on BREAK; telegraphed entry warnings, class badges and blast markers carry the rest.
+5. **Roguelike structure with events** — 9 rooms / 4 districts; Wardens at R5 give elite-odds tags + bonus Chroma; Shrine (curse → rare/epic tag) and Forge (Chroma → run-permanent tempers) each appear once; Supply/Refuge each once; Ascension 0–5.
+6. **Accessibility** — high-contrast telegraphs and reduced-FX toggles persisted in options; a 9-entry Bestiary reachable from Title, Options and Pause.
+7. **Testable from day one** — deterministic 60 Hz sim, 137 unit tests, 23 E2E tests, deterministic bot soak, visual QA tools, contact sheets.
 
 ---
 
-## 2. Delivered in this pass (entry / defense / character rework)
+## 2. Delivered in this pass (Slice A — dark-fantasy rework)
 
-### Character art (`src/game/art/*`, `src/game/pixelChars.ts`, `src/game/GameScene.ts`)
-- New per-character modules on a frozen contract (`art/types.ts`: `PIXEL_ANIM_FRAMES`, `CharacterArtModule`, cell constants; `art/kit.ts` helpers): `rin.ts`, `dull.ts`, `rusher.ts`, `spitter.ts`, `gilded.ts`, `neonRusher.ts`, `curator.ts`. `pixelChars.ts` is now a thin registry (texture keys, head crops, border guard, bake).
-- **Rin — Neon Courier brawler** (Street / Flow / Ink palettes): oversized teal bomber with cream shearling collar, pink high-tops, high ponytail + long ribbon scarf, headphones, paint canister, wrapped fists; 86 poses per palette.
-- **Enemies rebuilt from scratch**: Dull (squat lineman brute, tiny hooded head, huge pads/forearms, paint-can mallet), Rusher (lanky rubber-limbed speedster, crest, huge gloves/cleats, forearm cleaver), Spitter (tiny hunched body dwarfed by mask + tank + hose), Gilded (top-heavy armoured wall, tiny helm, pauldrons/gauntlets, cape), Neon Rusher (tall sleek showman duelist, long coat/scarf, visor, long energy blade), Curator (colossal halo + ivory mask + hunched coat mass + giant roller, 144 px).
-- New animation contract: core `idle 4, walk 6, run 6, jump/fall/land 1, hurt 1, launched 1, down 2 (+rim), getup 2 (+rim), death 6` plus per-fighter kits. Removed `spawn`, `ko`, `bossSlam`, `bossRain`, `boss_slam`, `boss_rain`. Head crop icons (`px_head_<variant>` + `_sil`) feed warnings; HUD portrait uses a mirrored 30 px crop.
-- `GameScene.pickFrame`: 3-frame startup/active/recovery mapping; 4–6 frame total-progress mapping; 6-frame death mapping; staged enemies hidden until running in; parry/broken/guardBroken/phase states mapped.
+### Art (`src/game/art/*`, `src/game/pixelChars.ts`, `src/game/backgrounds.ts`, `src/game/pixelTags.ts`, `src/game/pixelItems.ts`)
+- **Rin the Inkbound Exile** — lean male exorcist (88 px metric, ~4 heads) in a tattered charcoal hooded mantle, wraps, ragged tabard, oxblood sash, iron-toed boots; ONE oversized neon-ink gauntlet on the lead fist (Street cyan-teal, Flow ghost-green, Ink blood-rose). 30 anims / 90 frames per variant incl. `guardRaise(2)`, `guard(2)`, `guardHit(2)`.
+- **Enemies** (size ladder + 2 basics + 1 special, all frames hand-authored):
+  - Dull 92 px tomb-bell penitent brute + reliquary mallet (`ram` 4f).
+  - Rusher 98 px bandaged flagellant speedster + bone cleaver (`rip` 4f).
+  - Spitter 92 px plague-mask censer acolyte + verdigris tank/hose (`whip` 4f).
+  - Gilded 108 px cathedral-plate executioner + piston gauntlets (`stomp` 4f).
+  - Neon Rusher 112 px blade-saint duellist + energy blade (`crescent` 4f).
+  - The Curator 140 px colossal anti-saint + giant roller (`backhand` 4f).
+  - Variants: `warden_iron` (110 px, `wardenToll` 5f), `warden_sparks` (114 px, `sparkFlurry` 5f), `curator_ascendant` (142 px) → 12 sprite variants total.
+- **Backdrops** — 8 dark-fantasy 640×360 pixel arenas (4 districts × drained/lit): Lantern Market, Arcade Alley, Rooftop Marquee, The Reliquary.
+- **Seals & items** — 25 Ink Tag seals rebuilt as forged reliquary plates; 4 utility icons restyled (ink flask, gore carton, iron bomb, rune shield).
+- **UI** — full dark-fantasy reskin (`src/pixel.css`, `src/styles.css`, `index.html`) with new Shrine, Forge, Bestiary and Accessibility styles.
 
-### Combat (`src/game/combat.ts`)
-- **Side-lane entry**: every wave enemy stages off-screen with `EntryInfo`, shows a warning for `warnMs` (800 ms + 420 ms per order; boss 900 ms; adds 420/760 ms), then runs visibly into the arena and activates. `debugSnapshot()` exposes `warnings` and entry fields. Untargetable/harmless while `spawn`.
-- **Solid bodies**: walking/running into an enemy stops Rin at contact with zero enemy displacement; attacks/knockback still move bodies; enemies steer around each other; `spawn`/dead bodies non-colliding.
-- **Jump rule**: normal attacks hit airborne Rin; special classes whiff while `p.z > JUMP_EVADE_Z (26)`.
-- **Defense classes**: `normal | purple | red | yellow` on every enemy move with the exact pass/fail matrix; roll i-frames stored in `rollIFramesMs` (evade normal + RED only); Guard Badge absorbs one unguarded hit of any class + 500 ms i-frames.
-- **New kits**: `dull_swing`/`can_crusher` (RED), `rusher_dash`/`slide_sweep` (YELLOW), `spitter_throw`/`sticky_geyser` (PURPLE), `gilded_slam`/`fault_line` (RED), `neon_dash`/`neon_cross` (PURPLE), `boss_sweep`/`boss_charge`/`verdict` (RED) + phase-2 `gallery_sweep` (YELLOW waves) and `color_rain` (PURPLE triple blasts). Special cooldowns (3.0–3.6 s); AI special selection ranges; boss patterns per phase.
-- **Timed blasts** extended (`geyser`, `cross`, `gallery`, `colorRain`; old `rain` removed) with `attackClass`, jump evasion and class-aware `hitPlayer` resolution.
-- **Tiered deaths**: regular 800 ms, elite 1100 ms, boss 1800 ms, player 1600 ms + 1900 ms defeat delay; dead bodies inert; `deathMs/deathDurationMs/deathDir` on fighters, `deathMs` on `ko`.
-- **Snapshot additions**: `warnings`, player `rollIFramesMs/dead/deathMs/deathDurationMs`, enemy `attackClass/deathMs/deathDurationMs/deathDir/entrySide/entryWarnMs/entryWarnTotalMs/entryEntering/entryLaneY`; blast `attackClass`.
+### Combat & flow (`src/game/combat.ts`, `src/game/map.ts`, `src/game/run.ts`, `src/game/data.ts`, `src/app.ts`, `src/game/GameScene.ts`)
+- **RED is Perfect-Parryable** (`hitPlayer` guard branch: fresh guard parry for normal/PURPLE/RED; stale RED still shatters guard; roll i-frames evade normal + RED; jump/outspace unaffected).
+- **Second basics + specials + `crescent` blast** — `dull_ram`, `rusher_rip`, `spitter_whip`, `gilded_stomp`, `neon_crescent` (spawns a normal-class `crescent` blast), `boss_backhand`; boss patterns now include `boss_backhand` (with a fixed approach that actually reaches its 120 px range).
+- **Wardens** (`warden: 'iron' | 'sparks'`): Gilded / Neon Rusher bases with HP ×1.7 / ×1.65, damage ×1.12, poise 100 / 65, dedicated patterns with YELLOW `warden_toll` / RED `spark_flurry`, 900 ms entry warning, Warden nameplate + aura, boss-style HUD strip, elite-odds reward + 10 bonus Chroma.
+- **9-room / 4-district map:** R1 Skirmish; R2 [Skirmish|Support]; R3 [Skirmish|Elite]; R4 [Skirmish|Shrine/Forge]; R5 Warden; R6 [Skirmish|Elite]; R7 [Event B|Support B]; R8 [Skirmish|Elite]; R9 Curator. Both supports and both events offered once per run; district-4 density + Ascension backups.
+- **Shrine:** deterministic unheld-curse + rare/epic-tag bargain (`makeShrineOffer`, `resolveShrine`); curses Frail, Blood Price, Leaden Arms, Empty Vessel, Hunted applied run-long via `loadout.curses`; silent when all held.
+- **Forge:** `makeForgeOffers` / `canBuyTemper` / `buyTemper` / `leaveForge`; Whet Ink (+12% melee), Deep Breath (+30 ms parry window), Wide Arc (+15% crit radius) via `loadout.tempers`.
+- **Save v2:** `RunState.version = 2` + `mode`, `curses`, `tempers`; `sanitizeRun` discards v1/invalid saves; `canSaveRun` allows `nextStep ≤ 8`; events save on accept/leave; Warden reward pending until tag pick.
+- **Accessibility:** `Settings.highContrast`, `Settings.reducedFx` (defaults false, persisted) → `GameScene.setAccessibility` (bolder telegraphs/badges/foot rings; fewer sparks/flashes/shake).
+- **Bestiary:** `src/game/bestiary.ts` + overlay (`screen === 'bestiary'`) from Title / Options / Pause, 9 entries with live move classes from `COMBAT_MOVES`.
+- **Scene:** new anims mapping + variant selection (`enemyVariantOf`), guardRaise → guard → guardHit stance machine, class telegraph shapes for every new move, crescent blast marker/burst, Warden/Ascendant nameplates + auras, accessibility modes, all 4 districts pre-baked.
+- **Bot:** danger detection generalized to every melee box/lane/blast (second basics, Warden moves, `crescent` blast) — still clears 10/10 seeded 9-room runs.
 
-### Scene (`src/game/GameScene.ts`)
-- Side-lane warning plates (blinking inward chevrons, head crop, countdown pips, lanes stacked max 2/side, red-gold boss frame) + entry speed lines/dust.
-- Class-coloured windup telegraphs + overhead class badges (normal hollow diamond, PURPLE diamond+X, RED notched square+!, YELLOW triangle+^), new blast markers/falling shapes (geyser, cross, gallery waves, colorRain drops, glob).
-- Diegetic **guard ring** (6 segments, cracks/red pulse/shatter, cracked residual shield icon) and **enemy poise shards / golden fortified shell / break fragments**; removed Canvas poise strips.
-- Tiered death visuals (death anim, `deathDir` flip, ink splash/palette dissolve) and event FX for `evade`, `guardShattered`, `entryStart/entryDone`, `gallerySweep`, class telegraphs, `ko`.
-- `LineupState` now 28 staged states incl. every special; `rigLineup` poses at late-active attack frames.
-
-### Flow & UI (`src/app.ts`, `src/pixel.css`, `src/game/run.ts`)
-- New `screen === 'next'`: Ink Tag cards + Reroll on the left, next room buttons (or single Curator button) on the right; room buttons locked until a tag is picked; picking stays on Next, applies the tag, saves the run and unlocks rooms. Supply/Refuge leave → Next with no reward cards. `View Route / Hide Route` overlay. Boss → results (unchanged results screen with `Run Again / Hideout / Return to Title`). Continue/full map unchanged.
-- Removed HUD Guard Stagger bar and boss poise bar; HUD hints updated (no stagger bar text); Move List and pause sheet rewritten around attack classes, guard ring, solid bodies and Next flow; HUD audio wired for new events.
-- Hooks: `autoPickReward` stays on Next, `nextNode(nodeId)`, `autoWinCombat` → Next/results, `autoPlayCombat` returns `screen: 'next'`, `getState().routeOpen`.
-
-### Bot, tests, tools, docs
-- `src/game/bot.ts`: class-aware jumping (45–400 ms window, double-jump for sequential waves), airborne special immunity, normal spacing/blocking, stable guard hold, RED roll fallback, panic neutral Burst, run counted as actionable, ignores `spawn` targets.
-- Unit tests: **123 in 8 files**, incl. new `rework.test.ts` (20) and `sim-soak.test.ts` (10 seeded full runs), expanded `pixel-art.test.ts` (5).
-- E2E: **20 tests in 4 specs** updated for Next flow, warnings, HUD removal, deterministic real-key parry test.
-- Tools: `rig-sheet.mjs` (28 state sheets + silhouette + 7 close-ups), `pixel-qa.mjs` (31 captures, self-checking), `visual-qa.mjs`, `visual-qa-boss.mjs`, `bot-run.mjs`, `dev-shot.mjs`.
-- Docs: `README.md`, `docs/art-bible.md`, `docs/combat-design.md`, `docs/test-plan.md`, manifest v1.3.0, this plan and the build log `.logs/2026-12-24-entry-defense-rework.md`; `docs/screenshots/` regenerated (69 images).
+### Tests, tools & docs
+- **Unit tests:** **137 in 9 files** — new `dark.test.ts` (13: second basics, Wardens, curses, tempers, RED live parry, class integrity); `data-run` (20) for 9-room map/events/v2 saves; `tags` (14); `pixel-art` (5) for 12 variants/heights/new kits; `sim-soak` still wins every seeded run.
+- **E2E:** **23 in 5 specs** — new `dark.spec.ts` (Bestiary, accessibility persistence, full 9-room flow through Warden / Shrine / Forge / support / Curator); `smoke` (4), `controls` (4), `combat` (8), `roguelike` (4) updated.
+- **Tools:** `rig-sheet.mjs` (new state sheets + `champions.png`), `pixel-qa.mjs` (4 districts / 15-node map), `visual-qa.mjs` (full 9-room run capturing Shrine/Forge/Warden/Bestiary/Curator), `bot-run.mjs` (event handling).
+- **Docs:** README, PLAN, AGENTS, art bible, combat design, test plan, manifest v1.4.0, this plan and the build log `.logs/2026-12-24-dark-fantasy-rework.md`; `docs/screenshots/` regenerated.
 
 ---
 
-## 3. Explicitly not in this pass (next)
+## 3. Next slice (Slice B — Endless Depths, locked brief)
 
-1. **Training room / dojo** with infinite HP/MP, input history and move/parry timing feedback.
-2. **Run-level item inventory** and Supply item offers (Chroma Bombs remain per combat room).
-3. **Dedicated retro audio pass** (new cues reuse the existing synth palette).
-4. **Real-hardware checks & human balance tuning** (physical pad parry feel, real-GPU WebGL, difficulty curve across tag sets).
-5. **Performance optimisation** and optional Aseprite/sprite-sheet pipeline if hand-tuned frames are wanted later.
+- **Entry:** Endless unlocked on Title after first Curator kill; `Descend` after any Curator win keeps the run; fresh Title Endless starts Depth 1 with style + Ascension (applies & stacks) and a starter draft (3 tags pick 1) + Cinder Pact boon if unlocked.
+- **Structure:** Next screens in Endless = +1 Depth pick from 2–3 choices (combat / elite / Shrine / Forge / Supply / Refuge); forced Warden at depths 5/15/25…, forced **Ascendant Curator** (`curator_ascendant`, rotating modifier) at 10/20/30…; Cash Out available on every Next.
+- **Cash Out:** bonus `2 × depth + 25 per 10-depth boss × (1 + 0.05 × asc)`; death banks half + normal marks.
+- **Scaling:** ~+7% HP / +4% damage per depth linear; 6-affix rotation every 5 depths (Blood Moon, Frenzy, Iron Hide, Swift, Grasp, Sunder; rank I/II, max 2 active).
+- **Unlocks (depth-gated, purchasable in Hideout):** **Cinder Pact** boon (Depth 5, ~30 marks), **Ember Ward** tag (Depth 5, ~40, stack ×2), **Grave Tithe** tag (Depth 10, ~50, stack ×2); unlocked tags enter reward pools of both modes; persistent best depth / best cash-out records; Cinder Pact toggle.
+- **New temper:** Cinder Hoard (+1 Ember cap) joins the Forge.
+- **Budget:** bot should reach ~Depth 15–20; story difficulty unchanged.
 
 ---
 
@@ -79,16 +78,17 @@
 | Area | Decision | Status |
 |---|---|---|
 | Engine / build | Phaser 4.3.0, Vite 8, TypeScript strict | Done |
-| Pixel rendering | `PixBuf` rasteriser + baked nearest-neighbour textures; per-fighter modules; 80×80 cells + 1 px border; 2× | Done |
-| Simulation | Pure 60 Hz `CombatSim`; entry lanes, solid bodies, defense classes, roll i-frames, Guard Badge, poise, exit gating, tiered deaths | Done |
-| Enemies | 6 rebuilt chibi identities with kits, cooldowns, phase-2 adds from side lanes, AI special selection | Done |
-| Flow / UI | Compact Next screen + View Route, HUD bars removed, diegetic guard/poise indicators, rewritten Move List/pause rules | Done |
-| Ink Tags | 25 tags (21 base + 4 unlockable), Steady Drip, 25 unique 24×24 seals | Done |
+| Pixel rendering | `PixBuf` rasteriser, 80×80 cells + 1 px border, 2× nearest, dark-fantasy palettes + rim pass | Done |
+| Simulation | Pure 60 Hz `CombatSim`: second basics, `crescent` blast, Wardens, curses/tempers, RED parry | Done |
+| Enemies | 6 dark-fantasy identities + 2 Warden variants + Ascendant variant, two basics + specials | Done |
+| Flow / UI | 9 rooms / 4 districts, Next, Shrine, Forge, Bestiary, Accessibility, dark-fantasy reskin | Done |
+| Ink Tags | 25 tags, reliquary seals; cursed-bargain & Forge economy | Done |
 | Input | 8 keyboard / 4 pad actions, held Defend, `pollMenu()`, live `commandDir()` | Done |
-| Audio | Existing Web Audio synth + new event mappings | Partial (retro pass later) |
-| Tests | **123 unit tests / 8 files**, **20 E2E tests / 4 specs** | Done |
-| Visual QA | `rig-sheet` 37 files, `pixel-qa` 31 captures (`failures []`), `visual-qa` + `visual-qa-boss`, `bot-run` (QA-WIN-1 + SOAK-E victory), 69 screenshots | Done |
-| Docs | README, PLAN, AGENTS, art bible, combat design, test plan, manifest v1.3.0, build log | Done |
+| Audio | Existing Web Audio synth; new event mappings | Partial (retro pass later) |
+| Tests | **137 unit tests / 9 files**, **23 E2E tests / 5 specs** | Done |
+| Visual QA | `rig-sheet`, `pixel-qa`, `visual-qa`, `visual-qa-boss`, `bot-run`; refreshed `docs/screenshots/` | Done |
+| Docs | README, PLAN, AGENTS, art bible, combat design, test plan, manifest v1.4.0, build log | Done |
+| Endless Depths | Slice B (see §3) | Next |
 
 Project layout and file map are in `README.md`; cell/art standards are in `docs/art-bible.md`; exact rules and numbers are in `docs/combat-design.md`.
 
@@ -96,20 +96,19 @@ Project layout and file map are in `README.md`; cell/art standards are in `docs/
 
 ## 5. Verification snapshot (final, quiet workspace)
 
-- `npm.cmd test` — **123/123 passed, 8 files**: `data-run` 19, `input` 9, `combat` 12, `tags` 14, `lf2` 43, `pixel-art` 5, `rework` 20, `sim-soak` 1 (~2.2 s).
+_Filled from the final QA pass — see `.logs/2026-12-24-dark-fantasy-rework.md` for the command outputs._
+
+- `npm.cmd test` — **137/137 passed, 9 files**: `combat` 12, `dark` 13, `data-run` 20, `input` 9, `lf2` 43, `pixel-art` 5, `rework` 20, `sim-soak` 1, `tags` 14.
 - `npx.cmd tsc --noEmit` — clean.
-- `npx.cmd playwright test` — **20/20 passed** in 3.2 min: `smoke` 4, `controls` 4, `combat` 8 (incl. deterministic real-key Perfect Parry + stale-guard block, exit gate → Next screen, HUD bars gone), `roguelike` 4 (Next + support rooms + boss, bot full run on QA-WIN-1, defeat/abandon, Hideout).
-- `npm.cmd run build` — clean; JS 1,991.04 kB raw / 545.62 kB gzip, CSS 76.66 kB / 13.59 kB gzip.
-- `npm.cmd run validate` — **0 problems**: manifest v1.3.0 (12 entries: 8 code-generated groups, 4 external packages/fonts), 30 source files with no external asset references.
-- Preview smoke on built `dist/` — title NEON INK, renderer 1, bot-cleared first room → Next, zero errors.
-- **Bot soak:** `bot-run.mjs --seed=QA-WIN-1 --style=street --asc=0 --unlockAll --shots` — victory, 7 rooms, HP 67/100, 41 marks, zero console errors; `--seed=SOAK-E --style=flow --asc=1 --unlockAll` — victory, 7 rooms, HP 45/90, 41 marks, zero errors. Sim-level `sim-soak.test.ts`: 10/10 runs victory (street/flow/ink, asc 0–3), every signature special cast organically.
-- **Visual QA:** `rig-sheet.mjs` → 37 files, 0 errors; `pixel-qa.mjs` → 31 captures, `failures []`, 0 errors; `visual-qa.mjs` + `visual-qa-boss.mjs` → victory results, 0 errors. 69 curated images copied to `docs/screenshots/`.
-- **FPS:** title 60.01 fps (p95 17.8 ms), 3-enemy combat 60.01 fps (p95 18.7 ms) on software WebGL.
+- `npx.cmd playwright test` - **23/23 passed** in 2.2 min, 5 specs (`smoke` 4, `controls` 4, `combat` 8, `roguelike` 4, `dark` 3).
+- `npm.cmd run build` — clean (sizes in build log).
+- `npm.cmd run validate` — **0 problems**: manifest v1.4.0 (12 entries), 31 source files with no external asset references.
+- Bot soak `bot-run.mjs --seed=QA-WIN-1 --style=street --asc=0 --unlockAll` — victory in 9 rooms through Shrine/Forge/Warden/Curator, zero console errors.
+- Visual QA tools (`rig-sheet`, `pixel-qa`, `visual-qa`) — zero page/console errors; screenshots refreshed.
 
 ---
 
-## 6. Backlog (post-pass)
+## 6. Backlog (post-Slice B)
 
-- Training room + live input history / parry timing trainer; run-level item inventory / Supply item offers; dedicated retro audio pass; performance profiling/optimisation; real-hardware controller/WebGL/display checks; human balance pass on the boss and tag sets.
-- More enemy types/hazards only after the core loop feels approved in human play.
-- Optional daily seeds/leaderboards, local co-op, touch layout, desktop wrapper.
+- Training room + live input history / parry timing trainer; run-level item inventory / Supply item offers; dedicated retro audio pass; performance profiling/optimisation; real-hardware controller/WebGL/display checks; human balance pass on Wardens, Ascendant Curator and Endless scalings.
+- Daily seeds/leaderboards, local co-op, touch layout, desktop wrapper.

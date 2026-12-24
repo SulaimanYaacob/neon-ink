@@ -77,6 +77,8 @@ export function defaultSettings(): Settings {
     deadzone: 0.25,
     rumble: true,
     screenShake: true,
+    highContrast: false,
+    reducedFx: false,
     volumes: { master: 0.8, music: 0.65, sfx: 0.85 },
     lastStyle: 'street',
   };
@@ -158,6 +160,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     deadzone: clamp(asNumber(obj.deadzone, def.deadzone), 0.1, 0.4),
     rumble: asBool(obj.rumble, def.rumble),
     screenShake: asBool(obj.screenShake, def.screenShake),
+    highContrast: asBool(obj.highContrast, def.highContrast),
+    reducedFx: asBool(obj.reducedFx, def.reducedFx),
     volumes: {
       master: clamp(asNumber(volumesRaw.master, def.volumes.master), 0, 1),
       music: clamp(asNumber(volumesRaw.music, def.volumes.music), 0, 1),

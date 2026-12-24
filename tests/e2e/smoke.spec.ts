@@ -143,9 +143,9 @@ test.describe('Smoke & UI shell', () => {
     await openGame(page);
     await expect(page.locator('[data-act="continue-run"]')).toHaveCount(0);
     await startDebugRun(page, { seed: 'MAP-UI-TEST' });
-    // 6 regular steps with 1-2 nodes each + boss. D1: 1 + 2 = 3 nodes, D2: 2 + 2 = 4, D3: 2 + 2 = 4 + boss.
-    await expect(page.locator('.district-col')).toHaveCount(3);
-    await expect(page.locator('.map-node')).toHaveCount(12);
+    // 9-room run across 4 districts: D1 1+2, D2 2+2, D3 2+1(warden)+2, D4 2+2+boss = 15 nodes.
+    await expect(page.locator('.district-col')).toHaveCount(4);
+    await expect(page.locator('.map-node')).toHaveCount(15);
     await expect(page.locator('.map-node.is-available')).toHaveCount(1);
     await expect(page.locator('.map-node.is-future').first()).toBeDisabled();
     await expect(page.locator('.map-node.node--boss')).toHaveClass(/is-future/);

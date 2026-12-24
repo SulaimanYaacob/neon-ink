@@ -32,7 +32,9 @@ const STATES = [
   ['attack', 'ATTACK'],
   ['burst', 'INK BURST'],
   ['jump', 'JUMP'],
+  ['guardRaise', 'GUARD RAISE'],
   ['guard', 'GUARD'],
+  ['guardHit', 'GUARD RECOIL'],
   ['roll', 'EVADE ROLL'],
   ['pickup', 'PICK UP'],
   ['parry', 'PERFECT PARRY'],
@@ -40,6 +42,12 @@ const STATES = [
   ['guardBroken', 'GUARD BROKEN'],
   ['broken', 'POISE BROKEN'],
   ['throw', 'PAINT GLOB (NORMAL)'],
+  ['ram', 'SHOULDER RAM (NORMAL)'],
+  ['rip', 'RISING RIP (NORMAL)'],
+  ['whip', 'HOSE WHIP (NORMAL)'],
+  ['stomp', 'QUAKE STOMP (NORMAL)'],
+  ['crescent', 'CRESCENT CAST (NORMAL)'],
+  ['backhand', 'BACKHAND ROLLER (NORMAL)'],
   ['canCrusher', 'CAN CRUSHER (RED)'],
   ['slideSweep', 'SLIDE SWEEP (YELLOW)'],
   ['geyser', 'STICKY GEYSER (PURPLE)'],
@@ -49,6 +57,8 @@ const STATES = [
   ['verdict', 'VERDICT (RED)'],
   ['gallerySweep', 'GALLERY SWEEP (YELLOW)'],
   ['colorRain', 'COLOR RAIN (PURPLE)'],
+  ['wardenToll', 'IRON TOLL (YELLOW)'],
+  ['sparkFlurry', 'SPARK FLURRY (RED)'],
   ['phase', 'PHASE 2 ROAR'],
   ['hurt', 'HURT'],
   ['death', 'DEATH'],
@@ -171,6 +181,26 @@ try {
     await page.waitForTimeout(80);
     await capture(`closeup-${k.id}.png`);
   }
+
+  // Champion / Ascendant variants sheet (Warden of Iron, Warden of Sparks, Ascendant Curator).
+  const CHAMPS = [
+    { id: 'warden_iron', name: 'WARDEN OF IRON' },
+    { id: 'warden_sparks', name: 'WARDEN OF SPARKS' },
+    { id: 'curator_ascendant', name: 'ASCENDANT CURATOR' },
+  ];
+  await lineup({ state: 'idle', backdrop: 'ink', variants: CHAMPS.map((c) => c.id) });
+  await page.evaluate(({ labels, css }) => {
+    const root = document.getElementById('ui-root');
+    let style = document.getElementById('sheet-style');
+    if (!style) { style = document.createElement('style'); style.id = 'sheet-style'; document.head.appendChild(style); }
+    style.textContent = css;
+    root.innerHTML =
+      `<div class="sheet-title" style="color:#97a2ba">CHAMPIONS &amp; ASCENDANT - IDLE</div>` +
+      `<div class="sheet-sub" style="color:#97a2ba">NEON INK - 80x80 CELLS (79x79 ART + 1PX BORDER) - 2X NEAREST</div>` +
+      labels.map((name, i) => `<div class="sheet-label" style="left:${640 + (i - (labels.length - 1) / 2) * 190}px; color:#97a2ba">${name}</div>`).join('');
+  }, { labels: CHAMPS.map((c) => c.name), css: SHEET_CSS });
+  await page.waitForTimeout(80);
+  await capture('champions.png');
 } catch (e) {
   errors.push(`tool error: ${e?.message ?? e}`);
   exitCode = 1;

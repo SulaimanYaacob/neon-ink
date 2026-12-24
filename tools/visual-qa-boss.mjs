@@ -1,4 +1,5 @@
-// Captures boss-arena, refuge and victory screens for visual QA / documentation.
+// Captures boss-arena, boss-map, refuge and victory screens for visual QA / documentation.
+// Walks a 9-room dark-fantasy run through the Next screen, leaving any Shrine/Forge/Shop event on the way.
 import { chromium } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,33 @@ async function shot(name, wait = 380) {
 async function gotoReady() {
   await page.waitForFunction(() => window.__NEONINK__?.getState().ready === true, null, { timeout: 30000 });
 }
+const waitScreen = (s, timeout = 12000) => page.waitForFunction((name) => window.__NEONINK__.getState().screen === name, s, { timeout });
+
+async function enterRoom(node) {
+  const st = await S();
+  const sel = st.screen === 'map'
+    ? `.map-node.is-available[data-node="${node.id}"]`
+    : `.next-node.is-available[data-node="${node.id}"]`;
+  await page.locator(sel).click();
+  await page.waitForTimeout(160);
+}
+
+/** Clear any non-combat screen we entered (events/support) and pick up a pending reward. */
+async function settle() {
+  for (let i = 0; i < 6; i++) {
+    const st = await S();
+    if (st.screen === 'shrine') { await page.locator('[data-act="shrine-leave"]').click(); await waitScreen('next'); continue; }
+    if (st.screen === 'forge') { await page.locator('[data-act="leave-forge"]').click(); await waitScreen('next'); continue; }
+    if (st.screen === 'shop') { await page.locator('[data-act="leave-shop"]').click(); await waitScreen('next'); continue; }
+    if (st.screen === 'refuge') {
+      const canRest = await page.locator('[data-act="refuge-rest"]').isEnabled();
+      await page.locator(canRest ? '[data-act="refuge-rest"]' : '[data-act="refuge-meditate"]').click();
+      await waitScreen('next'); continue;
+    }
+    if (st.screen === 'next' && st.run?.reward) { await N('autoPickReward'); await page.waitForTimeout(200); continue; }
+    break;
+  }
+}
 
 await page.goto('http://127.0.0.1:5173/?test=1', { waitUntil: 'domcontentloaded' });
 await gotoReady();
@@ -30,29 +58,29 @@ await page.waitForTimeout(2800);
 // ── Run A: reach the boss, capture the fight and results ────────────────────
 await N('startRun', { seed: 'BOSS-QA-7', style: 'ink', ascension: 2, skipIntro: true });
 await page.waitForTimeout(300);
-for (let step = 0; step < 6; step++) {
+for (let step = 0; step < 8; step++) {
+  await settle();
   const choices = await N('currentChoices');
-  const combat = choices.find((c) => c.type === 'skirmish') ?? choices.find((c) => c.type === 'elite') ?? choices[0];
-  await page.locator(`.map-node.is-available[data-node="${combat.id}"]`).click();
-  await page.waitForTimeout(180);
-  let st = await S();
-  if (st.screen !== 'combat') { console.log('unexpected (not combat)', step, st.screen, choices); break; }
-  await N('autoWinCombat');
-  await page.waitForTimeout(180);
-  st = await S();
-  if (st.screen === 'next') {
-    // Pick the pending Ink Tag on the compact Next screen (stays on Next, unlocks the room buttons).
-    await N('autoPickReward');
-    await page.waitForTimeout(220);
-    st = await S();
+  if (!choices.length) { console.log('no choices at', step); break; }
+  if (choices.length === 1 && choices[0].type === 'boss') break;
+  const pick = choices.find((c) => c.type === 'skirmish') ?? choices.find((c) => c.type === 'elite') ?? choices.find((c) => c.type === 'warden') ?? choices[0];
+  await enterRoom(pick);
+  const st = await S();
+  if (st.screen === 'combat') {
+    await N('autoWinCombat');
+    await page.waitForTimeout(200);
+  } else {
+    await settle();
   }
-  if (st.screen !== 'next' && st.screen !== 'map') { console.log('unexpected after autoWin', step, st.screen); break; }
 }
 let st = await S();
-console.log('at boss map?', st.screen, st.run?.nextStep, (await N('currentChoices')).map((c) => c.id));
+console.log('at boss?', st.screen, st.run?.nextStep, (await N('currentChoices')).map((c) => c.id));
 if ((await N('currentChoices')).some((c) => c.type === 'boss')) {
+  await settle();
   await shot('13-boss-map');
-  await page.locator('.map-node.is-available[data-node="boss-curator"]').click();
+  const boss = (await N('currentChoices')).find((c) => c.type === 'boss');
+  await enterRoom(boss);
+  await waitScreen('combat');
   await page.waitForTimeout(700);
   await shot('14-boss-start', 500);
   await N('autoPlayCombat', 2000);
@@ -60,6 +88,7 @@ if ((await N('currentChoices')).some((c) => c.type === 'boss')) {
   await N('autoPlayCombat', 2500);
   await shot('16-boss-fight-2');
   await N('autoWinCombat');
+  await waitScreen('results');
   await page.waitForTimeout(500);
   await shot('17-victory');
 }
@@ -73,29 +102,30 @@ await page.waitForTimeout(2800);
 await N('startRun', { seed: 'QA-WIN-1', style: 'flow', ascension: 0, skipIntro: true });
 await page.waitForTimeout(300);
 let refugeDone = false;
-for (let step = 0; step < 6 && !refugeDone; step++) {
+for (let step = 0; step < 8 && !refugeDone; step++) {
+  await settle();
   const choices = await N('currentChoices');
   const refuge = choices.find((c) => c.type === 'refuge');
   const pick = refuge ?? choices.find((c) => c.type === 'skirmish') ?? choices.find((c) => c.type === 'elite') ?? choices[0];
+  if (!pick) break;
   if (pick.type === 'refuge') {
     await N('setHp', 44);
-    await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
-    await page.waitForTimeout(350);
+    await enterRoom(pick);
+    await waitScreen('refuge');
+    await page.waitForTimeout(320);
     await shot('12-refuge');
     refugeDone = true;
     break;
   }
-  await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
-  await page.waitForTimeout(180);
+  await enterRoom(pick);
   const s2 = await S();
   if (s2.screen === 'combat') {
     await N('autoWinCombat');
     await page.waitForTimeout(200);
-    if ((await S()).screen === 'next') { await N('autoPickReward'); await page.waitForTimeout(220); }
-  } else if (s2.screen === 'shop') {
-    await page.locator('[data-act="leave-shop"]').click();
-    await page.waitForTimeout(250);
+  } else {
+    await settle();
   }
 }
 console.log('refugeDone', refugeDone, 'errors', JSON.stringify(errors.slice(0, 5)));
 await browser.close();
+if (errors.length) process.exitCode = 1;

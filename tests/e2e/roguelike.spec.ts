@@ -77,156 +77,95 @@ test.describe('Roguelike systems & meta', () => {
     expect(errors).toEqual([]);
   });
 
-  test('Next screen + support rooms: tag pick unlocks rooms, Supply/Refuge skip reward cards, Fresh Coat, boss victory through the UI', async ({ page }) => {
+  test('compact Next screen: unlocked rooms, run saved only after a tag pick, Continue resumes on the full route map', async ({ page }) => {
     const errors = await openGame(page);
-    await page.evaluate(() => (window as any).__NEONINK__.setSeenIntro(true));
-    await page.evaluate(() => (window as any).__NEONINK__.startRun({ seed: 'E2E-SUPPORT-1', style: 'street', ascension: 0, skipIntro: true }));
+    await page.evaluate(() => (window as any).__NEONINK__.startRun({ seed: 'E2E-NEXT-1', style: 'street', ascension: 0, skipIntro: true }));
     await waitForScreen(page, 'map');
-    let shopSeen = 0;
-    let refugeSeen = 0;
-    let boughtTag = false;
-
-    for (let step = 0; step <= 5; step++) {
-      // Landed on the Next screen after the previous room (or the route map for room 1).
-      const at = await getState(page);
-      if (at.screen === 'next') {
-        expect(at.run.nextStep).toBe(step);
-        if (at.run.reward) {
-          // Combat clear: 3 Ink Tag cards on the left, next-room buttons locked until one is picked.
-          await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
-          await expect(page.locator('.next-node.is-locked').first()).toBeDisabled();
-          expect(await page.locator('.next-node.is-locked').count()).toBeGreaterThan(0);
-          const tagId = await page.locator('.next-reward-grid .tag-card').first().getAttribute('data-tag');
-          await page.locator('.next-reward-grid .tag-card').first().click();
-          await waitForScreen(page, 'next');
-          const afterPick = await getState(page);
-          expect(afterPick.screen).toBe('next');
-          expect(afterPick.run.reward).toBeNull();
-          expect(afterPick.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
-          expect(await page.locator('.next-node.is-locked').count()).toBe(0);
-          // Saved run is available once a tag is picked.
-          expect(await page.evaluate(() => (window as any).__NEONINK__.getSavedRun())).not.toBeNull();
-        } else {
-          // Coming out of Supply/Refuge: the Next screen offers rooms only, no reward cards.
-          await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
-          await expect(page.locator('.next-empty-panel')).toBeVisible();
-          expect(await page.locator('.next-node.is-available').count()).toBeGreaterThan(0);
-        }
-      } else {
-        expect(at.screen).toBe('map');
-      }
-
-      const choices = await mapChoices(page);
-      expect(choices.length).toBeGreaterThan(0);
-      // Rooms 2, 4, 6 (indices 1, 3, 5) offer a support room. Take every support room to guarantee both types.
-      const support = choices.find((c) => c.type === 'supply' || c.type === 'refuge');
-      const combat = choices.find((c) => c.type === 'skirmish') ?? choices.find((c) => c.type === 'elite');
-      const pick = step % 2 === 1 && support ? support : (combat ?? choices[0]!);
-
-      if (pick.type === 'supply') {
-        await page.evaluate(() => (window as any).__NEONINK__.setChroma(300));
-        await page.evaluate(() => { const s = (window as any).__NEONINK__.getState(); (window as any).__NEONINK__.setHp(Math.max(30, s.run.hp - 40)); });
-      }
-      if (pick.type === 'refuge') {
-        await page.evaluate(() => { const s = (window as any).__NEONINK__.getState(); (window as any).__NEONINK__.setHp(Math.max(10, Math.floor(s.run.maxHp * 0.4))); });
-      }
-      const beforeHp = (await getState(page)).run.hp;
-      const beforeTags = Object.values((await getState(page)).run.tags).reduce((a: number, b: any) => a + b, 0) as number;
-      await chooseRoom(page, pick.id);
-
-      if (pick.type === 'skirmish' || pick.type === 'elite') {
-        await waitForScreen(page, 'combat');
-        const res = await page.evaluate(() => (window as any).__NEONINK__.autoWinCombat());
-        expect(res).toBe(true);
-        await waitForScreen(page, 'next');
-        const st = await getState(page);
-        expect(st.run.nextStep).toBe(step + 1);
-        expect(st.run.reward).not.toBeNull();
-        expect(st.run.path[st.run.path.length - 1].nodeId).toBe(pick.id);
-      } else if (pick.type === 'supply') {
-        await waitForScreen(page, 'shop');
-        shopSeen++;
-        await expect(page.locator('.shop-grid .offer-card')).toHaveCount(3);
-        const offers = (await getState(page)).run.shop.offers as any[];
-        const tagOffer = offers.find((o) => o.kind === 'tag');
-        expect(tagOffer).toBeTruthy();
-        // Buy the Ink Tag offer
-        await page.locator('.offer-card button[data-offer="tag-offer"]').click();
-        await expect(page.locator('.offer-card button[data-offer="tag-offer"]')).toBeDisabled();
-        let st = await getState(page);
-        expect(st.run.tags[tagOffer.tagId]).toBeGreaterThanOrEqual(1);
-        expect(st.run.chroma).toBeLessThan(300);
-        boughtTag = true;
-        // Buy heal if hurt and affordable
-        const healBtn = page.locator('.offer-card button[data-offer="heal-offer"]');
-        if (await healBtn.isEnabled()) {
-          const hpBefore = st.run.hp;
-          await healBtn.click();
-          st = await getState(page);
-          expect(st.run.hp).toBeGreaterThan(hpBefore);
-        }
-        await page.locator('[data-act="leave-shop"]').click();
-        // Leaving Supply lands on the Next screen for the following step with no reward cards.
-        await waitForScreen(page, 'next');
-        st = await getState(page);
-        expect(st.run.nextStep).toBe(step + 1);
-        expect(st.run.reward).toBeNull();
-        await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
-        await expect(page.locator('.next-empty-panel')).toBeVisible();
-      } else if (pick.type === 'refuge') {
-        await waitForScreen(page, 'refuge');
-        refugeSeen++;
-        await expect(page.locator('.choice-card')).toHaveCount(2);
-        // At the first refuge with low HP, rest; at later ones prefer meditate for a tag.
-        const canRest = await page.locator('[data-act="refuge-rest"]').isEnabled();
-        if (canRest) {
-          await page.locator('[data-act="refuge-rest"]').click();
-        } else {
-          await page.locator('[data-act="refuge-meditate"]').click();
-        }
-        await waitForScreen(page, 'next');
-        const st = await getState(page);
-        expect(st.run.nextStep).toBe(step + 1);
-        expect(st.run.reward).toBeNull();
-        await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
-        if (canRest) expect(st.run.hp).toBeGreaterThan(beforeHp);
-        else expect(Object.values(st.run.tags).reduce((a: number, b: any) => a + b, 0)).toBeGreaterThan(beforeTags);
-      }
-    }
-
-    expect(shopSeen).toBeGreaterThanOrEqual(1);
-    expect(refugeSeen).toBeGreaterThanOrEqual(1);
-    expect(boughtTag).toBe(true);
-
-    // Boss step: the Next screen shows the single Curator button (reward cards only if a room reward is pending).
-    await waitForScreen(page, 'next');
-    await pickNextReward(page, ['second_wind', 'thick_skin', 'fresh_coat']);
-    const choices = await mapChoices(page);
-    expect(choices.map((c) => c.type)).toEqual(['boss']);
-    await expect(page.locator('.next-node.is-available[data-node="boss-curator"]')).toBeVisible();
-    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
-    await page.locator('.next-node.is-available[data-node="boss-curator"]').click();
+    const firstId = await page.locator('.map-node.is-available').first().getAttribute('data-node');
+    await page.locator('.map-node.is-available').first().click();
     await waitForScreen(page, 'combat');
-    await expect(page.locator('#hud-boss')).toBeVisible();
-    await expect(page.locator('#hud-boss')).toContainText('THE CURATOR');
     await page.evaluate(() => (window as any).__NEONINK__.autoWinCombat());
-    await waitForScreen(page, 'results');
-    await expect(page.locator('.result-banner')).toHaveClass(/is-win/);
-    await expect(page.locator('.result-banner')).toContainText('COLOR RESTORED');
-    await expect(page.locator('.path-list')).toContainText('The Curator');
-    const st = await getState(page);
-    expect(st.run.result).toBe('victory');
-    expect(st.meta.wins).toBe(1);
-    expect(st.meta.bestTimeMs).not.toBeNull();
-    expect(st.run.marksAwarded).toBeGreaterThan(15);
-    expect(await page.evaluate(() => (window as any).__NEONINK__.getSavedRun())).toBeNull();
-    // Results → Hideout shows the marks and the win-unlocked Ascension path
-    await page.locator('.result-actions [data-act="results-hideout"]').click();
-    await expect(page.locator('.screen-title')).toContainText('INK MARKS');
-    await expect(page.locator('.screen-head')).toContainText(`${st.meta.inkMarks} Ink Marks`);
+    await waitForScreen(page, 'next');
+
+    // Pending reward: 3 tag cards on the left, room buttons locked on the right, no saved-run snapshot yet.
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
+    expect(await page.locator('.next-node.is-locked').count()).toBeGreaterThan(0);
+    const locked = page.locator('.next-node.is-locked').first();
+    await expect(locked).toBeDisabled();
+    await expect(locked).toContainText('LOCKED');
+    await expect(page.locator('#next-room-hint')).toContainText(/Pick an Ink Tag/i);
+    // A pending reward blocks a new snapshot: the saved run stays at the earlier map state (nextStep 0).
+    const savedBeforePick = await page.evaluate(() => (window as any).__NEONINK__.getSavedRun());
+    expect(savedBeforePick?.nextStep ?? 0).toBe(0);
+    // Reroll works only before picking.
+    const rerollBefore = (await getState(page)).run.rerolls;
+    if (rerollBefore > 0) {
+      const before = await page.locator('.next-reward-grid .tag-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-tag')));
+      await page.locator('[data-act="reroll-reward"]').click();
+      await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
+      const after = await page.locator('.next-reward-grid .tag-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-tag')));
+      expect(after.length).toBe(3);
+      expect(before.length).toBe(3);
+      expect((await getState(page)).run.rerolls).toBe(rerollBefore - 1);
+    }
+    // Pick a tag: stays on Next, reward panel empties, rooms unlock, and the run is saved at nextStep 1.
+    const tagId = await page.locator('.next-reward-grid .tag-card').first().getAttribute('data-tag');
+    await page.locator('.next-reward-grid .tag-card').first().click();
+    await waitForScreen(page, 'next');
+    const afterPick = await getState(page);
+    expect(afterPick.run.reward).toBeNull();
+    expect(afterPick.run.nextStep).toBe(1);
+    expect(afterPick.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
+    await expect(page.locator('.next-empty-panel')).toBeVisible();
+    await expect(page.locator('.next-node.is-available[data-node]').first()).toBeEnabled();
+    const saved = await page.evaluate(() => (window as any).__NEONINK__.getSavedRun());
+    expect(saved).not.toBeNull();
+    expect(saved.nextStep).toBe(1);
+    // View Route overlay toggles in place and adds no duplicate choose actions.
+    await page.locator('[data-act="toggle-route"]').click();
+    await expect(page.locator('.next-route-panel')).toBeVisible();
+    await expect(page.locator('.next-route-panel [data-act="choose-node"]')).toHaveCount(0);
+    await expect(page.locator('.next-route-panel .map-node')).toHaveCount(15);
+    await shotNext(page);
+    await page.locator('[data-act="toggle-route"]').click();
+    await expect(page.locator('.next-route-panel')).toHaveCount(0);
+
+    // Reload → Continue restores the run at the full route map with the picked tag.
+    await page.reload();
+    await page.waitForFunction(() => (window as any).__NEONINK__?.getState().ready === true);
+    await expect(page.locator('[data-act="continue-run"]')).toBeVisible();
+    await page.locator('[data-act="continue-run"]').click();
+    await waitForScreen(page, 'map');
+    const cont = await getState(page);
+    expect(cont.run.seed).toBe('E2E-NEXT-1');
+    expect(cont.run.nextStep).toBe(1);
+    expect(cont.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
+    expect(cont.run.path[cont.run.path.length - 1].nodeId).toBe(firstId);
+    await expect(page.locator('.map-node.is-available')).toHaveCount(2);
+    // The second room can be entered from the full map too (nextStep advanced correctly from 9-room map).
+    const avail = page.locator('.map-node.is-available').first();
+    await avail.click();
+    await page.waitForFunction(() => ['combat', 'shop', 'refuge', 'shrine', 'forge'].includes((window as any).__NEONINK__.getState().screen));
     expect(errors).toEqual([]);
-    expect(st.errors).toEqual([]);
+    expect(cont.errors).toEqual([]);
   });
+
+  async function shotNext(page: Page): Promise<void> {
+    // Layout sanity for the Next screen at 1280x720: nothing overflows and cards/nodes stay inside the stage.
+    const m = await page.evaluate(() => {
+      const root = document.querySelector('.screen--next');
+      const rects = [...document.querySelectorAll('.screen--next .next-col, .screen--next .next-node, .screen--next .next-tags, .screen--next .next-foot')].map((el) => el.getBoundingClientRect());
+      return {
+        root: !!root,
+        overflow: rects.some((r) => r.right > 1281 || r.bottom > 721 || r.left < -1 || r.top < -1),
+        scrollH: root?.scrollHeight ?? 0, clientH: root?.clientHeight ?? 0,
+      };
+    });
+    expect(m.root).toBe(true);
+    expect(m.overflow).toBe(false);
+    expect(m.scrollH).toBeLessThanOrEqual(m.clientH + 2);
+  }
 
   test('defeat, abandoned run from map, and abandoned run from pause all produce a results report', async ({ page }) => {
     const errors = await openGame(page);
@@ -327,6 +266,22 @@ test.describe('Roguelike systems & meta', () => {
         if (hpNow.hp < hpNow.maxHp * 0.65) await page.locator('[data-act="refuge-rest"]').click();
         else await page.locator('[data-act="refuge-meditate"]').click();
         await waitForScreen(page, 'next');
+      } else if (now === 'shrine') {
+        const offer = await page.evaluate(() => (window as any).__NEONINK__.currentShrineOffer());
+        const accept = !!offer && !!offer.tagId && offer.curse !== 'frail' && offer.curse !== 'blood_price';
+        await page.locator(`[data-act="${accept ? 'shrine-accept' : 'shrine-leave'}"]`).click();
+        await waitForScreen(page, 'next');
+      } else if (now === 'forge') {
+        const offers = await page.evaluate(() => (window as any).__NEONINK__.currentForgeOffers());
+        for (const o of offers) {
+          const cur = await getState(page);
+          if (o.buyable && cur.run.chroma - o.price >= 15) {
+            await page.locator(`[data-act="buy-temper"][data-temper="${o.id}"]`).click();
+            await page.waitForTimeout(80);
+          }
+        }
+        await page.locator('[data-act="leave-forge"]').click();
+        await waitForScreen(page, 'next');
       }
     };
 
@@ -376,8 +331,9 @@ test.describe('Roguelike systems & meta', () => {
     await expect(page.locator('.result-banner')).toContainText('COLOR RESTORED');
     const st = await getState(page);
     expect(st.run.result).toBe('victory');
-    expect(st.run.path.length).toBe(7);
-    expect(st.run.path[6].type).toBe('boss');
+    expect(st.run.path.length).toBe(9);
+    expect(st.run.path[4].type).toBe('warden');
+    expect(st.run.path[8].type).toBe('boss');
     // unlockAll seeded 1 win (to unlock Ascension); this victory raises it to 2.
     expect(st.meta.wins).toBe(2);
     expect(st.run.marksAwarded).toBeGreaterThanOrEqual(30);

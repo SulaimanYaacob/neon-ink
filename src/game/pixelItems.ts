@@ -1,7 +1,8 @@
 /**
- * Utility item definitions + hand-drawn 16×16 pixel icons.
- * Icon rules (research-backed): silhouette first, one distinct outer shape per family,
- * one exaggerated feature, consistent 1 px ink outline, flat value contrast beyond hue.
+ * Utility item definitions + hand-drawn 16×16 pixel icons, restyled as dark-fantasy reliquary
+ * objects: alchemical ink flask, bone reliquary carton, blackened-iron soul-orb bomb and an
+ * iron ward shield. Icon rules: silhouette first, one distinct outer shape per family, one bright
+ * accent each, a consistent 1 px ink outline, flat colours with value contrast beyond hue.
  */
 import type Phaser from 'phaser';
 import { PX, PixBuf, hex, registerCanvasTexture, type RGB } from './pixelCore';
@@ -40,95 +41,144 @@ export const ITEM_DEFS: Record<ItemKind, ItemDef> = {
 
 export const ITEM_KINDS: ItemKind[] = ['ink_soda', 'paint_carton', 'chroma_bomb', 'guard_badge'];
 
+// Dark-fantasy reliquary palette: blackened iron, aged bone, dried blood, tarnished teal, ember gold.
 const C = {
-  ink: hex('#080c17'), ink2: hex('#1a2238'), ink3: hex('#2b3554'), paper: hex('#f1ece2'), paperDim: hex('#b9b4ad'),
-  cyan: hex('#58d7ee'), cyanHi: hex('#9ce6ff'), cyanDark: hex('#2b8ca3'),
-  rose: hex('#e58fa8'), roseHi: hex('#f6b8cb'), roseDark: hex('#9d536c'),
-  gold: hex('#f2d79a'), goldHi: hex('#fff0c2'), goldDark: hex('#b08b4c'),
-  mint: hex('#63c5a6'), mintHi: hex('#a8dcc4'), mintDark: hex('#357c68'),
+  ink: hex('#06060b'),
+  // forged iron / blue steel
+  iron: hex('#12141c'), ironMid: hex('#2a2d3a'), ironHi: hex('#4d5468'), steel: hex('#8b93a8'),
+  // alchemical glass + tarnished teal liquid
+  glass: hex('#13232b'), glassMid: hex('#2e4a52'), glassHi: hex('#6f969c'),
+  tealDark: hex('#1b4650'), teal: hex('#2f828c'), tealHi: hex('#69c8cc'), tealCore: hex('#c2f4ee'),
+  // ochre wax seal
+  wax: hex('#c1934c'), waxHi: hex('#e5bf76'), waxLo: hex('#7c5a2c'),
+  // aged bone reliquary carton
+  bone: hex('#d6c9af'), boneHi: hex('#f2ead6'), boneLo: hex('#9a8c75'), boneDark: hex('#63584a'),
+  // dried blood heart
+  blood: hex('#a63a40'), bloodHi: hex('#dc6a66'), bloodLo: hex('#6b2229'),
+  // ember fuse
+  ember: hex('#e08a34'), emberHi: hex('#ffd27a'), emberLo: hex('#8a4a22'),
+  cord: hex('#5c4630'), cordHi: hex('#8a6c45'), rust: hex('#3c2723'),
+  // arcane verdigris rune
+  runeLo: hex('#4c948a'), rune: hex('#8fe0cc'), runeHi: hex('#dcfff4'),
 };
 
-function heart(buf: PixBuf, x: number, y: number, c: RGB, hi?: RGB): void {
-  // 5×5 pixel heart
-  const rows5 = ['01110', '11111', '11111', '01110', '00100'];
-  rows5.forEach((row, ry) => {
-    for (let rx = 0; rx < row.length; rx++) if (row[rx] === '1') buf.set(x + rx, y + ry, ry === 1 && rx === 1 && hi ? hi : c);
+interface IconArt {
+  cmap: Record<string, RGB>;
+  rows: string[];
+}
+
+// 14×14 art grids, stamped at (1, 1); PixBuf.outline() adds the 1 px ink border around them.
+const ICONS: Record<ItemKind, IconArt> = {
+  // ── Ink Soda: round alchemical flask, corked with ochre wax, glowing teal ink inside ──────
+  ink_soda: {
+    cmap: {
+      W: C.waxHi, w: C.waxLo, G: C.glass, g: C.glassMid, h: C.glassHi,
+      T: C.tealDark, t: C.teal, C: C.tealHi, c: C.tealCore,
+    },
+    rows: [
+      '....WWWWWW....',
+      '....WwWWwW....',
+      '.....wWWw.....',
+      '.....Gggw.....',
+      '.....GggG.....',
+      '....GhggGG....',
+      '...GgtCttTG...',
+      '..GgCttttTTG..',
+      '..GhtCttttTG..',
+      '..GgttctttTG..',
+      '..GgttttctTG..',
+      '...GgttTTTG...',
+      '....GGTTGG....',
+      '.....GGGG.....',
+    ],
+  },
+  // ── Paint Carton: bone-white gable-top reliquary carton stamped with a blood-red heart ────
+  paint_carton: {
+    cmap: {
+      B: C.bone, h: C.boneHi, b: C.boneLo, d: C.boneDark,
+      R: C.blood, r: C.bloodHi, D: C.bloodLo,
+    },
+    rows: [
+      '......hd......',
+      '.....hBdb.....',
+      '....hBBdbb....',
+      '...hBBBdbbb...',
+      '..hBBBBdbbbb..',
+      '..dddddddddd..',
+      '..hBBBBBBbbd..',
+      '..hBrRBBRRbd..',
+      '..hBRrRRRDbd..',
+      '..hBRRrRDDbd..',
+      '..hBBRrRDBbd..',
+      '..hBBBRDBBbd..',
+      '..hBBBBBBbbd..',
+      '..dddddddddd..',
+    ],
+  },
+  // ── Chroma Bomb: banded blackened-iron soul-orb, short fuse, bright ember spark ──────────
+  chroma_bomb: {
+    cmap: {
+      K: C.iron, I: C.ironMid, H: C.ironHi, S: C.steel, R: C.rust,
+      W: C.cord, w: C.cordHi, e: C.ember, Y: C.emberHi, o: C.emberLo,
+    },
+    rows: [
+      '...........e..',
+      '.........WeYe.',
+      '.....IHHIw.e..',
+      '....HIIIIK....',
+      '.....HIIK.....',
+      '...HSHIIIKK...',
+      '..HSHIIIIIIK..',
+      '..HHRHRRHRKK..',
+      '..HIIIIIIKKK..',
+      '..HIIIIIIKKK..',
+      '..IIIIIIIKKK..',
+      '..IIIIIIKKKK..',
+      '...IIIIKKKK...',
+      '.....IKKK.....',
+    ],
+  },
+  // ── Guard Badge: blue-steel ward shield, riveted rim, glowing verdigris ward-star rune ───
+  guard_badge: {
+    cmap: {
+      S: C.steel, H: C.ironHi, I: C.ironMid, K: C.iron,
+      m: C.runeLo, R: C.rune, Q: C.runeHi,
+    },
+    rows: [
+      '..SSSSSSSSSS..',
+      '.SHIIIIIIIIKI.',
+      '.SHIIImmIIIKI.',
+      '.SHIIIRRIIIKI.',
+      '.SHIImRRmIIKI.',
+      '.SHmmRQQRmmKI.',
+      '.SHImRQQRmIKI.',
+      '.SHIImRRmIIKI.',
+      '.SHIIImmIIIKI.',
+      '..SHIIIIIIKI..',
+      '...SHIIIIKI...',
+      '....SHIIKI....',
+      '.....SHKI.....',
+      '......SI......',
+    ],
+  },
+};
+
+function stamp(buf: PixBuf, x: number, y: number, art: IconArt): void {
+  art.rows.forEach((row, ry) => {
+    for (let rx = 0; rx < row.length; rx++) {
+      const ch = row[rx]!;
+      if (ch === '.') continue;
+      const c = art.cmap[ch];
+      if (c) buf.set(x + rx, y + ry, c);
+    }
   });
-}
-
-function drop(buf: PixBuf, x: number, y: number, c: RGB, hi: RGB): void {
-  buf.set(x + 1, y, c);
-  buf.set(x, y + 1, c); buf.set(x + 1, y + 1, hi); buf.set(x + 2, y + 1, c);
-  buf.set(x, y + 2, c); buf.set(x + 1, y + 2, c); buf.set(x + 2, y + 2, c);
-  buf.set(x + 1, y + 3, c);
-}
-
-function star(buf: PixBuf, cx: number, cy: number, c: RGB, hi: RGB): void {
-  buf.rect(cx - 1, cy - 1, 3, 3, c);
-  buf.set(cx, cy - 2, c); buf.set(cx, cy + 2, c); buf.set(cx - 2, cy, c); buf.set(cx + 2, cy, c);
-  buf.set(cx, cy, hi);
 }
 
 /** Renders a single utility item at 16×16 logical pixels. */
 export function drawItemIcon(kind: ItemKind): PixBuf {
   const b = new PixBuf(16, 16);
-  if (kind === 'ink_soda') {
-    // tapered can with a paper label band and a single cyan droplet
-    b.rect(5, 2, 6, 1, C.paper);
-    b.rect(4, 3, 8, 1, C.cyanHi);
-    b.rect(4, 4, 8, 10, C.cyan);
-    b.rect(9, 4, 2, 10, C.cyanDark);
-    b.rect(5, 4, 1, 10, C.cyanHi);
-    b.rect(4, 6, 8, 4, C.paper);
-    b.rect(4, 6, 8, 1, C.paperDim);
-    drop(b, 6, 6, C.cyan, C.cyanHi);
-    b.rect(10, 6, 1, 4, C.rose); // tiny straw/stripe accent so the label reads as a soda brand
-    b.rect(4, 12, 8, 2, C.cyanDark);
-    b.rect(5, 14, 6, 1, C.paperDim);
-    b.set(5, 2, C.ink2);
-    b.outline(C.ink);
-    return b;
-  }
-  if (kind === 'paint_carton') {
-    // gable-top carton: rose body, paper roof, heart stamp
-    b.poly([[2, 6], [8, 1], [13, 6]], C.paper);
-    b.rect(3, 6, 10, 9, C.rose);
-    b.rect(10, 6, 3, 9, C.roseDark);
-    b.rect(3, 6, 1, 9, C.roseHi);
-    // gable fold ridge
-    b.rect(7, 1, 2, 5, C.paperDim);
-    b.rect(8, 1, 1, 5, C.paper);
-    // roof edge + heart label
-    b.rect(3, 6, 10, 1, C.paperDim);
-    heart(b, 5, 8, C.paper, C.paper);
-    b.set(8, 9, C.rose); // cut-out notch so the heart reads even in grayscale
-    b.rect(3, 14, 10, 1, C.roseDark);
-    b.outline(C.ink);
-    return b;
-  }
-  if (kind === 'chroma_bomb') {
-    // round dark bomb, gold cap, curved fuse and spark
-    b.disc(7.5, 9.6, 5.2, C.ink2);
-    b.disc(5.6, 7.7, 1.6, C.rose);
-    b.set(5, 7, C.roseHi);
-    b.disc(9.7, 11.4, 1.2, C.ink3);
-    b.rect(6, 3, 4, 2, C.gold);
-    b.rect(7, 2, 2, 1, C.goldHi);
-    b.rect(10, 2, 1, 2, C.goldDark);
-    b.rect(11, 1, 1, 2, C.paperDim);
-    star(b, 13, 1, C.gold, C.paper);
-    b.set(12, 0, C.cyan);
-    b.outline(C.ink);
-    return b;
-  }
-  // guard_badge: mint shield with gold star
-  b.poly([[3, 2], [12, 2], [12, 8], [7.5, 14], [3, 8]], C.mint);
-  b.poly([[4, 3], [7.5, 3], [7.5, 12.4], [4, 7.8]], C.mintHi);
-  b.poly([[10, 3], [11.4, 3], [11.4, 7.8], [10, 9.4]], C.mintDark);
-  b.rect(3, 2, 9, 1, C.paper);
-  b.rect(4, 11, 2, 1, C.mintDark);
-  b.set(10, 10, C.mintDark);
-  star(b, 7, 7, C.gold, C.goldHi);
+  const art = ICONS[kind] ?? ICONS.ink_soda;
+  stamp(b, 1, 1, art);
   b.outline(C.ink);
   return b;
 }

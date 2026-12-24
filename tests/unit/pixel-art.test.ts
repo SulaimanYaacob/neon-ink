@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  PIXEL_W, PIXEL_H, PIXEL_ANIM_FRAMES, PIXEL_HEIGHT, SPRITE_VARIANTS, animsForVariant, renderCharacterFrame, headCrop,
+  PIXEL_W, PIXEL_H, PIXEL_ANIM_FRAMES, PIXEL_HEIGHT, SPRITE_VARIANTS, animsForVariant, renderCharacterFrame, headCrop, baseKindOf,
   type BaseKind, type PixelAnim, type SpriteVariant,
 } from '../../src/game/pixelChars';
 import { TAGS } from '../../src/game/data';
@@ -56,7 +56,7 @@ describe('LF2-style 80×80 sprite cells', () => {
     expect(new Set(kinds.map((k) => silhouette(k))).size).toBe(7);
     const full = SPRITE_VARIANTS.map((v) => hashAlpha(renderCharacterFrame(v, 'idle', 0)));
     expect(new Set(full).size).toBe(SPRITE_VARIANTS.length);
-    expect(SPRITE_VARIANTS.length).toBe(9);
+    expect(SPRITE_VARIANTS.length).toBe(12);
   });
 
   it('each enemy has its own attack / break / spawn frames (no palette-swap-only characters)', () => {
@@ -75,13 +75,13 @@ describe('LF2-style 80×80 sprite cells', () => {
   it('every variant ships the full core + kit animation set, a distinct 6-frame death sequence, and tiered heights', () => {
     const CORE: PixelAnim[] = ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'hurt', 'launched', 'down', 'getup', 'death'];
     const KITS: Record<BaseKind, PixelAnim[]> = {
-      rin: ['flip', 'jab', 'cross', 'finisher', 'streak', 'dive', 'guard', 'parry', 'roll', 'guardBroken', 'pickup', 'burst', 'wave', 'rising', 'slam', 'itemThrow', 'crit'],
-      dull: ['swing', 'canCrusher'],
-      rusher: ['streak', 'slideSweep'],
-      spitter: ['throw', 'geyser'],
-      gilded: ['swing', 'faultLine', 'broken'],
-      neon_rusher: ['streak', 'neonCross', 'broken'],
-      curator: ['swing', 'bossCharge', 'verdict', 'gallerySweep', 'colorRain', 'phase', 'broken'],
+      rin: ['flip', 'jab', 'cross', 'finisher', 'streak', 'dive', 'guardRaise', 'guard', 'guardHit', 'parry', 'roll', 'guardBroken', 'pickup', 'burst', 'wave', 'rising', 'slam', 'itemThrow', 'crit'],
+      dull: ['swing', 'canCrusher', 'ram'],
+      rusher: ['streak', 'slideSweep', 'rip'],
+      spitter: ['throw', 'geyser', 'whip'],
+      gilded: ['swing', 'faultLine', 'broken', 'stomp', 'wardenToll'],
+      neon_rusher: ['streak', 'neonCross', 'broken', 'crescent', 'sparkFlurry'],
+      curator: ['swing', 'bossCharge', 'verdict', 'gallerySweep', 'colorRain', 'phase', 'broken', 'backhand'],
     };
     for (const [kind, kit] of Object.entries(KITS) as Array<[BaseKind, PixelAnim[]]>) {
       const anims = animsForVariant(kind);
@@ -99,12 +99,16 @@ describe('LF2-style 80×80 sprite cells', () => {
       for (let i = 3; i < crop.d.length; i += 4) if (crop.d[i]! > 0) opaque++;
       expect(opaque, `${variant} head crop empty`).toBeGreaterThan(120);
     }
-    expect(PIXEL_HEIGHT.rin).toBe(100);
-    expect(PIXEL_HEIGHT.dull).toBeGreaterThanOrEqual(92);
+    expect(PIXEL_HEIGHT.rin).toBe(88);
+    expect(PIXEL_HEIGHT.dull).toBeGreaterThanOrEqual(90);
     expect(PIXEL_HEIGHT.rusher).toBeGreaterThanOrEqual(PIXEL_HEIGHT.dull);
     expect(PIXEL_HEIGHT.gilded).toBeGreaterThanOrEqual(108);
     expect(PIXEL_HEIGHT.neon_rusher).toBeGreaterThanOrEqual(PIXEL_HEIGHT.gilded);
     expect(PIXEL_HEIGHT.curator).toBeGreaterThanOrEqual(136);
+    // Base kinds map back from the champion/ascendant variants.
+    expect(baseKindOf('warden_iron')).toBe('gilded');
+    expect(baseKindOf('warden_sparks')).toBe('neon_rusher');
+    expect(baseKindOf('curator_ascendant')).toBe('curator');
   });
 });
 

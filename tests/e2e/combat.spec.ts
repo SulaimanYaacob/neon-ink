@@ -107,17 +107,22 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     await enterFirstCombat(page);
     await calmAllEnemies(page);
 
-    // Defend + Right + Attack → Chroma Wave (25 MP; MP also regenerates slowly in combat)
+    // Defend + Right + Attack → Chroma Wave (25 MP; MP also regenerates slowly in combat).
+    // Sample MP inside the waitForFunction itself so slow round-trips don't let regen blur the cost.
     const inkBeforeWave = (await getState(page)).sim.player.ink;
     await page.keyboard.down('ArrowRight');
     await page.keyboard.down('l');
     await page.waitForTimeout(50);
+    const wavePromise = page.waitForFunction(() => {
+      const p = (window as any).__NEONINK__.getState().sim?.player;
+      return p?.attack === 'chroma_wave' ? p.ink : null;
+    }, null, { timeout: 3000 });
     await page.keyboard.press('j');
-    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'chroma_wave', null, { timeout: 2000 });
+    const inkAfterWave = (await (await wavePromise).jsonValue()) as number;
     let st = await getState(page);
-    // 25 MP cost; allow for ~2 MP/s passive regen accumulating during the waitForFunction round-trip.
-    expect(st.sim.player.ink).toBeGreaterThan(inkBeforeWave - 26.5);
-    expect(st.sim.player.ink).toBeLessThan(inkBeforeWave - 22);
+    // 25 MP cost; allow for passive regen (+2/s) accumulating before/at execution.
+    expect(inkAfterWave).toBeGreaterThan(inkBeforeWave - 26.5);
+    expect(inkAfterWave).toBeLessThan(inkBeforeWave - 22);
     expect(st.sim.player.facing).toBe(1);
     await page.keyboard.up('l');
     await page.keyboard.up('ArrowRight');
@@ -156,15 +161,18 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     await page.waitForTimeout(560);
     await page.waitForFunction(() => ['idle', 'move'].includes((window as any).__NEONINK__.getState().sim?.player.state), null, { timeout: 2500 });
 
-    // Neutral Defend + Attack = Ink Burst (35 MP)
+    // Neutral Defend + Attack = Ink Burst (35 MP) — sample MP the moment the burst starts.
     const inkBeforeBurst = (await getState(page)).sim.player.ink;
     await page.keyboard.down('l');
     await page.waitForTimeout(40);
+    const burstPromise = page.waitForFunction(() => {
+      const p = (window as any).__NEONINK__.getState().sim?.player;
+      return p?.attack === 'burst' ? p.ink : null;
+    }, null, { timeout: 3000 });
     await page.keyboard.press('j');
-    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'burst', null, { timeout: 2000 });
-    st = await getState(page);
-    expect(st.sim.player.ink).toBeGreaterThan(inkBeforeBurst - 36);
-    expect(st.sim.player.ink).toBeLessThan(inkBeforeBurst - 32.5);
+    const inkAfterBurst = (await (await burstPromise).jsonValue()) as number;
+    expect(inkAfterBurst).toBeGreaterThan(inkBeforeBurst - 36);
+    expect(inkAfterBurst).toBeLessThan(inkBeforeBurst - 32.5);
     await page.keyboard.up('l');
     await page.waitForTimeout(600);
 

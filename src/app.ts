@@ -5,25 +5,31 @@
 import type Phaser from 'phaser';
 import { BattleScene } from './game/GameScene';
 import {
-  CombatSim, MP_CAP, STEP_MS, emptyFrame, type InputFrameLike, type SimEvent,
+  CombatSim, MP_CAP, STEP_MS, WARDEN_NAMES, emptyFrame, type InputFrameLike, type SimEvent,
 } from './game/combat';
-import { portraitDataUrl, renderCharacterFrame, type SpriteVariant } from './game/pixelChars';
+import { headIconDataUrl, portraitDataUrl, renderCharacterFrame, type SpriteVariant } from './game/pixelChars';
 import { ITEM_DEFS, ITEM_KINDS, itemIconDataUrl, type ItemKind } from './game/pixelItems';
 import { drawItemIcon } from './game/pixelItems';
 import { TAG_ICON_SIZE, drawTagIcon, tagIconDataUrl } from './game/pixelTags';
 import {
-  ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, DISTRICT_NAMES,
-  RARITY_COLOR, RARITY_PRICE, STYLES, STYLE_BY_ID, TAGS, TAG_BY_ID, UNLOCKS, UNLOCK_BY_ID,
+  ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, CURSE_BY_ID, DISTRICT_NAMES, DISTRICT_SUBTITLES,
+  RARITY_COLOR, RARITY_PRICE, STYLES, STYLE_BY_ID, TAGS, TAG_BY_ID, TEMPER_BY_ID, UNLOCKS, UNLOCK_BY_ID,
+  WARDEN_BONUS_CHROMA,
 } from './game/data';
-import type { StyleId, TagDef } from './game/data';
+import type { CurseId, StyleId, TagDef, TemperId } from './game/data';
 import {
-  districtName, generateEncounter, NODE_META, nodeForStep, pathSummary, type DistrictId, type MapNode, type NodeType,
+  BOSS_STEP, districtName, generateEncounter, NODE_META, nodeForStep, pathSummary, REGULAR_STEP_COUNT,
+  RUN_COMPLETE_STEP, STEP_DISTRICTS, type DistrictId, type MapNode, type NodeType, type WardenKind,
 } from './game/map';
+import {
+  ATTACK_CLASS_INFO, BESTIARY_CLASS_ORDER, BESTIARY_ENTRIES, GUARD_BADGE_NOTE, bestiaryMoves, type BestiaryEntry,
+} from './game/bestiary';
 import { makeSeed, Rng } from './game/rng';
 import {
-  applyCombatOutcome, buyShopOffer, canBuyOffer, choicesForRun, chooseRefuge, chooseReward, clearSavedRun,
-  finalizeRun, leaveShop, loadSavedRun, maxAscension, openShop, rerollReward, saveRun, startRun, unlockWithMarks,
-  isStyleUnlocked, tagCount, type CombatSummary, type RunState, type ShopOffer,
+  applyCombatOutcome, buyShopOffer, buyTemper, canBuyOffer, canBuyTemper, choicesForRun, chooseRefuge,
+  chooseReward, clearSavedRun, finalizeRun, leaveForge, leaveShop, loadSavedRun, makeForgeOffers, makeShrineOffer,
+  maxAscension, openShop, rerollReward, resolveShrine, saveRun, startRun, unlockWithMarks,
+  isStyleUnlocked, tagCount, type CombatSummary, type ForgeOffer, type RunState, type ShopOffer, type ShrineOffer,
 } from './game/run';
 import { rollRandomTag } from './game/tags';
 import type {
@@ -37,12 +43,19 @@ import { InputManager, type CaptureHandle } from './core/input';
 import { SoundManager, type MusicMode } from './core/audio';
 import { botInputForSnapshot, makeBotState, type BotState } from './game/bot';
 
-export type ScreenName = 'title' | 'settings' | 'style' | 'intro' | 'map' | 'combat' | 'next' | 'shop' | 'refuge' | 'results' | 'hideout';
+export type ScreenName =
+  | 'title' | 'settings' | 'style' | 'intro' | 'map' | 'combat' | 'next' | 'shop' | 'refuge'
+  | 'shrine' | 'forge' | 'bestiary' | 'results' | 'hideout';
+
+/** Total rooms in a story run: 8 regular rooms + the boss room at step 8 (9 rooms). */
+const STORY_ROOMS = RUN_COMPLETE_STEP;
+/** Boss room (The Reliquary) district. */
+const FINAL_DISTRICT: DistrictId = 4;
 
 interface HudRefs {
   hpFill: HTMLElement; hpText: HTMLElement; inkBar: HTMLElement; inkFill: HTMLElement; inkText: HTMLElement;
   chroma: HTMLElement; wave: HTMLElement; roomType: HTMLElement; bossWrap: HTMLElement; bossFill: HTMLElement;
-  bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
+  bossTitle: HTMLElement; bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
   itemSlot: HTMLElement; itemIcon: HTMLImageElement; itemText: HTMLElement; badge: HTMLElement;
 }
 
@@ -61,11 +74,10 @@ function fmtSeedInput(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 20);
 }
 
-function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTag: string; price?: number; disabled?: boolean; footer?: string }): string {
+function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTag: string; price?: number; disabled?: boolean; footer?: string; preview?: boolean; takeLabel?: string }): string {
   const count = opts.count ?? 0;
   const stack = tag.stackable ? `Stack ${count}/${tag.maxStacks}` : 'Unique';
-  return `
-    <button class="tag-card ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-act="${opts.action}" ${opts.dataTag} ${opts.disabled ? 'disabled' : ''}>
+  const inner = `
       <span class="tag-head">
         <span class="tag-glyph tag-icon"><img src="${tagIconDataUrl(tag.id, 2)}" alt=""></span>
         <span class="tag-meta">
@@ -76,8 +88,13 @@ function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTa
       <span class="tag-desc">${esc(tag.description)}</span>
       <span class="tag-foot">
         <span class="tag-stack">${esc(opts.footer ?? stack)}</span>
-        <span class="tag-take">${opts.price !== undefined ? `${opts.price} chroma` : 'Take'}</span>
-      </span>
+        <span class="tag-take">${esc(opts.takeLabel ?? (opts.price !== undefined ? `${opts.price} chroma` : 'Take'))}</span>
+      </span>`;
+  if (opts.preview) {
+    return `<div class="tag-card is-preview ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-tag="${esc(tag.id)}">${inner}</div>`;
+  }
+  return `
+    <button class="tag-card ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-act="${opts.action}" ${opts.dataTag} ${opts.disabled ? 'disabled' : ''}>${inner}
     </button>`;
 }
 
@@ -85,6 +102,47 @@ function miniTagHtml(id: string, count: number): string {
   const def = TAG_BY_ID[id];
   if (!def) return '';
   return `<span class="tag-pill" title="${esc(def.description)}"><img class="tag-pill-icon" src="${tagIconDataUrl(id, 1)}" alt="">${esc(def.name)}${count > 1 ? `<b>x${count}</b>` : ''}</span>`;
+}
+
+/** Run-long curse chip (Shrine bargains). */
+function cursePillHtml(id: CurseId): string {
+  const def = CURSE_BY_ID[id];
+  if (!def) return '';
+  return `<span class="curse-pill" title="${esc(def.description)}"><b>${esc(def.glyph)}</b>${esc(def.name)}</span>`;
+}
+
+/** Run-long gauntlet temper chip (Forge purchases). */
+function temperPillHtml(id: TemperId): string {
+  const def = TEMPER_BY_ID[id];
+  if (!def) return '';
+  return `<span class="temper-pill" title="${esc(def.description)}"><b>${esc(def.glyph)}</b>${esc(def.name)}</span>`;
+}
+
+function runEffectsHtml(run: RunState): string {
+  const parts: string[] = [];
+  if (run.curses.length > 0) {
+    parts.push(`<span class="effects-label">Curses</span><div class="effect-strip">${run.curses.map((id) => cursePillHtml(id)).join('')}</div>`);
+  }
+  if (run.tempers.length > 0) {
+    parts.push(`<span class="effects-label">Tempers</span><div class="effect-strip">${run.tempers.map((id) => temperPillHtml(id)).join('')}</div>`);
+  }
+  if (parts.length === 0) return '';
+  return `<div class="run-effects">${parts.join('')}</div>`;
+}
+
+function runEffectSummaryHtml(run: RunState): string {
+  const inner = runEffectsHtml(run);
+  return inner ? `<div class="result-effects">${inner}</div>` : '';
+}
+
+function vitalsStripHtml(run: RunState, extra = ''): string {
+  const hpPct = Math.round((run.hp / run.maxHp) * 100);
+  const inkPct = Math.round((run.ink / BASE_INK_CAP) * 100);
+  return `
+    <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${Math.max(0, Math.min(100, hpPct))}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
+    <div class="vital"><span>MP</span><div class="mini-bar mini-bar--ink"><i style="width:${Math.max(0, Math.min(100, inkPct))}%"></i></div><b>${run.ink}/${MP_CAP}</b></div>
+    <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
+    <div class="vital-text"><span>Cleared</span><b>${run.path.length}/${STORY_ROOMS}</b></div>${extra}`;
 }
 
 export class App {
@@ -125,6 +183,14 @@ export class App {
   private howToOpen = false;
   private routeOpen = false;
 
+  // Dark-fantasy event rooms & enemy intel
+  private shrineOffer: ShrineOffer | null = null;
+  private forgeState: { nodeId: string; offers: ForgeOffer[] } | null = null;
+  private bestiaryIndex = 0;
+  private bestiaryReturn: 'title' | 'pause' | 'settings' = 'title';
+  private bestiaryIconCache = new Map<string, string>();
+  private resultDistrict: DistrictId = 1;
+
   private hudRefs: HudRefs | null = null;
   private lastCombo = 0;
   private lastPadStatus = false;
@@ -148,12 +214,13 @@ export class App {
     this.settings = loadSettings();
     this.meta = loadMeta();
     this.selectedStyle = this.pickInitialStyle();
-    this.savedRunExists = !!loadSavedRun();
+    this.refreshSavedRun();
     this.sound = new SoundManager();
     this.sound.setVolumes(this.settings.volumes);
     this.input = new InputManager(this.settings, (s) => this.onSettingsChanged(s));
     this.input.onDeviceChange(() => this.onDeviceChanged());
     this.scene.setShakeEnabled(this.settings.screenShake);
+    this.applyAccessibility();
 
     this.bindGlobalEvents();
     this.resizeStage();
@@ -180,10 +247,44 @@ export class App {
     return isStyleUnlocked(s, this.meta) ? s : 'street';
   }
 
+  /** High-contrast telegraphs + reduced FX/shake live on the scene; optional-chained while the scene API lands. */
+  private applyAccessibility(): void {
+    const scene = this.scene as unknown as {
+      setAccessibility?: (opts: { highContrast: boolean; reducedFx: boolean }) => void;
+    };
+    scene.setAccessibility?.({
+      highContrast: !!this.settings.highContrast,
+      reducedFx: !!this.settings.reducedFx,
+    });
+  }
+
+  /**
+   * District showcase behind menus. `backgrounds.District` is being widened from 1|2|3 to 1..4
+   * by the background module; the cast keeps this file compiling during that handoff.
+   */
+  private showcase(district: DistrictId, lit = true): void {
+    this.scene.setShowcase(district as Parameters<BattleScene['setShowcase']>[0], lit);
+  }
+
+  /**
+   * Refresh `savedRunExists` from storage. Old v1 saves (7-room maps) or corrupt snapshots
+   * fail `sanitizeRun`; if a raw save exists but cannot be loaded we discard it gracefully so
+   * the title never offers a dead Continue button.
+   */
+  private refreshSavedRun(): boolean {
+    const run = loadSavedRun();
+    if (!run && loadRunRaw() !== null) {
+      clearSavedRun();
+    }
+    this.savedRunExists = !!run;
+    return this.savedRunExists;
+  }
+
   private onSceneReady(): void {
     if (this.ready) return;
     this.ready = true;
     this.scene.setShakeEnabled(this.settings.screenShake);
+    this.applyAccessibility();
     this.bootEl.classList.add('is-hidden');
     this.showTitle();
   }
@@ -238,6 +339,15 @@ export class App {
       }
       // Arrow keys move focus on menus, pause and overlays (combat keeps arrows for movement).
       if (!this.isMenuContext()) return;
+      // Bestiary: Left/Right cycle entries, Up/Down move between controls inside the overlay.
+      if (this.screen === 'bestiary' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.repeat) {
+        const active = document.activeElement as HTMLElement | null;
+        const tag = active?.tagName ?? '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        this.cycleBestiary(e.code === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
       if ((e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.repeat) {
         const active = document.activeElement as HTMLElement | null;
         const tag = active?.tagName ?? '';
@@ -258,15 +368,17 @@ export class App {
   }
 
   private menuFocusables(): HTMLElement[] {
-    const roots = [this.uiRoot];
+    // Scope keyboard/gamepad focus to the topmost overlay so controls behind the Bestiary / How-to
+    // panel / Pause sheet can never be reached by accident.
+    const scope = this.uiRoot.querySelector<HTMLElement>('.bestiary-panel')
+      ?? this.uiRoot.querySelector<HTMLElement>('.howto-panel')
+      ?? this.uiRoot.querySelector<HTMLElement>('.pause-panel')
+      ?? this.uiRoot;
     const els: HTMLElement[] = [];
-    for (const root of roots) {
-      root.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])').forEach((el) => {
-        if (el.offsetParent === null) return;
-        if (el.classList.contains('overlay') || el.classList.contains('howto-panel')) return;
-        els.push(el);
-      });
-    }
+    scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])').forEach((el) => {
+      if (el.offsetParent === null) return;
+      els.push(el);
+    });
     return els;
   }
 
@@ -293,6 +405,10 @@ export class App {
   private handleMenuInput(): void {
     if (this.input.isCapturing) return;
     const m = this.input.pollMenu();
+    if (this.screen === 'bestiary' && (m.dir === 'left' || m.dir === 'right')) {
+      this.cycleBestiary(m.dir === 'left' ? -1 : 1);
+      return;
+    }
     if (m.dir === 'up' || m.dir === 'left') this.moveFocus(-1);
     else if (m.dir === 'down' || m.dir === 'right') this.moveFocus(1);
     else if (m.confirm) this.activateFocused();
@@ -301,6 +417,11 @@ export class App {
 
   private handleEscape(): void {
     if (!this.ready) return;
+    // Bestiary overlay closes back to wherever it was opened from (title, pause, options).
+    if (this.screen === 'bestiary') {
+      this.closeBestiary();
+      return;
+    }
     if (this.howToOpen) {
       this.howToOpen = false;
       this.sound.play('ui_back');
@@ -342,6 +463,27 @@ export class App {
       this.leaveRefugeScreen();
       return;
     }
+    // Event rooms: Esc/back leaves safely (never pauses); an armed abandon is disarmed first.
+    if (this.screen === 'shrine') {
+      if (this.abandonArmed) {
+        this.abandonArmed = false;
+        this.sound.play('ui_back');
+        if (this.activeNode) this.renderShrine(this.activeNode);
+        return;
+      }
+      this.leaveShrineScreen();
+      return;
+    }
+    if (this.screen === 'forge') {
+      if (this.abandonArmed) {
+        this.abandonArmed = false;
+        this.sound.play('ui_back');
+        if (this.activeNode) this.renderForge(this.activeNode);
+        return;
+      }
+      this.leaveForgeScreen();
+      return;
+    }
     if (this.screen === 'next') {
       if (this.routeOpen) {
         this.routeOpen = false;
@@ -366,12 +508,14 @@ export class App {
     saveSettings(s);
     this.sound.setVolumes(s.volumes);
     this.scene.setShakeEnabled(s.screenShake);
+    this.applyAccessibility();
   }
 
   private persistSettings(): void {
     saveSettings(this.settings);
     this.sound.setVolumes(this.settings.volumes);
     this.scene.setShakeEnabled(this.settings.screenShake);
+    this.applyAccessibility();
   }
 
   private onDeviceChanged(): void {
@@ -424,9 +568,11 @@ export class App {
     this.pauseAbandonArmed = false;
     this.howToOpen = false;
     this.routeOpen = false;
-    this.savedRunExists = !!loadSavedRun();
+    this.shrineOffer = null;
+    this.forgeState = null;
+    this.refreshSavedRun();
     this.sound.setMusic('off');
-    this.scene.setShowcase(1, true);
+    this.showcase(1, true);
     this.screen = 'title';
     this.hideHud();
     this.selectedStyle = this.pickInitialStyle();
@@ -485,7 +631,7 @@ export class App {
 
   private renderTitle(): void {
     this.screen = 'title';
-    const saved = this.savedRunExists ? loadSavedRun() : null;
+    const saved = this.refreshSavedRun() ? loadSavedRun() : null;
     const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '-';
     const primaryBtn = saved
       ? `<button class="btn btn--paper btn--hero" data-act="continue-run">Continue Run <span class="arrow" aria-hidden="true">&gt;</span></button>`
@@ -501,12 +647,14 @@ export class App {
     this.uiRoot.innerHTML = `
       <div class="screen screen--title">
         <div class="title-wrap">
-          <div class="title-kicker">PIXEL BEAT 'EM UP ROGUELIKE</div>
+          <div class="title-kicker">A DARK-FANTASY BEAT 'EM UP ROGUELIKE</div>
+          <div class="title-crest" aria-hidden="true"><i class="crest-ring"></i><i class="crest-spoke"></i><i class="crest-core"></i></div>
           <h1 class="logo">NEON <span class="ink-word">INK</span></h1>
           <div class="title-menu">
             ${primaryBtn}
             ${saved ? `<button class="btn btn--title" data-act="open-style"><span class="menu-caret">▶</span>New Run</button>` : ''}
             <button class="btn btn--title" data-act="open-movelist"><span class="menu-caret">▶</span>Move List</button>
+            <button class="btn btn--title" data-act="open-bestiary"><span class="menu-caret">▶</span>Bestiary <span class="menu-meta">${BESTIARY_ENTRIES.length} entries</span></button>
             <button class="btn btn--title" data-act="open-hideout"><span class="menu-caret">▶</span>Hideout <span class="menu-meta">${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
             <button class="btn btn--title" data-act="open-settings-title"><span class="menu-caret">▶</span>Options</button>
           </div>
@@ -531,7 +679,7 @@ export class App {
           <div class="howto-grid">
             <section>
               <h3>THE RUN</h3>
-              <p>Pick a fighter, then clear six rooms and The Curator. Each room is one LF2-style arena: beat every wave, then run right through the EXIT gate. Skirmish and Elite rooms award one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. After the gate, the NEXT screen shows your tag reward and the next rooms together. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
+              <p>Pick a fighter, then clear nine rooms across four districts — Lantern Market, Arcade Alley, Rooftop Marquee and The Reliquary — and topple The Curator. Skirmish, Elite and Warden rooms award one Ink Tag (Wardens pay +10 Chroma at elite odds); Supply sells upgrades for Chroma; Refuge heals or grants a tag; Shrine trades a run-long curse for a rare relic; Forge tempers your gauntlet for Chroma. After the gate, NEXT shows your reward and next rooms together. Death ends the run - marks and unlocks stay.</p>
               <h3>RUN, JUMP &amp; THE EXIT</h3>
               <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.<br><b>Jumping</b> is mobility and air-attack positioning: normal attacks still hit airborne Rin; only special classes can be jumped. Walking or running into enemies never pushes them - all bodies are solid.<br><b>Exit gate:</b> when the room is clear the LOCKED gate at the far right opens. Leftover items stay on the floor. Run through EXIT, then pick an Ink Tag and your next room on the NEXT screen.</p>
               <h3 class="howto-sub">UTILITY ITEMS - ATTACK TO PICK UP</h3>
@@ -546,8 +694,8 @@ export class App {
           <div class="howto-notes">
             <p><b>MP</b> Start at 50, regenerate 2/s while fighting, gain +3 per clean melee hit and +20 per room clear. Steady Drip and other MP-gain tags increase regeneration.</p>
             <p><b>GUARD RING &amp; PARRY</b> Blocked normal and Roll-Breaker hits chip you and crack your guard ring. When the ring shatters: Guard Break (1.2s exposed). A fresh Defend tap (0.18s) is a Perfect Parry - negate the hit and press Attack within 0.6s for a free Crit Sweep.</p>
-            <p><b>ENEMY ATTACK CLASSES</b> <i style="color:var(--red); font-weight:700">RED</i> Guard-Breaker: block and parry fail - roll, jump or outspace. <i style="color:var(--violet); font-weight:700">PURPLE</i> Roll-Breaker: roll fails - block, parry or jump. <i style="color:var(--yellow); font-weight:700">YELLOW</i> Low: jump only - block, roll and parry fail. Normal attacks: block, roll or parry. Guard Badge absorbs one hit of any class.</p>
-            <p><b>CRACKS, POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Curator) show visible cracks instead of bars; break them with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw.</p>
+            <p><b>ENEMY ATTACK CLASSES</b> <b>NORMAL</b>: block, roll or parry. <i style="color:var(--red); font-weight:700">RED</i> Guard-Breaker: perfect parry, roll, jump or outspace - block fails. <i style="color:var(--violet); font-weight:700">PURPLE</i> Roll-Breaker: block, parry or jump - roll fails. <i style="color:var(--yellow); font-weight:700">YELLOW</i> Low: jump only. Guard Badge absorbs one hit of any class; full intel is in the Bestiary.</p>
+            <p><b>CRACKS, POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Wardens, Curator) show visible cracks instead of bars; break them with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw. Accessibility toggles live in Options: High-contrast telegraphs and Reduced FX &amp; shake.</p>
           </div>
         </div>
       </div>`;
@@ -559,7 +707,7 @@ export class App {
     this.screen = 'hideout';
     this.input.setEnabled(false);
     this.sound.setMusic('off');
-    this.scene.setShowcase(1, true);
+    this.showcase(1, true);
     this.hideHud();
     const cards = UNLOCKS.map((u) => {
       const owned = this.meta.unlocks.includes(u.id);
@@ -602,7 +750,7 @@ export class App {
     this.screen = 'style';
     this.input.setEnabled(false);
     this.sound.setMusic('off');
-    this.scene.setShowcase(1, true);
+    this.showcase(1, true);
     this.hideHud();
     const ascMax = maxAscension(this.meta);
     if (this.selectedAscension > ascMax) this.selectedAscension = ascMax;
@@ -670,15 +818,15 @@ export class App {
         <div class="comic-grid">
           <div class="comic-panel">
             <div class="comic-art comic-art--1"><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div><span class="comic-glyph">01</span></div>
-            <div class="comic-text"><h3>Overnight, the neon went grey.</h3><p>The Chroma Syndicate switched on their Drain towers and siphoned the Night Market dry.</p></div>
+            <div class="comic-text"><h3>Overnight, the city's color drained away.</h3><p>The Chroma Syndicate lit their drain towers over Lantern Market and bled the night grey.</p></div>
           </div>
           <div class="comic-panel">
             <div class="comic-art comic-art--2"><div class="art-eye"></div><span class="comic-glyph">CURATOR</span></div>
-            <div class="comic-text"><h3>One curator keeps every shade.</h3><p>At the top of the Rooftop Marquee, The Curator guards the stolen palette with a roller the size of a streetlamp.</p></div>
+            <div class="comic-text"><h3>One curator hoards every shade.</h3><p>Deep in The Reliquary, past the Wardens of Iron and Sparks, The Curator guards the stolen palette with a roller the size of a streetlamp.</p></div>
           </div>
           <div class="comic-panel">
             <div class="comic-art comic-art--3"><div class="art-rays"></div><span class="comic-glyph">RIN</span></div>
-            <div class="comic-text"><h3>Rin has a plan and one full can.</h3><p>Six rooms. Three districts. Every fight she wins throws a little color back into the street.</p></div>
+            <div class="comic-text"><h3>Rin has a plan and one full can.</h3><p>Nine rooms. Four districts. Shrines offer cursed relics, forges temper her gauntlet, and every fight she wins throws a little color back into the street.</p></div>
           </div>
         </div>
         <div class="intro-foot">
@@ -715,16 +863,21 @@ export class App {
       saveRun(this.run);
       this.savedRunExists = true;
     }
-    this.scene.setShowcase(this.currentDistrict(), true);
+    this.showcase(this.currentDistrict(), true);
     this.renderMap();
   }
 
   private currentDistrict(): DistrictId {
     const run = this.run;
     if (!run) return 1;
-    if (run.nextStep >= 6) return 3;
-    const step = Math.min(5, run.nextStep);
-    return run.map.steps[step]![0]!.district ?? 1;
+    return this.districtForRun(run);
+  }
+
+  /** District shown behind the current point of the run (4 districts; boss lives in The Reliquary). */
+  private districtForRun(run: RunState): DistrictId {
+    if (run.nextStep >= BOSS_STEP) return FINAL_DISTRICT;
+    const step = Math.min(REGULAR_STEP_COUNT - 1, Math.max(0, run.nextStep));
+    return run.map.steps[step]?.[0]?.district ?? STEP_DISTRICTS[step] ?? 1;
   }
 
   private completePathForStep(run: RunState, step: number): { nodeId: string; type: NodeType; label: string } | null {
@@ -734,13 +887,15 @@ export class App {
   }
 
   private nodeTint(type: NodeType): string {
-    return type === 'skirmish' ? 'var(--cyan)' : type === 'elite' ? 'var(--yellow)' : type === 'supply' ? 'var(--green)' : type === 'refuge' ? 'var(--orange)' : 'var(--magenta)';
+    return NODE_META[type].color;
   }
 
   private nodeDetail(run: RunState, type: NodeType): string {
-    return type === 'boss'
-      ? (run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run')
-      : NODE_META[type].subtitle;
+    if (type === 'boss') return run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run';
+    if (type === 'warden') return 'Warden chamber · champion of the depths, +10 Chroma, elite tag odds';
+    if (type === 'shrine') return 'Shrine · trade a run-long curse for a rare relic';
+    if (type === 'forge') return 'Forge · spend Chroma to temper your gauntlet for the run';
+    return NODE_META[type].subtitle;
   }
 
   private nodeButtonHtml(
@@ -766,10 +921,11 @@ export class App {
   /** District columns for the full map (interactive) and the Next screen's route panel (read-only). */
   private routeBoardHtml(run: RunState, readonly = false): string {
     const next = run.nextStep;
-    return ([1, 2, 3] as DistrictId[]).map((d) => {
-      const stepIdxs = [(d - 1) * 2, (d - 1) * 2 + 1];
-      let inner = '';
-      for (const s of stepIdxs) {
+    const districts: DistrictId[] = [1, 2, 3, 4];
+    return districts.map((d) => {
+      const firstStep = (d - 1) * 2;
+      let inner = `<div class="district-sub">${esc(DISTRICT_SUBTITLES[d])}</div>`;
+      for (let s = firstStep; s < firstStep + 2 && s < REGULAR_STEP_COUNT; s++) {
         const nodes = run.map.steps[s]!;
         const statusBase = s < next ? 'completed' : s === next ? 'current' : 'future';
         let rows = '';
@@ -786,13 +942,13 @@ export class App {
         }
         inner += `<div class="step"><div class="step-label">Room ${String(s + 1).padStart(2, '0')}${statusBase === 'current' ? `<b> · ${readonly ? 'next' : 'pick one'}</b>` : ''}</div><div class="node-list">${rows}</div></div>`;
       }
-      if (d === 3) {
-        const bossStatus = next > 6 ? 'cleared' : next === 6 ? 'current' : 'future';
+      if (d === FINAL_DISTRICT) {
+        const bossStatus = next > BOSS_STEP ? 'cleared' : next === BOSS_STEP ? 'current' : 'future';
         const bossCls = bossStatus === 'current' ? (readonly ? 'current' : 'available') : bossStatus === 'cleared' ? 'cleared' : 'future';
-        inner += `<div class="step boss-row"><div class="step-label">Final room${next === 6 ? `<b> · ${readonly ? 'next' : 'boss'}</b>` : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossCls, readonly)}</div></div>`;
+        inner += `<div class="step boss-row"><div class="step-label">Room ${String(BOSS_STEP + 1).padStart(2, '0')} · Final${next === BOSS_STEP ? `<b> · ${readonly ? 'next' : 'boss'}</b>` : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossCls, readonly)}</div></div>`;
       }
       return `
-        <div class="district-col">
+        <div class="district-col" data-district="${d}">
           <div class="district-head"><span class="district-no">0${d}</span><span class="district-name">${esc(DISTRICT_NAMES[d])}</span></div>
           ${inner}
         </div>`;
@@ -813,22 +969,23 @@ export class App {
     const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
     const tagTotal = tagEntries.reduce((a, [, c]) => a + c, 0);
     const tagsHtml = tagEntries.length > 0 ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
-    const hpPct = Math.round((run.hp / run.maxHp) * 100);
-    const inkPct = Math.round((run.ink / BASE_INK_CAP) * 100);
     const style = STYLE_BY_ID[run.style];
+    const footNote = next === BOSS_STEP
+      ? 'The Curator waits in the final room of The Reliquary.'
+      : next > BOSS_STEP ? 'The run is complete.' : 'Pick an available room to continue.';
     this.uiRoot.innerHTML = `
       <div class="screen screen--map">
         <div class="map-top">
           <div class="map-heading">
             <h2 class="screen-title">Choose your <em>route</em></h2>
-            <div class="map-runline">${esc(style.name)}${run.ascension > 0 ? ` · Ascension ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)}</div>
+            <div class="map-runline">${esc(style.name)}${run.ascension > 0 ? ` · Ascension ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)} <i>·</i> 9 rooms · 4 districts</div>
           </div>
           <div class="map-vitals">
-            <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${hpPct}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
-            <div class="vital"><span>MP</span><div class="mini-bar mini-bar--ink"><i style="width:${inkPct}%"></i></div><b>${run.ink}/${MP_CAP}</b></div>
+            <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${Math.round((run.hp / run.maxHp) * 100)}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
+            <div class="vital"><span>MP</span><div class="mini-bar mini-bar--ink"><i style="width:${Math.round((run.ink / BASE_INK_CAP) * 100)}%"></i></div><b>${run.ink}/${MP_CAP}</b></div>
             <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
             <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
-            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/7</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/${STORY_ROOMS}</b></div>
           </div>
         </div>
         <div class="map-body">
@@ -838,8 +995,9 @@ export class App {
           <span class="tags-label">Ink Tags${tagTotal > 0 ? ` <b>${tagTotal}</b>` : ''}</span>
           <div class="tag-strip">${tagsHtml}</div>
         </div>
+        ${runEffectsHtml(run)}
         <div class="map-foot">
-          <span class="node-detail" id="node-detail">${next === 6 ? 'The Curator waits in the final room.' : 'Pick an available room to continue.'}</span>
+          <span class="node-detail" id="node-detail">${footNote}</span>
           <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
         </div>
       </div>`;
@@ -879,19 +1037,25 @@ export class App {
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
-    this.scene.setShowcase(this.currentDistrict(), true);
+    this.showcase(this.currentDistrict(), true);
 
     const reward = run.reward && run.reward.choices.length > 0 ? run.reward : null;
     const choices = choicesForRun(run);
     const locked = !!reward;
-    const bossNext = run.nextStep === 6;
+    const bossNext = run.nextStep === BOSS_STEP;
     const lastCleared = run.path[run.path.length - 1];
     const clearedLabel = this.clearedRoomLabel(run);
-    const supportCleared = lastCleared?.type === 'supply' || lastCleared?.type === 'refuge';
-    const kicker = `${supportCleared ? 'ROOM CLEARED' : 'STAGE CLEAR'}${lastCleared ? ` · ${clearedLabel}` : ''}`;
-    const roomNo = Math.min(run.path.length + 1, 7);
-    const roomLabel = `Room ${String(roomNo).padStart(2, '0')} of 7`;
+    const wardenCleared = lastCleared?.type === 'warden';
+    const supportCleared = lastCleared?.type === 'supply' || lastCleared?.type === 'refuge'
+      || lastCleared?.type === 'shrine' || lastCleared?.type === 'forge';
+    const kicker = wardenCleared
+      ? `WARDEN FELLED · ${clearedLabel}`
+      : `${supportCleared ? 'ROOM CLEARED' : 'STAGE CLEAR'}${lastCleared ? ` · ${clearedLabel}` : ''}`;
+    const roomNo = Math.min(run.path.length + 1, STORY_ROOMS);
+    const roomLabel = `Room ${String(roomNo).padStart(2, '0')} of ${STORY_ROOMS}`;
     const style = STYLE_BY_ID[run.style];
+    const wardenNote = wardenCleared ? `<span class="reward-bonus">WARDEN SLAIN · +${WARDEN_BONUS_CHROMA} CHROMA</span>` : '';
+    const eliteNote = reward?.elite ? `<span class="reward-elite">ELITE ODDS</span>` : '';
 
     const cards = reward ? reward.choices.map((id) => {
       const def = TAG_BY_ID[id]!;
@@ -907,8 +1071,8 @@ export class App {
     const rewardCol = reward ? `
       <section class="next-col next-rewards" aria-label="Ink Tag reward">
         <div class="next-col-head">
-          <span class="tags-label">Room reward <b>· Ink Tag</b></span>
-          <span class="next-col-note">Pick one for the rest of this run.</span>
+          <span class="tags-label">Room reward <b>· Ink Tag</b> ${eliteNote}</span>
+          <span class="next-col-note">${wardenNote ? `${wardenNote} <span class="next-col-sub">Pick one for the rest of this run.</span>` : 'Pick one for the rest of this run.'}</span>
         </div>
         <div class="next-reward-grid">${cards}</div>
         <div class="reward-actions next-reward-actions">
@@ -921,7 +1085,7 @@ export class App {
           <span class="next-empty-mark" aria-hidden="true">&gt;&gt;</span>
           <h3 class="next-empty-title">Choose your next room</h3>
           <p class="next-empty-copy">The road is open. Pick a room on the right to keep the run moving.</p>
-          <p class="next-empty-note">${bossNext ? 'Only The Curator is left.' : 'Skirmish and Elite rooms pay an Ink Tag on clear. Supply spends Chroma; Refuge heals or grants a tag.'}</p>
+          <p class="next-empty-note">${bossNext ? 'Only The Curator is left, deep in The Reliquary.' : 'Skirmish, Elite and Warden rooms pay an Ink Tag on clear. Supply spends Chroma; Refuge heals or grants a tag; Shrine trades a curse for a rare relic; Forge tempers your gauntlet.'}</p>
         </div>
       </section>`;
 
@@ -935,9 +1099,10 @@ export class App {
     const owned = Object.entries(run.tags).filter(([, c]) => c > 0);
     const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
     const ownedTotal = owned.reduce((a, [, c]) => a + c, 0);
+    const effectsHtml = runEffectsHtml(run);
 
     this.uiRoot.innerHTML = `
-      <div class="screen screen--next ${reward ? 'has-reward' : 'no-reward'} ${this.routeOpen ? 'is-route' : ''}">
+      <div class="screen screen--next ${reward ? 'has-reward' : 'no-reward'} ${this.routeOpen ? 'is-route' : ''}${wardenCleared ? ' is-warden-next' : ''}">
         <div class="next-top">
           <div class="next-heading">
             <div class="next-kicker">${esc(kicker)} <i>·</i> ${esc(style.name)}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</div>
@@ -948,7 +1113,7 @@ export class App {
             <div class="vital-text"><span>MP</span><b>${run.ink}/${MP_CAP}</b></div>
             <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
             <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
-            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/7</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/${STORY_ROOMS}</b></div>
           </div>
           <div class="next-head-actions">
             <button class="btn btn--quiet btn--small ${this.routeOpen ? 'is-active' : ''}" data-act="toggle-route" aria-pressed="${this.routeOpen}">${this.routeOpen ? 'Hide Route' : 'View Route'}</button>
@@ -976,6 +1141,7 @@ export class App {
           <span class="tags-label">Your tags${ownedTotal > 0 ? ` <b>${ownedTotal}</b>` : ''}</span>
           <div class="owned-strip">${ownedHtml}</div>
         </div>
+        ${effectsHtml ? `<div class="owned-row next-effects">${effectsHtml}</div>` : ''}
         <div class="next-foot">
           <span class="node-detail" id="node-detail">${locked ? 'Choose one Ink Tag reward to unlock the next room.' : bossNext ? 'The Curator waits in the final room.' : 'Pick a room to continue.'}</span>
           <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
@@ -1006,13 +1172,13 @@ export class App {
     return true;
   }
 
-  /** Enter a chosen room from the full map or the Next screen (combat / supply shop / refuge). */
+  /** Enter a chosen room from the full map or the Next screen (combat / shop / refuge / shrine / forge). */
   private enterNode(node: MapNode): void {
     const run = this.run;
     if (!run) return;
     this.activeNode = node;
     this.abandonArmed = false;
-    if (node.type === 'skirmish' || node.type === 'elite' || node.type === 'boss') {
+    if (node.type === 'skirmish' || node.type === 'elite' || node.type === 'boss' || node.type === 'warden') {
       this.sound.play('select');
       this.startCombat(node);
     } else if (node.type === 'supply') {
@@ -1022,6 +1188,12 @@ export class App {
     } else if (node.type === 'refuge') {
       this.sound.play('ui_click');
       this.renderRefuge(node);
+    } else if (node.type === 'shrine') {
+      this.sound.play('ui_click');
+      this.renderShrine(node);
+    } else if (node.type === 'forge') {
+      this.sound.play('ui_click');
+      this.renderForge(node);
     }
   }
 
@@ -1035,7 +1207,7 @@ export class App {
     this.sound.setMusic('off');
     this.hideHud();
     this.routeOpen = false;
-    this.scene.setShowcase(node.district, true);
+    this.showcase(node.district, true);
     const offersHtml = shop.offers.map((o) => this.shopOfferHtml(run, o)).join('');
     this.uiRoot.innerHTML = `
       <div class="screen screen--shop">
@@ -1091,7 +1263,7 @@ export class App {
     this.sound.setMusic('off');
     this.hideHud();
     this.routeOpen = false;
-    this.scene.setShowcase(node.district, true);
+    this.showcase(node.district, true);
     const healAmt = Math.ceil(run.maxHp * 0.3);
     const full = run.hp >= run.maxHp;
     this.uiRoot.innerHTML = `
@@ -1135,6 +1307,229 @@ export class App {
     this.renderNext();
   }
 
+  // ── EVENT ROOMS: SHRINE & FORGE ───────────────────────────────────────────
+
+  /** Dark-fantasy reliquary: swap a run-long curse for a rare relic, or leave untouched. */
+  private renderShrine(node: MapNode): void {
+    const run = this.run;
+    if (!run) return;
+    this.screen = 'shrine';
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.routeOpen = false;
+    this.showcase(node.district, true);
+    if (!this.shrineOffer || this.shrineOffer.nodeId !== node.id) {
+      this.shrineOffer = makeShrineOffer(run, node);
+    }
+    const offer = this.shrineOffer;
+    const curse = offer.curse ? CURSE_BY_ID[offer.curse] : null;
+    const tag = offer.tagId ? TAG_BY_ID[offer.tagId] : null;
+    const hasBargain = !!(curse && tag);
+    const cursesStrip = run.curses.length
+      ? `<div class="event-effects"><span class="effects-label">Curses borne</span><div class="effect-strip">${run.curses.map((id) => cursePillHtml(id)).join('')}</div></div>`
+      : '';
+    const kicker = `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
+    const body = hasBargain ? `
+        <div class="shrine-panel">
+          <div class="shrine-trade">
+            <div class="shrine-offer shrine-offer--curse">
+              <div class="shrine-offer-head">
+                <span class="shrine-offer-tag">CURSE · RUN-LONG</span>
+                <span class="shrine-offer-glyph">${esc(curse!.glyph)}</span>
+              </div>
+              <div class="shrine-offer-name">${esc(curse!.name)}</div>
+              <p class="shrine-offer-desc">${esc(curse!.description)}</p>
+              <div class="shrine-offer-foot">Clings to you until the run ends.</div>
+            </div>
+            <div class="shrine-sigil" aria-hidden="true"><i class="sigil-ring"></i><span>RELIC<br>FOR A<br>CURSE</span></div>
+            <div class="shrine-offer shrine-offer--relic">
+              <div class="shrine-offer-head">
+                <span class="shrine-offer-tag shrine-offer-tag--relic">RELICS OF THE SHRINE</span>
+                <span class="shrine-offer-glyph shrine-offer-glyph--relic">+</span>
+              </div>
+              ${tagCardHtml(tag!, {
+                action: 'noop', dataTag: '', preview: true,
+                footer: 'Relic of the shrine · elite roll', takeLabel: 'Claimed with the curse',
+              })}
+            </div>
+          </div>
+        </div>
+        <div class="event-actions">
+          <button class="btn btn--paper btn--hero event-primary" data-act="shrine-accept">Accept the bargain <span class="arrow" aria-hidden="true">&gt;</span></button>
+          <button class="btn btn--ghost" data-act="shrine-leave">Leave</button>
+        </div>` : `
+        <div class="event-silent">
+          <div class="silent-glyph" aria-hidden="true"><i></i></div>
+          <h3 class="event-silent-title">The shrine is silent</h3>
+          <p class="event-silent-copy">No curse remains to be taken, or no relic answers your call. The stone keeps its counsel.</p>
+        </div>
+        <div class="event-actions">
+          <button class="btn btn--paper event-primary" data-act="shrine-leave">Leave <span class="arrow" aria-hidden="true">&gt;</span></button>
+        </div>`;
+    this.uiRoot.innerHTML = `
+      <div class="screen screen--shrine ${hasBargain ? 'has-bargain' : 'is-silent'}">
+        <div class="screen-head event-head">
+          <div>
+            <div class="event-kicker">${esc(kicker)}</div>
+            <h2 class="screen-title">The <em>Shrine</em></h2>
+            <p class="screen-sub">A reliquary hums beneath the stone. Every relic here is paid for in burden.</p>
+          </div>
+          <div class="event-vitals">${vitalsStripHtml(run)}</div>
+        </div>
+        ${body}
+        ${cursesStrip}
+        <div class="event-foot">
+          <span class="node-detail">${hasBargain ? 'Accepting applies the curse at once and adds the relic to your tags. Leaving keeps your run unchanged.' : 'Nothing more can be taken from this shrine. Leave when ready.'}</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+        </div>
+      </div>`;
+    this.focusFirst('[data-act="shrine-accept"]:not(:disabled), [data-act="shrine-leave"]');
+  }
+
+  private acceptShrine(): boolean {
+    const run = this.run;
+    const node = this.activeNode;
+    if (!run || !node || this.screen !== 'shrine') return false;
+    const offer = this.shrineOffer ?? makeShrineOffer(run, node);
+    if (!offer.curse || !offer.tagId) {
+      this.sound.play('error');
+      return false;
+    }
+    const res = resolveShrine(run, node, true);
+    // resolveShrine records the node and advances nextStep; the run is saveable again now.
+    saveRun(run);
+    this.savedRunExists = true;
+    const curseDef = res.curse ? CURSE_BY_ID[res.curse] : null;
+    const tagDef = res.tagId ? TAG_BY_ID[res.tagId] : null;
+    if (res.accepted) {
+      this.sound.play('select');
+      this.toast(`${curseDef?.name ?? 'Curse'} accepted · ${tagDef?.name ?? 'Relic'} gained`);
+    } else {
+      this.sound.play('ui_back');
+      this.toast(curseDef ? `${curseDef.name} accepted · no relic answered` : 'The shrine stays silent.');
+    }
+    this.activeNode = null;
+    this.shrineOffer = null;
+    this.routeOpen = false;
+    this.renderNext();
+    return true;
+  }
+
+  private leaveShrineScreen(): boolean {
+    const run = this.run;
+    const node = this.activeNode;
+    if (!run || !node || this.screen !== 'shrine') return false;
+    resolveShrine(run, node, false);
+    saveRun(run);
+    this.savedRunExists = true;
+    this.sound.play('ui_back');
+    this.activeNode = null;
+    this.shrineOffer = null;
+    this.routeOpen = false;
+    this.renderNext();
+    return true;
+  }
+
+  /** Dark-fantasy forge: spend Chroma on run-long gauntlet tempers, then leave when ready. */
+  private renderForge(node: MapNode): void {
+    const run = this.run;
+    if (!run) return;
+    this.screen = 'forge';
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.routeOpen = false;
+    this.showcase(node.district, true);
+    if (!this.forgeState || this.forgeState.nodeId !== node.id) {
+      // Offers stay stable across purchases during this visit; bought offers are marked sold.
+      this.forgeState = { nodeId: node.id, offers: makeForgeOffers(run, node) };
+    }
+    const offers = this.forgeState.offers;
+    const ownedStrip = run.tempers.length
+      ? run.tempers.map((id) => temperPillHtml(id)).join('')
+      : `<span class="empty-note">No tempers yet.</span>`;
+    const cards = offers.map((offer) => {
+      const check = canBuyTemper(run, offer);
+      const sold = offer.sold || run.tempers.includes(offer.id);
+      const reason = !check.ok && !sold ? check.reason : sold ? 'Forged into your gauntlet.' : '';
+      return `
+        <div class="forge-card ${sold ? 'is-sold' : ''} ${check.ok ? '' : 'is-unavailable'}" data-temper="${offer.id}">
+          <div class="forge-card-head">
+            <span class="forge-glyph">${esc(offer.glyph)}</span>
+            <span class="forge-card-title"><b>${esc(offer.name)}</b><small>Gauntlet temper · run-long</small></span>
+          </div>
+          <p class="forge-desc">${esc(offer.description)}</p>
+          <div class="forge-card-foot">
+            <span class="forge-price">${offer.price} <small>CHROMA</small></span>
+            <button class="btn btn--small ${check.ok ? 'btn--outline-yellow' : 'btn--quiet'}" data-act="buy-temper" data-temper="${offer.id}" ${check.ok ? '' : 'disabled'}>${sold ? 'Tempered' : `Temper · ${offer.price}`}</button>
+          </div>
+          <div class="forge-reason">${esc(reason)}</div>
+        </div>`;
+    }).join('');
+    const kicker = `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
+    const body = offers.length > 0 ? `<div class="forge-grid">${cards}</div>` : `
+        <div class="event-silent">
+          <div class="silent-glyph" aria-hidden="true"><i></i></div>
+          <h3 class="event-silent-title">The forge is cold</h3>
+          <p class="event-silent-copy">Every temper has already been hammered into your gauntlet. Nothing remains to buy.</p>
+        </div>`;
+    this.uiRoot.innerHTML = `
+      <div class="screen screen--forge ${offers.length > 0 ? 'has-offers' : 'is-cold'}">
+        <div class="screen-head event-head">
+          <div>
+            <div class="event-kicker">${esc(kicker)}</div>
+            <h2 class="screen-title">The <em>Forge</em></h2>
+            <p class="screen-sub">Ember light and hammer-song. Spend Chroma to temper your gauntlet for the rest of this run.</p>
+          </div>
+          <div class="event-vitals">${vitalsStripHtml(run, `<div class="vital-text"><span>Tempers</span><b>${run.tempers.length}</b></div>`)}</div>
+        </div>
+        <div class="forge-body">${body}</div>
+        <div class="forge-owned"><span class="effects-label">Your tempers</span><div class="effect-strip">${ownedStrip}</div></div>
+        <div class="event-actions">
+          <button class="btn btn--paper event-primary" data-act="leave-forge">Leave forge <span class="arrow" aria-hidden="true">&gt;</span></button>
+        </div>
+        <div class="event-foot">
+          <span class="node-detail">Tempers last until the run ends. Unspent Chroma carries on with you.</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+        </div>
+      </div>`;
+    this.focusFirst('[data-act="buy-temper"]:not(:disabled), [data-act="leave-forge"]');
+  }
+
+  private buyForgeTemper(id: string): boolean {
+    const run = this.run;
+    if (!run || this.screen !== 'forge' || !this.forgeState) return false;
+    const offer = this.forgeState.offers.find((o) => o.id === id);
+    if (!offer) return false;
+    const res = buyTemper(run, offer);
+    if (!res.ok) {
+      this.sound.play('error');
+      this.toast(res.reason ?? 'Cannot temper that.');
+      return false;
+    }
+    offer.sold = true;
+    this.sound.play('buy');
+    this.toast(`${offer.name} tempered · ${offer.price} Chroma spent`);
+    if (this.activeNode) this.renderForge(this.activeNode);
+    return true;
+  }
+
+  private leaveForgeScreen(): boolean {
+    const run = this.run;
+    const node = this.activeNode;
+    if (!run || !node || this.screen !== 'forge') return false;
+    leaveForge(run, node);
+    saveRun(run);
+    this.savedRunExists = true;
+    this.sound.play('ui_back');
+    this.activeNode = null;
+    this.forgeState = null;
+    this.routeOpen = false;
+    this.renderNext();
+    return true;
+  }
+
   // ── COMBAT ───────────────────────────────────────────────────────────────
 
   private startCombat(node: MapNode): void {
@@ -1145,9 +1540,11 @@ export class App {
       loadout: {
         style: run.style, tags: { ...run.tags }, ascension: run.ascension,
         hp: run.hp, maxHp: run.maxHp, ink: run.ink, secondWindUsed: !!run.flags.secondWindUsed,
+        curses: [...run.curses], tempers: [...run.tempers],
       },
       waves: encounter.waves, district: node.district, nodeType: node.type,
       seed: `${run.seed}:${node.id}:${run.path.length}:${run.ascension}`,
+      warden: encounter.warden,
     });
     this.sim = sim;
     this.activeNode = node;
@@ -1187,8 +1584,8 @@ export class App {
             </div>
           </div>
         </div>
-        <div class="hud-boss is-hidden" id="hud-boss">
-          <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">PHASE 1</span></div>
+        <div class="hud-boss is-hidden${node.type === 'warden' ? ' is-warden' : ''}" id="hud-boss">
+          <div class="hud-boss-name"><span id="hud-boss-title">THE CURATOR</span> <span id="hud-boss-phase">PHASE 1</span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
         </div>
         <div class="hud-run">
@@ -1203,7 +1600,7 @@ export class App {
       hpFill: document.getElementById('hud-hp-fill')!, hpText: document.getElementById('hud-hp-text')!,
       inkBar: document.getElementById('hud-ink-bar')!, inkFill: document.getElementById('hud-ink-fill')!, inkText: document.getElementById('hud-ink-text')!,
       chroma: document.getElementById('hud-chroma')!, wave: document.getElementById('hud-wave')!, roomType: document.getElementById('hud-room-type')!,
-      bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossPhase: document.getElementById('hud-boss-phase')!,
+      bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossTitle: document.getElementById('hud-boss-title')!, bossPhase: document.getElementById('hud-boss-phase')!,
       comboWrap: document.getElementById('hud-combo')!, comboNum: document.getElementById('hud-combo-num')!,
       hints: document.getElementById('hud-hints')!, banner: document.getElementById('hud-banner')!,
       itemSlot: document.getElementById('hud-item')!, itemIcon: document.getElementById('hud-item-icon') as HTMLImageElement,
@@ -1276,18 +1673,35 @@ export class App {
     refs.badge.classList.toggle('is-off', p.shield <= 0);
     this.updateHudHints();
     refs.chroma.textContent = String(this.activeRunChroma(sim));
+    const node = this.activeNode;
     const total = sim.totalWaves;
-    if (this.activeNode?.type === 'boss') {
+    if (node?.type === 'boss') {
       refs.wave.textContent = 'FINAL BOSS';
-      refs.roomType.textContent = 'ROOFTOP MARQUEE';
+      refs.roomType.textContent = (DISTRICT_NAMES[node.district] ?? 'The Reliquary').toUpperCase();
+    } else if (node?.type === 'warden') {
+      refs.wave.textContent = `WAVE ${Math.min(sim.waveIndex + 1, total)}/${total}`;
+      refs.roomType.textContent = `${NODE_META.warden.label.toUpperCase()} · ${DISTRICT_NAMES[node.district].toUpperCase()}`;
     } else {
       refs.wave.textContent = `WAVE ${Math.min(sim.waveIndex + 1, total)}/${total}`;
+      if (node) refs.roomType.textContent = NODE_META[node.type].label.toUpperCase();
     }
     const boss = sim.enemies.find((e) => e.kind === 'curator');
+    const warden = boss ? null : sim.enemies.find((e) => !e.dead && e.warden);
     if (boss) {
-      refs.bossWrap.classList.remove('is-hidden');
-      refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
+      refs.bossWrap.classList.remove('is-hidden', 'is-warden');
+      refs.bossWrap.classList.add('is-curator');
+      refs.bossTitle.textContent = 'THE CURATOR';
+      refs.bossPhase.classList.remove('is-hidden');
       refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'Phase 2' : 'Phase 1';
+      refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
+    } else if (warden && warden.warden) {
+      // Warden chambers reuse the boss HUD bar with the champion's name and no phase tag.
+      refs.bossWrap.classList.remove('is-hidden', 'is-curator');
+      refs.bossWrap.classList.add('is-warden');
+      refs.bossTitle.textContent = WARDEN_NAMES[warden.warden].toUpperCase();
+      refs.bossPhase.classList.add('is-hidden');
+      refs.bossPhase.textContent = '';
+      refs.bossFill.style.width = `${Math.max(0, Math.min(100, (warden.hp / warden.maxHp) * 100))}%`;
     } else {
       refs.bossWrap.classList.add('is-hidden');
     }
@@ -1404,20 +1818,31 @@ export class App {
         }
         case 'waveStart': {
           const n = ev.amount ?? 1;
-          const isBoss = this.activeNode?.type === 'boss';
+          const nodeType = this.activeNode?.type;
+          const isBoss = nodeType === 'boss';
           // The boss bar already names The Curator; a duplicate wave banner would collide with it.
           if (isBoss) {
             if (n === 1) this.sound.play('boss_phase');
+          } else if (nodeType === 'warden' && n === 1) {
+            const kind: WardenKind = this.sim?.wardenKind ?? 'iron';
+            this.sound.play('boss_phase');
+            this.showBanner(WARDEN_NAMES[kind].toUpperCase(), 'CHAMPION OF THE DEPTHS', 'danger');
           } else {
-            this.showBanner(`WAVE ${n}`, NODE_META[this.activeNode?.type ?? 'skirmish'].label, 'normal');
+            this.showBanner(`WAVE ${n}`, NODE_META[nodeType ?? 'skirmish'].label, 'normal');
           }
           break;
         }
         case 'waveClear': this.sound.play('wave_clear'); break;
         case 'roomClear': {
           this.sound.play('room_clear');
-          const boss = this.activeNode?.type === 'boss';
-          this.showBanner(boss ? 'CURATOR DOWN' : 'STAGE CLEAR', 'RUN RIGHT TO THE EXIT >>', 'clear');
+          const nodeType = this.activeNode?.type;
+          const boss = nodeType === 'boss';
+          const warden = nodeType === 'warden';
+          this.showBanner(
+            boss ? 'CURATOR DOWN' : warden ? 'WARDEN FELLED' : 'STAGE CLEAR',
+            warden ? `RUN RIGHT TO THE EXIT >> · +${WARDEN_BONUS_CHROMA} CHROMA` : 'RUN RIGHT TO THE EXIT >>',
+            'clear',
+          );
           this.sound.play('unlock');
           break;
         }
@@ -1451,25 +1876,27 @@ export class App {
     this.paused = false;
     if (!summary.victory) {
       this.activeNode = null;
+      this.resultDistrict = node.district;
       const marks = finalizeRun(run, this.meta, 'defeat');
       saveMeta(this.meta);
       clearSavedRun();
       this.savedRunExists = false;
       this.lastMarks = marks;
       this.lastUnlockedAscension = false;
-      this.scene.setShowcase(node.district, false);
+      this.showcase(node.district, false);
       this.renderResults(run, summary, false, false);
       return;
     }
     if (node.type === 'boss') {
       this.activeNode = null;
+      this.resultDistrict = FINAL_DISTRICT;
       const marks = finalizeRun(run, this.meta, 'victory');
       saveMeta(this.meta);
       clearSavedRun();
       this.savedRunExists = false;
       this.lastMarks = marks;
       this.lastUnlockedAscension = prevWins === 0;
-      this.scene.setShowcase(3, true);
+      this.showcase(FINAL_DISTRICT, true);
       this.renderResults(run, summary, true, false);
       return;
     }
@@ -1484,7 +1911,7 @@ export class App {
       saveRun(run);
       this.savedRunExists = true;
     }
-    this.scene.setShowcase(this.currentDistrict(), true);
+    this.showcase(this.currentDistrict(), true);
     this.renderNext();
   }
 
@@ -1498,7 +1925,7 @@ export class App {
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
-    this.scene.setShowcase(victory ? 3 : this.currentDistrictForRun(run), victory);
+    this.showcase(victory ? FINAL_DISTRICT : this.resultDistrict, victory);
     const path = pathSummary(run.map, run.path);
     const marks = run.marksAwarded ?? this.lastMarks;
     const style = STYLE_BY_ID[run.style];
@@ -1536,6 +1963,7 @@ export class App {
                 <span class="tags-label">Ink Tags</span>
                 <div class="owned-strip">${tagsHtml}</div>
               </div>
+              ${runEffectSummaryHtml(run)}
             </div>
             <div class="result-route">
               <div class="tags-label">Route</div>
@@ -1553,9 +1981,7 @@ export class App {
   }
 
   private currentDistrictForRun(run: RunState): DistrictId {
-    if (run.nextStep >= 6) return 3;
-    const s = Math.min(5, Math.max(0, run.nextStep));
-    return run.map.steps[s]![0]!.district ?? 1;
+    return this.districtForRun(run);
   }
 
   // ── PAUSE ────────────────────────────────────────────────────────────────
@@ -1581,12 +2007,13 @@ export class App {
             <div class="pause-menu">
               <button class="btn btn--paper btn--hero" data-act="pause-resume">Resume <span class="arrow" aria-hidden="true">&gt;</span></button>
               <button class="btn btn--title" data-act="pause-settings"><span class="menu-caret">▶</span>Options</button>
+              <button class="btn btn--title" data-act="pause-bestiary"><span class="menu-caret">▶</span>Bestiary</button>
               <button class="btn btn--title ${this.pauseAbandonArmed ? 'is-danger' : ''}" data-act="pause-abandon"><span class="menu-caret">▶</span>${this.pauseAbandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
             </div>
             <div class="pause-moves">
               <div class="pause-moves-title">COMMANDS</div>
               <div class="move-list move-list--compact">${this.moveRowsHtml(false)}</div>
-              <div class="pause-rules"><i style="color:var(--red)">RED</i> Guard-Breaker: roll, jump or outspace. <i style="color:var(--violet)">PURPLE</i> Roll-Breaker: block, parry or jump. <i style="color:var(--yellow)">YELLOW</i> Low: jump only. Normal hits: block, roll or parry. Badge absorbs one hit. Solid bodies never get pushed.</div>
+              <div class="pause-rules"><i style="color:var(--red)">RED</i> Guard-Breaker: perfect parry, roll, jump or outspace; block fails. <i style="color:var(--violet)">PURPLE</i> Roll-Breaker: block, parry or jump; roll fails. <i style="color:var(--yellow)">YELLOW</i> Low: jump only. Normal: block, roll or parry. Badge absorbs one hit. Esc pauses; Options → Accessibility adds high-contrast tells and reduced FX.</div>
             </div>
           </div>
           <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '-')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '-')}</b>`}</div>
@@ -1618,6 +2045,7 @@ export class App {
     }
     this.sound.play('ui_back');
     if (sim) run.stats.timeMs += Math.round(sim.timeMs);
+    this.resultDistrict = node.district;
     this.paused = false;
     this.sim = null;
     this.activeNode = null;
@@ -1631,7 +2059,7 @@ export class App {
     this.lastMarks = marks;
     this.lastUnlockedAscension = false;
     this.uiRoot.innerHTML = '';
-    this.scene.setShowcase(node.district, false);
+    this.showcase(node.district, false);
     this.renderResults(run, null, false, true);
     void prevWins;
   }
@@ -1753,6 +2181,7 @@ export class App {
           <div class="head-actions">
             <span class="chip chip--cyan">ACTIVE PROFILE <b>${String.fromCharCode(65 + this.settings.activeProfile)}</b></span>
             <button class="btn btn--quiet btn--small" data-act="open-howto">Move List &amp; How to Play</button>
+            <button class="btn btn--quiet btn--small" data-act="open-bestiary">Bestiary</button>
             <button class="btn btn--paper btn--small" data-act="settings-back">&lt; Back</button>
           </div>
         </div>
@@ -1806,6 +2235,14 @@ export class App {
                 <label class="toggle ${this.settings.rumble ? 'is-on' : ''}"><input type="checkbox" data-setting="rumble" ${this.settings.rumble ? 'checked' : ''} /> Vibration</label>
                 <label class="toggle ${this.settings.screenShake ? 'is-on' : ''}"><input type="checkbox" data-setting="screenShake" ${this.settings.screenShake ? 'checked' : ''} /> Screen shake</label>
               </div>
+            </section>
+            <section class="settings-section settings-access">
+              <h3>Accessibility</h3>
+              <div class="toggle-row toggle-row--stack">
+                <label class="toggle ${this.settings.highContrast ? 'is-on' : ''}"><input type="checkbox" data-setting="highContrast" ${this.settings.highContrast ? 'checked' : ''} /> High-contrast telegraphs</label>
+                <label class="toggle ${this.settings.reducedFx ? 'is-on' : ''}"><input type="checkbox" data-setting="reducedFx" ${this.settings.reducedFx ? 'checked' : ''} /> Reduced FX &amp; shake</label>
+              </div>
+              <div class="settings-note">High-contrast brightens attack tells and thickens class badges. Reduced FX softens flashes, particles and shake. Both default off.</div>
             </section>
           </aside>
         </div>
@@ -1950,10 +2387,22 @@ export class App {
     }
     const setting = target.dataset.setting;
     if (!setting) return;
-    if (setting === 'rumble' || setting === 'screenShake') {
-      this.settings[setting] = target.checked;
+    if (setting === 'rumble') {
+      this.settings.rumble = target.checked;
       target.closest('.toggle')?.classList.toggle('is-on', target.checked);
-      if (setting === 'screenShake') this.scene.setShakeEnabled(target.checked);
+      this.persistSettings();
+    } else if (setting === 'screenShake') {
+      this.settings.screenShake = target.checked;
+      target.closest('.toggle')?.classList.toggle('is-on', target.checked);
+      this.scene.setShakeEnabled(target.checked);
+      this.persistSettings();
+    } else if (setting === 'highContrast') {
+      this.settings.highContrast = target.checked;
+      target.closest('.toggle')?.classList.toggle('is-on', target.checked);
+      this.persistSettings();
+    } else if (setting === 'reducedFx') {
+      this.settings.reducedFx = target.checked;
+      target.closest('.toggle')?.classList.toggle('is-on', target.checked);
       this.persistSettings();
     } else if (setting === 'deadzone' || setting === 'master' || setting === 'music' || setting === 'sfx') {
       this.persistSettings();
@@ -1990,6 +2439,10 @@ export class App {
       case 'open-style': this.sound.play('ui_click'); this.selectedStyle = this.pickInitialStyle(); this.selectedAscension = 0; this.seedInput = ''; this.renderStyle(); break;
       case 'open-hideout': this.sound.play('ui_click'); this.renderHideout(); break;
       case 'open-settings-title': this.openSettings('title'); break;
+      case 'open-bestiary': this.openBestiary(); break;
+      case 'close-bestiary': this.closeBestiary(); break;
+      case 'bestiary-select': if (data.entry) this.selectBestiaryEntry(data.entry); break;
+      case 'bestiary-backdrop': this.closeBestiary(); break;
       case 'go-title': this.goTitle(); break;
 
       // style select
@@ -2043,6 +2496,12 @@ export class App {
       case 'refuge-rest': this.pickRefuge('rest'); break;
       case 'refuge-meditate': this.pickRefuge('meditate'); break;
 
+      // shrine / forge event rooms
+      case 'shrine-accept': this.acceptShrine(); break;
+      case 'shrine-leave': this.leaveShrineScreen(); break;
+      case 'buy-temper': if (data.temper) this.buyForgeTemper(data.temper); break;
+      case 'leave-forge': this.leaveForgeScreen(); break;
+
       // shop
       case 'buy-offer': if (data.offer) this.buyOffer(data.offer); break;
       case 'leave-shop': this.doLeaveShop(); break;
@@ -2054,6 +2513,7 @@ export class App {
       // pause
       case 'pause-resume': this.resumeGame(); break;
       case 'pause-settings': this.openSettings('pause'); break;
+      case 'pause-bestiary': this.openBestiary(); break;
       case 'pause-abandon': this.abandonFromPause(); break;
 
       // hideout
@@ -2130,11 +2590,20 @@ export class App {
     } catch { /* noop */ }
   }
 
+  /** Focus the first element matching a (possibly comma-separated) selector, if any. */
+  private focusFirst(selector: string): void {
+    try {
+      const el = this.uiRoot.querySelector(selector) as HTMLElement | null;
+      el?.focus({ preventScroll: true });
+    } catch { /* noop */ }
+  }
+
   private continueRun(): void {
     const run = loadSavedRun();
     if (!run) {
-      this.savedRunExists = false;
-      this.toast('No saved run found.');
+      // Stale v1 saves or unreadable snapshots are discarded; the title falls back to a new run.
+      this.refreshSavedRun();
+      this.toast('That saved run is from an older build and was retired.');
       this.renderTitle();
       return;
     }
@@ -2185,12 +2654,19 @@ export class App {
       if (this.screen === 'next') {
         this.renderNext();
         this.refocus('[data-act="abandon-run"]');
+      } else if (this.screen === 'shrine' && this.activeNode) {
+        this.renderShrine(this.activeNode);
+        this.refocus('[data-act="abandon-run"]');
+      } else if (this.screen === 'forge' && this.activeNode) {
+        this.renderForge(this.activeNode);
+        this.refocus('[data-act="abandon-run"]');
       } else {
         this.renderMap();
       }
       return;
     }
     this.abandonArmed = false;
+    this.resultDistrict = this.districtForRun(run);
     const prevWins = this.meta.wins;
     const marks = finalizeRun(run, this.meta, 'defeat');
     saveMeta(this.meta);
@@ -2199,7 +2675,9 @@ export class App {
     this.lastMarks = marks;
     this.lastUnlockedAscension = false;
     this.sound.play('ui_back');
-    this.scene.setShowcase(this.currentDistrictForRun(run), false);
+    this.shrineOffer = null;
+    this.forgeState = null;
+    this.showcase(this.resultDistrict, false);
     this.renderResults(run, null, false, true);
     void prevWins;
   }
@@ -2308,8 +2786,215 @@ export class App {
     this.selectedAscension = Math.min(savedAsc, maxAscension(this.meta));
     this.seedInput = '';
     this.sound.play('select');
-    this.scene.setShowcase(1, true);
+    this.showcase(1, true);
     this.renderStyle();
+  }
+
+  // ── BESTIARY (enemy intel overlay) ───────────────────────────────────────
+
+  private bestiaryEntryIcon(entry: BestiaryEntry): string {
+    const key = entry.variant;
+    const cached = this.bestiaryIconCache.get(key);
+    if (cached) return cached;
+    let html = '';
+    try {
+      let url = headIconDataUrl(entry.variant, 28);
+      // Fallback while premium variant art is still baking: any tiny/empty PNG falls back to the base fighter.
+      if ((!url || url.length < 600) && (key === 'warden_iron' || key === 'warden_sparks' || key === 'curator_ascendant')) {
+        const base: SpriteVariant = key === 'warden_iron' ? 'gilded' : key === 'warden_sparks' ? 'neon_rusher' : 'curator';
+        url = headIconDataUrl(base, 28);
+      }
+      if (url) html = `<img class="bestiary-portrait" src="${url}" alt="" width="56" height="56">`;
+    } catch { /* fall back to a glyph tile */ }
+    if (!html) return `<span class="bestiary-portrait-fallback">${esc(entry.name.slice(0, 2).toUpperCase())}</span>`;
+    this.bestiaryIconCache.set(key, html);
+    return html;
+  }
+
+  private bestiaryHtml(): string {
+    const entries = BESTIARY_ENTRIES;
+    const index = Math.max(0, Math.min(entries.length - 1, this.bestiaryIndex));
+    const entry = entries[index]!;
+    const tabs = entries.map((e, i) => `
+      <button class="bestiary-tab ${i === index ? 'is-active' : ''}" data-act="bestiary-select" data-entry="${esc(e.id)}" data-tier="${e.tier}" aria-pressed="${i === index}">
+        <span class="bestiary-tab-icon">${this.bestiaryEntryIcon(e)}</span>
+        <span class="bestiary-tab-text"><b>${esc(e.name)}</b><small>${esc(e.tierLabel)}</small></span>
+      </button>`).join('');
+    const moves = bestiaryMoves(entry).map((m) => {
+      const info = ATTACK_CLASS_INFO[m.attackClass];
+      return `
+        <div class="bestiary-move cls-${info.cls}">
+          <span class="bm-name">${esc(m.label)}</span>
+          <span class="class-badge cls-${info.cls}">${esc(info.badge)}</span>
+          <span class="bm-how">${esc(info.howTo)}</span>
+        </div>`;
+    }).join('');
+    const legend = BESTIARY_CLASS_ORDER.map((cls) => {
+      const info = ATTACK_CLASS_INFO[cls];
+      return `<span class="legend-chip cls-${info.cls}"><b>${esc(info.badge)}</b>${esc(info.legend)}</span>`;
+    }).join('');
+    return `
+      <div class="overlay bestiary-overlay" data-act="bestiary-backdrop">
+        <div class="bestiary-panel" data-act="noop" role="dialog" aria-label="Bestiary">
+          <div class="overlay-head bestiary-head">
+            <div class="bestiary-heading">
+              <div class="bestiary-kicker">FIELD NOTES · ENEMY INTEL</div>
+              <h2 class="overlay-title">BESTIARY</h2>
+            </div>
+            <div class="bestiary-head-meta"><span>${entries.length} enemies · all intel unlocked</span><button class="btn btn--quiet btn--small" data-act="close-bestiary">Close [Esc]</button></div>
+          </div>
+          <div class="bestiary-legend">
+            <span class="legend-title">HOW TO READ ATTACK CLASSES</span>
+            ${legend}
+            <span class="legend-note">${esc(GUARD_BADGE_NOTE)}</span>
+          </div>
+          <div class="bestiary-layout">
+            <nav class="bestiary-rail" aria-label="Enemies">${tabs}</nav>
+            <section class="bestiary-detail" data-entry="${esc(entry.id)}" data-tier="${entry.tier}" aria-live="polite">
+              <div class="bestiary-hero">
+                <div class="bestiary-portrait-frame" data-tier="${entry.tier}">${this.bestiaryEntryIcon(entry)}</div>
+                <div class="bestiary-hero-info">
+                  <div class="bestiary-tier" data-tier="${entry.tier}">${esc(entry.tierLabel)}</div>
+                  <h3 class="bestiary-name">${esc(entry.name)}</h3>
+                  <div class="bestiary-role">${esc(entry.role)}</div>
+                  <p class="bestiary-lore">${esc(entry.lore)}</p>
+                </div>
+              </div>
+              <p class="bestiary-read"><b>THE READ</b>${esc(entry.read)}</p>
+              <div class="bestiary-moves">${moves}</div>
+              ${entry.note ? `<p class="bestiary-note">${esc(entry.note)}</p>` : ''}
+            </section>
+          </div>
+          <div class="bestiary-foot">
+            <span>← → browse enemies · ↑ ↓ move focus · Enter select · Esc closes</span>
+            <span class="bestiary-count">${String(index + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  private bestiaryReturnTarget(): 'title' | 'pause' | 'settings' {
+    if (this.screen === 'settings') return 'settings';
+    if (this.screen === 'combat' && this.paused) return 'pause';
+    return 'title';
+  }
+
+  private openBestiary(entryId?: string): boolean {
+    if (this.screen === 'bestiary') {
+      return entryId ? this.selectBestiaryEntry(entryId) : true;
+    }
+    const allowed = this.screen === 'title' || this.screen === 'settings' || (this.screen === 'combat' && this.paused && !!this.sim);
+    if (!allowed) return false;
+    this.bestiaryReturn = this.bestiaryReturnTarget();
+    if (entryId) {
+      const idx = BESTIARY_ENTRIES.findIndex((e) => e.id === entryId);
+      if (idx >= 0) this.bestiaryIndex = idx;
+    }
+    this.sound.play('ui_click');
+    this.screen = 'bestiary';
+    this.renderBestiary();
+    return true;
+  }
+
+  private renderBestiary(focusSelector?: string): void {
+    const html = this.bestiaryHtml();
+    const existing = this.uiRoot.querySelector('.bestiary-overlay');
+    if (existing) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      const next = tmp.firstElementChild;
+      if (next) existing.replaceWith(next);
+    } else {
+      this.uiRoot.insertAdjacentHTML('beforeend', html);
+    }
+    this.focusFirst(focusSelector ?? '[data-act="bestiary-select"].is-active');
+  }
+
+  private selectBestiaryEntry(entryId: string): boolean {
+    if (this.screen !== 'bestiary') return false;
+    const idx = BESTIARY_ENTRIES.findIndex((e) => e.id === entryId);
+    if (idx < 0) return false;
+    this.bestiaryIndex = idx;
+    this.renderBestiary();
+    return true;
+  }
+
+  private cycleBestiary(dir: -1 | 1): void {
+    if (this.screen !== 'bestiary') return;
+    const n = BESTIARY_ENTRIES.length;
+    this.bestiaryIndex = (this.bestiaryIndex + dir + n) % n;
+    this.sound.play('ui_hover');
+    this.renderBestiary();
+  }
+
+  private closeBestiary(): boolean {
+    if (this.screen !== 'bestiary') return false;
+    const ret = this.bestiaryReturn;
+    this.uiRoot.querySelector('.bestiary-overlay')?.remove();
+    this.sound.play('ui_back');
+    if (ret === 'pause' && this.paused && this.run && this.sim) {
+      // The pause overlay is still mounted underneath; just return focus to it.
+      this.screen = 'combat';
+      this.refocus('[data-act="pause-bestiary"]');
+    } else if (ret === 'settings') {
+      this.screen = 'settings';
+      this.refocus('[data-act="open-bestiary"]');
+    } else {
+      this.screen = 'title';
+      this.refocus('[data-act="open-bestiary"]');
+    }
+    return true;
+  }
+
+  private debugOpenBestiary(entryId?: string): boolean {
+    if (this.screen === 'bestiary') return entryId ? this.selectBestiaryEntry(entryId) : true;
+    if (this.screen !== 'title' && this.screen !== 'settings' && !(this.screen === 'combat' && this.paused)) {
+      this.showTitle();
+    }
+    return this.openBestiary(entryId);
+  }
+
+  private debugShrineOffer(): (ShrineOffer & {
+    curseName: string | null; curseDescription: string | null; curseGlyph: string | null;
+    tagName: string | null; tagDescription: string | null; tagRarity: string | null;
+  }) | null {
+    if (this.screen !== 'shrine' || !this.shrineOffer) return null;
+    const offer = this.shrineOffer;
+    const curse = offer.curse ? CURSE_BY_ID[offer.curse] : null;
+    const tag = offer.tagId ? TAG_BY_ID[offer.tagId] : null;
+    return {
+      ...offer,
+      curseName: curse?.name ?? null,
+      curseDescription: curse?.description ?? null,
+      curseGlyph: curse?.glyph ?? null,
+      tagName: tag?.name ?? null,
+      tagDescription: tag?.description ?? null,
+      tagRarity: tag?.rarity ?? null,
+    };
+  }
+
+  private debugChooseShrine(accept: boolean): boolean {
+    if (this.screen !== 'shrine') return false;
+    return accept ? this.acceptShrine() : this.leaveShrineScreen();
+  }
+
+  private debugForgeOffers() {
+    const run = this.run;
+    if (this.screen !== 'forge' || !this.forgeState || !run) return [];
+    return this.forgeState.offers.map((o) => {
+      const check = canBuyTemper(run, o);
+      return { ...o, buyable: check.ok, reason: check.reason };
+    });
+  }
+
+  private debugBuyTemper(id: string): boolean {
+    if (this.screen !== 'forge') return false;
+    return this.buyForgeTemper(id);
+  }
+
+  private debugLeaveForge(): boolean {
+    if (this.screen !== 'forge') return false;
+    return this.leaveForgeScreen();
   }
 
   // ── FRAME LOOP ───────────────────────────────────────────────────────────
@@ -2329,6 +3014,11 @@ export class App {
 
     if (this.capture) {
       this.input.updateGamepads();
+      return;
+    }
+    // Bestiary overlay (may sit on top of a paused combat or the title): only its own controls are live.
+    if (this.screen === 'bestiary') {
+      this.handleMenuInput();
       return;
     }
     if (this.screen === 'settings') {
@@ -2407,10 +3097,19 @@ export class App {
         activeProfile: app.settings.activeProfile,
         profile: { keyboard: { ...app.input.keyboard }, gamepad: { ...app.input.gamepad } },
         lastDevice: app.input.lastDevice,
-        settings: { deadzone: app.settings.deadzone, rumble: app.settings.rumble, screenShake: app.settings.screenShake, volumes: { ...app.settings.volumes } },
+        settings: {
+          deadzone: app.settings.deadzone, rumble: app.settings.rumble, screenShake: app.settings.screenShake,
+          highContrast: app.settings.highContrast, reducedFx: app.settings.reducedFx,
+          volumes: { ...app.settings.volumes },
+        },
         hasSavedRun: app.savedRunExists,
         lastMarks: app.lastMarks,
         audioUnlocked: app.sound.isUnlocked(),
+        bestiaryOpen: app.screen === 'bestiary',
+        bestiaryEntry: BESTIARY_ENTRIES[app.bestiaryIndex]?.id ?? null,
+        bestiaryReturn: app.bestiaryReturn,
+        shrineOffer: app.debugShrineOffer(),
+        forgeOffers: app.debugForgeOffers(),
       }),
       currentChoices: () => (app.run ? choicesForRun(app.run).map((n) => ({ id: n.id, type: n.type, district: n.district, label: n.label })) : []),
       rigLineup: (opts: Parameters<BattleScene['showLineup']>[0] = {}) => {
@@ -2483,6 +3182,17 @@ export class App {
       /** Dev-only Ink Tag pictogram contact sheet (25 seals at 3x colour/silhouette/grayscale, 2x card, 1x chip). */
       showTagSheet: () => app.debugShowTagSheet(),
       getSavedRun: () => loadSavedRun(),
+      /** Open the Bestiary overlay (from title, options or pause; falls back to title for QA). */
+      openBestiary: (entryId?: string) => app.debugOpenBestiary(entryId),
+      closeBestiary: () => app.closeBestiary(),
+      selectBestiaryEntry: (id: string) => app.selectBestiaryEntry(id),
+      /** Current Shrine bargain (null unless on a Shrine screen). */
+      currentShrineOffer: () => app.debugShrineOffer(),
+      chooseShrine: (accept: boolean) => app.debugChooseShrine(accept),
+      /** Current Forge offers with buyable/reason flags (empty unless on a Forge screen). */
+      currentForgeOffers: () => app.debugForgeOffers(),
+      buyTemper: (id: string) => app.debugBuyTemper(id),
+      leaveForge: () => app.debugLeaveForge(),
     };
   }
 
@@ -2596,10 +3306,11 @@ export class App {
 
   private serializeRun(run: RunState): unknown {
     return {
-      version: run.version, seed: run.seed, style: run.style, ascension: run.ascension, nextStep: run.nextStep,
+      version: run.version, mode: run.mode, seed: run.seed, style: run.style, ascension: run.ascension, nextStep: run.nextStep,
       path: run.path.map((p) => ({ ...p })), hp: run.hp, maxHp: run.maxHp, ink: run.ink, chroma: run.chroma,
       tags: { ...run.tags }, unlocks: [...run.unlocks], rerolls: run.rerolls, reward: run.reward ? { ...run.reward, choices: [...run.reward.choices] } : null,
       shop: run.shop ? { ...run.shop, offers: run.shop.offers.map((o) => ({ ...o })) } : null,
+      curses: [...run.curses], tempers: [...run.tempers],
       flags: { ...run.flags }, stats: { ...run.stats }, result: run.result, marksAwarded: run.marksAwarded,
       map: { seed: run.map.seed, steps: run.map.steps.map((st) => st.map((n) => ({ id: n.id, step: n.step, type: n.type, district: n.district, label: n.label, subtitle: n.subtitle }))), boss: { ...run.map.boss } },
     };
@@ -2626,7 +3337,7 @@ export class App {
     if (!sim || !node || !run) return false;
     const summary: CombatSummary = {
       victory: true, hp: Math.max(1, Math.round(sim.player.maxHp * 0.8)), ink: 40, chromaEarned: 20,
-      kills: 4, elitesKilled: node.type === 'elite' ? 1 : 0, maxCombo: 9, damageDealt: 120, damageTaken: 15,
+      kills: 4, elitesKilled: node.type === 'elite' || node.type === 'warden' ? 1 : 0, maxCombo: 9, damageDealt: 120, damageTaken: 15,
       timeMs: 30000, secondWindUsed: false,
     };
     this.input.setEnabled(false);
@@ -2635,9 +3346,10 @@ export class App {
     this.sim = null;
     if (!summary.victory) return false;
     if (node.type === 'boss') {
+      this.resultDistrict = FINAL_DISTRICT;
       const marks = finalizeRun(run, this.meta, 'victory');
       saveMeta(this.meta); clearSavedRun(); this.savedRunExists = false; this.lastMarks = marks;
-      this.scene.setShowcase(3, true); this.activeNode = null;
+      this.showcase(FINAL_DISTRICT, true); this.activeNode = null;
       this.renderResults(run, summary, true, false);
       return true;
     }
@@ -2650,7 +3362,7 @@ export class App {
       saveRun(run);
       this.savedRunExists = true;
     }
-    this.scene.setShowcase(this.currentDistrict(), true);
+    this.showcase(this.currentDistrict(), true);
     this.renderNext();
     return true;
   }

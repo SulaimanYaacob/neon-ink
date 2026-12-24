@@ -210,18 +210,33 @@ describe('Defense class matrix: normal / PURPLE / RED / YELLOW', () => {
       expect(sim.parryCritMs).toBeGreaterThan(300);
       expect(sim.takeEvents().some((ev) => ev.type === 'parry')).toBe(true);
     }
-    // RED + YELLOW bypass even a fresh guard: full damage, no parry, guard knocked away.
-    for (const c of ['red', 'yellow'] as AttackClass[]) {
-      guardState(); sim.guardFreshMs = 180;
-      (sim as any).hitPlayer(20, e, { attackClass: c, stagger: 20, hitstop: 0, dir: 1 });
-      expect(p.hp).toBe(80);
-      expect(sim.parryCritMs).toBe(0);
-      const evs = sim.takeEvents();
-      expect(evs.some((ev) => ev.type === 'parry')).toBe(false);
-      expect(['hurt', 'launched']).toContain(p.state);
-      expect((sim as any).needDefendRelease).toBe(true);
-      expect(evs.some((ev) => ev.type === 'guardShattered')).toBe(true);
-    }
+    // RED Guard-Breaker is answered by a Perfect Parry: a fresh guard negates it and opens the crit window.
+    guardState(); sim.guardFreshMs = 180;
+    (sim as any).hitPlayer(20, e, { attackClass: 'red', stagger: 20, hitstop: 0, dir: 1 });
+    expect(p.hp).toBe(100);
+    expect(sim.guardStagger).toBe(0);
+    expect(sim.parryCritMs).toBeGreaterThan(300);
+    expect(sim.takeEvents().some((ev) => ev.type === 'parry')).toBe(true);
+    // ...but a stale guard (outside the parry window) still shatters: holding block fails against RED.
+    guardState(); sim.guardFreshMs = 0;
+    (sim as any).hitPlayer(20, e, { attackClass: 'red', stagger: 20, hitstop: 0, dir: 1 });
+    expect(p.hp).toBe(80);
+    expect(sim.parryCritMs).toBe(0);
+    let evs = sim.takeEvents();
+    expect(evs.some((ev) => ev.type === 'parry')).toBe(false);
+    expect(['hurt', 'launched']).toContain(p.state);
+    expect((sim as any).needDefendRelease).toBe(true);
+    expect(evs.some((ev) => ev.type === 'guardShattered')).toBe(true);
+    // YELLOW Low bypasses even a fresh guard: jump-only, never parried.
+    guardState(); sim.guardFreshMs = 180;
+    (sim as any).hitPlayer(20, e, { attackClass: 'yellow', stagger: 20, hitstop: 0, dir: 1 });
+    expect(p.hp).toBe(80);
+    expect(sim.parryCritMs).toBe(0);
+    evs = sim.takeEvents();
+    expect(evs.some((ev) => ev.type === 'parry')).toBe(false);
+    expect(['hurt', 'launched']).toContain(p.state);
+    expect((sim as any).needDefendRelease).toBe(true);
+    expect(evs.some((ev) => ev.type === 'guardShattered')).toBe(true);
   });
 
   it('Guard Badge absorbs one hit of any class (including RED/YELLOW) and grants 500 ms i-frames', () => {

@@ -184,8 +184,18 @@ try {
   const mapInfo = await page.evaluate(() => ({
     screen: window.__NEONINK__.getState().screen,
     available: [...document.querySelectorAll('.map-node.is-available')].map((el) => el.getAttribute('data-node')),
+    districts: document.querySelectorAll('.district-col').length,
+    nodes: document.querySelectorAll('.map-node').length,
+    warden: document.querySelectorAll('.map-node.node--warden').length,
+    shrine: document.querySelectorAll('.map-node.node--shrine').length,
+    forge: document.querySelectorAll('.map-node.node--forge').length,
+    overflow: [...document.querySelectorAll('.map-node')].some((el) => { const r = el.getBoundingClientRect(); return r.right > 1281 || r.bottom > 721 || r.left < -1 || r.top < -1; }),
   }));
   console.log('map', JSON.stringify(mapInfo));
+  check(mapInfo.districts === 4, `map should show 4 district columns, got ${mapInfo.districts}`);
+  check(mapInfo.nodes === 15, `9-room map should show 15 nodes, got ${mapInfo.nodes}`);
+  check(mapInfo.warden === 1 && mapInfo.shrine === 1 && mapInfo.forge === 1, `map should show warden/shrine/forge nodes once each: ${JSON.stringify(mapInfo)}`);
+  check(!mapInfo.overflow, 'map nodes overflow 1280x720');
   await shot('04-map');
   await page.locator('.map-node.is-available').first().click();
   await page.waitForFunction(() => {

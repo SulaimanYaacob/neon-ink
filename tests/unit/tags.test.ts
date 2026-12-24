@@ -294,8 +294,8 @@ describe('Special tag effects', () => {
     expect(e5.damage).toBeGreaterThan(e0.damage * 1.3);
 
     const map = generateMap('ASC-ELITE');
-    // D3 elite: Ascension 3+ adds one extra backup enemy to the elite wave.
-    const eliteNode = { ...map.steps[4]!.find((n) => n.type === 'elite')!, step: 4, district: 3 as const };
+    // D3 elite (step 5): Ascension 3+ adds one extra backup enemy to the elite wave.
+    const eliteNode = { ...map.steps[5]!.find((n) => n.type === 'elite')!, step: 5, district: 3 as const };
     const enc0 = generateEncounter(eliteNode, 0);
     const enc3 = generateEncounter(eliteNode, 3);
     expect(enc3.waves[1]!.length).toBe(enc0.waves[1]!.length + 1);

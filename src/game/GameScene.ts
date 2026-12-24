@@ -6,14 +6,15 @@
 import Phaser from 'phaser';
 import type { AttackClass, CombatSim, EntityKind, Fighter, MoveDef, SimEvent, TimedBlast, PaintZone } from './combat';
 import {
-  COMBAT_MOVES, ROLL_MS, PICKUP_MS, GUARD_BREAK_MS, GUARD_STAGGER_MAX, CRIT_RADIUS, EXIT_TRIGGER_X, EXIT_OPEN_DELAY_MS,
+  COMBAT_MOVES, WARDEN_NAMES, ROLL_MS, PICKUP_MS, GUARD_BREAK_MS, GUARD_STAGGER_MAX, CRIT_RADIUS, EXIT_TRIGGER_X, EXIT_OPEN_DELAY_MS,
 } from './combat';
+import type { WardenKind } from './map';
 import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H, ARENA_MAX_X, ARENA_MIN_X } from './data';
 import { bgKey, ensureBackground, type District } from './backgrounds';
 import {
-  animsForVariant, baseKindOf, ensurePixelArt, headTextureKey, pixelTextureKey,
+  animsForVariant, baseKindOf, enemyVariantOf, ensurePixelArt, headTextureKey, pixelTextureKey,
   PIXEL_ANIM_FRAMES, PIXEL_HEIGHT, PIXEL_ORIGIN_Y,
-  type PixelAnim, type SpriteVariant,
+  type BaseKind, type PixelAnim, type SpriteVariant,
 } from './pixelChars';
 import { ensureItemTextures, itemTextureKey } from './pixelItems';
 
@@ -46,10 +47,17 @@ export interface ViewEntity {
   isBoss: boolean;
   doubleJumped: boolean;
   isPlayer?: boolean;
+  /** Warden champion flag ('iron' | 'sparks'); null for regular enemies. */
+  warden: WardenKind | null;
+  /** Endless Ascendant Curator flag. */
+  ascendant: boolean;
   poise?: number;
   poiseMax?: number;
   poiseFortifyMs?: number;
   parryMs?: number;
+  /** Staging pins for Rin's guard stance: ms since entering guard / remaining recoil ms. */
+  guardSinceMs?: number;
+  guardHitMs?: number;
   attackClass: AttackClass | null;
   entrySide: 'left' | 'right' | null;
   entryWarnMs: number;
@@ -60,15 +68,18 @@ export interface ViewEntity {
 }
 
 export type LineupState =
-  | 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'roll' | 'pickup' | 'parry' | 'crit'
+  | 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'guardRaise' | 'guardHit' | 'roll' | 'pickup' | 'parry' | 'crit'
   | 'guardBroken' | 'broken' | 'death' | 'hurt' | 'down' | 'getup'
   | 'canCrusher' | 'slideSweep' | 'geyser' | 'faultLine' | 'neonCross' | 'verdict' | 'gallerySweep'
-  | 'colorRain' | 'bossCharge' | 'phase' | 'throw';
+  | 'colorRain' | 'bossCharge' | 'phase' | 'throw'
+  | 'ram' | 'rip' | 'whip' | 'stomp' | 'crescent' | 'backhand' | 'wardenToll' | 'sparkFlurry';
 
 export interface LineupOptions {
   state?: LineupState;
   backdrop?: 'ink' | 'paper' | 'mask';
   only?: EntityKind[];
+  /** Explicit sprite variants (Wardens, Ascendant, style alts) instead of the default 7-kind LINEUP_ORDER. */
+  variants?: SpriteVariant[];
   scale?: number;
   facing?: 1 | -1;
 }
@@ -98,7 +109,20 @@ const LINEUP_STATE_MOVE: Partial<Record<LineupState, string>> = {
   colorRain: 'color_rain',
   bossCharge: 'boss_charge',
   throw: 'spitter_throw',
+  ram: 'dull_ram',
+  rip: 'rusher_rip',
+  whip: 'spitter_whip',
+  stomp: 'gilded_stomp',
+  crescent: 'neon_crescent',
+  backhand: 'boss_backhand',
+  wardenToll: 'warden_toll',
+  sparkFlurry: 'spark_flurry',
 };
+
+/** Rin guard-stance timing: raise transition, block recoil and the frame-0 → frame-1 split of guardHit. */
+const GUARD_RAISE_MS = 140;
+const GUARD_RECOIL_MS = 160;
+const GUARD_RECOIL_F0_MS = 80;
 
 /** Representative strike frame: late in the active window so the move's hit pose is on screen. */
 function lineupAttackT(moveId: string): number {
@@ -169,25 +193,41 @@ function fillNotchedSquare(g: Phaser.GameObjects.Graphics, cx: number, cy: numbe
 }
 
 /** Tiny block glyphs: '!' guard-breaker, 'x' roll-breaker, '^' jump-only, 'o' normal. */
-function fillGlyph(g: Phaser.GameObjects.Graphics, glyph: 'x' | '!' | '^' | 'o', cx: number, cy: number, color: number, alpha = 1): void {
+function fillGlyph(g: Phaser.GameObjects.Graphics, glyph: 'x' | '!' | '^' | 'o', cx: number, cy: number, color: number, alpha = 1, scale = 1): void {
   const x = snap2(cx); const y = snap2(cy);
+  const u = 4 * scale;
+  const b = (dx: number, dy: number, w = 4, h = 4): void => {
+    g.fillRect(x + dx * scale - (w * scale) / 2, y + dy * scale - (h * scale) / 2, w * scale, h * scale);
+  };
   g.fillStyle(color, alpha);
   if (glyph === '!') {
-    g.fillRect(x - 2, y - 9, 4, 11);
-    g.fillRect(x - 2, y + 5, 4, 4);
+    g.fillRect(x - u / 2, y - 9 * scale, u, 11 * scale);
+    g.fillRect(x - u / 2, y + 5 * scale, u, u);
   } else if (glyph === 'x') {
-    for (const [dx, dy] of [[-6, -6], [-2, -2], [2, 2], [6, 6], [-6, 6], [-2, 2], [2, -2], [6, -6]]) {
-      g.fillRect(x + dx - 2, y + dy - 2, 4, 4);
-    }
+    for (const [dx, dy] of [[-6, -6], [-2, -2], [2, 2], [6, 6], [-6, 6], [-2, 2], [2, -2], [6, -6]]) b(dx, dy);
   } else if (glyph === '^') {
-    g.fillRect(x - 2, y - 8, 4, 4);
-    g.fillRect(x - 6, y - 4, 4, 4); g.fillRect(x + 2, y - 4, 4, 4);
-    g.fillRect(x - 10, y, 4, 4); g.fillRect(x + 6, y, 4, 4);
-    g.fillRect(x - 10, y + 4, 4, 4); g.fillRect(x + 6, y + 4, 4, 4);
+    b(0, -6); b(-4, -2); b(4, -2); b(-8, 2); b(8, 2); b(-8, 6); b(8, 6);
   } else {
-    g.fillRect(x - 2, y - 2, 4, 4);
-    g.fillRect(x - 6, y - 2, 4, 4); g.fillRect(x + 2, y - 2, 4, 4);
-    g.fillRect(x - 2, y - 6, 4, 4); g.fillRect(x - 2, y + 2, 4, 4);
+    b(0, 0); b(-4, 0); b(4, 0); b(0, -4); b(0, 4);
+  }
+}
+
+/** Chunky crescent slash made of square pixels: a `)` (dir=+1) or `(` (dir=-1) bow, optionally split by caller into layers. */
+function strokeCrescentBlocks(
+  g: Phaser.GameObjects.Graphics, cx: number, cy: number, dir: 1 | -1,
+  halfH: number, bow: number, span: number, size: number, color: number, alpha: number,
+): void {
+  if (halfH < 2 || bow < 1 || alpha <= 0) return;
+  const x = snap2(cx); const y = snap2(cy);
+  const n = Math.max(5, Math.round((halfH * 2) / 7));
+  g.fillStyle(color, alpha);
+  for (let i = 0; i <= n; i++) {
+    const t = (-1 + (2 * i) / n) * span;
+    const k = Math.max(0, 1 - t * t);
+    const px = snap2(x + dir * bow * k);
+    const py = snap2(y + t * halfH);
+    const sz = Math.max(2, Math.round((size * (0.5 + 0.5 * k)) / 2) * 2);
+    g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
   }
 }
 
@@ -284,6 +324,19 @@ function enemyInkColor(kind?: string): number {
   }
 }
 
+/** Sprite variant for a combat enemy, honouring Warden / Ascendant flags. */
+function enemyVariantFor(e: { kind: EntityKind; warden?: WardenKind | null; ascendant?: boolean }): SpriteVariant {
+  return enemyVariantOf(e.kind as BaseKind, e.warden ?? null, !!e.ascendant);
+}
+
+/** Stage accent colour for a combat enemy (Wardens and Ascendant override their base kind's ink colour). */
+function enemyAccentColor(e: { kind: EntityKind; warden?: WardenKind | null; ascendant?: boolean }): number {
+  if (e.warden === 'iron') return COLORS.classGold;
+  if (e.warden === 'sparks') return COLORS.cyan;
+  if (e.ascendant) return COLORS.classGold;
+  return enemyInkColor(e.kind);
+}
+
 function itemColor(kind?: string): number {
   if (kind === 'guard_badge') return COLORS.green;
   if (kind === 'paint_carton') return COLORS.magenta;
@@ -304,6 +357,7 @@ function toView(f: Fighter, isPlayer: boolean): ViewEntity {
     deathDurationMs: f.deathDurationMs, deathDir: f.deathDir,
     invulnMs: f.invulnMs, markedMs: f.markedMs, stainStacks: f.stainStacks, shield: f.shield,
     armor: f.armor, elite: f.elite, isBoss: f.isBoss, doubleJumped: f.doubleJumped, isPlayer,
+    warden: isPlayer ? null : f.warden, ascendant: isPlayer ? false : f.ascendant,
     poise: f.poise, poiseMax: f.poiseMax, poiseFortifyMs: f.poiseFortifyMs,
     attackClass: f.attack ? (f.attack.def.attackClass ?? 'normal') : null,
     entrySide: f.entry?.side ?? null,
@@ -320,7 +374,7 @@ function blankView(over: Partial<ViewEntity> = {}): ViewEntity {
     hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
     flashMs: 0, dead: false, deathMs: 0, deathDurationMs: 0, deathDir: 1, invulnMs: 0,
     markedMs: 0, stainStacks: 0, shield: 0, armor: false, elite: false, isBoss: false,
-    doubleJumped: false, isPlayer: false, poise: 0, poiseMax: 0, poiseFortifyMs: 0,
+    doubleJumped: false, isPlayer: false, warden: null, ascendant: false, poise: 0, poiseMax: 0, poiseFortifyMs: 0,
     attackClass: null, entrySide: null, entryWarnMs: 0, entryWarnTotalMs: 0, entryEntering: false,
     ...over,
   };
@@ -351,11 +405,23 @@ function attackAnim(id: string | null): PixelAnim {
     case 'verdict': return 'verdict';
     case 'gallery_sweep': return 'gallerySweep';
     case 'color_rain': return 'colorRain';
+    // Second basics & Warden signatures (4–5 frame moves; attackFrame spreads them over the full timeline).
+    case 'dull_ram': return 'ram';
+    case 'rusher_rip': return 'rip';
+    case 'spitter_whip': return 'whip';
+    case 'gilded_stomp': return 'stomp';
+    case 'neon_crescent': return 'crescent';
+    case 'boss_backhand': return 'backhand';
+    case 'warden_toll': return 'wardenToll';
+    case 'spark_flurry': return 'sparkFlurry';
     default: return 'jab';
   }
 }
 
 interface FramePick { anim: PixelAnim; frame: number; rim: boolean; }
+
+/** Guard-stance timers tracked per ActorView (scene clock): when guard was entered + remaining block recoil. */
+interface GuardPose { enteredAt: number | null; hitMs: number; }
 
 /** Frame inside the 6-frame `death` anim from the tiered death timer. */
 function deathFrame(e: ViewEntity): number {
@@ -374,7 +440,7 @@ function deathProgress(e: ViewEntity): number {
   return Math.max(0, Math.min(1, e.deathMs / dur));
 }
 
-function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, _variant: SpriteVariant): FramePick {
+function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, _variant: SpriteVariant, guard: GuardPose = { enteredAt: null, hitMs: 0 }): FramePick {
   // Positive phase offset so showcase/lineup actors with negative ids never index a negative frame.
   const off = Math.abs(e.id * 173 + 97);
   switch (e.state) {
@@ -405,10 +471,20 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, _variant: Spri
     case 'attack':
       return { anim: attackAnim(e.attackId), frame: attackFrame(e), rim: false };
     case 'guard':
+      // 1) Perfect Parry pose (set from the parry event / parryMs staging).
       if ((e.parryMs ?? 0) > 0) {
         return { anim: 'parry', frame: (e.parryMs ?? 0) > 110 ? 0 : 1, rim: false };
       }
-      return { anim: 'guard', frame: Math.floor(timeMs / 190) % 2, rim: false };
+      // 2) Blocked-chip recoil: guardHit frame 0 for the first ~80 ms, then frame 1 while recovering.
+      if (guard.hitMs > 0) {
+        return { anim: 'guardHit', frame: guard.hitMs > GUARD_RECOIL_F0_MS ? 0 : 1, rim: false };
+      }
+      // 3) Fresh guard: guardRaise (frame 0 → 1) for ~140 ms after entering guard from a non-guard state.
+      if (guard.enteredAt !== null && timeMs - guard.enteredAt < GUARD_RAISE_MS) {
+        return { anim: 'guardRaise', frame: timeMs - guard.enteredAt < GUARD_RAISE_MS * 0.5 ? 0 : 1, rim: false };
+      }
+      // 4) Held guard: slow 2-frame loop.
+      return { anim: 'guard', frame: Math.floor(timeMs / 320) % 2, rim: false };
     case 'guardBroken': {
       const p = 1 - Math.max(0, Math.min(1, e.stateMs / GUARD_BREAK_MS));
       return { anim: 'guardBroken', frame: Math.min(2, Math.floor(p * 3)), rim: false };
@@ -480,6 +556,8 @@ class ActorView {
   baseKind: EntityKind;
   extraScale = 1;
   hiddenShadow = false;
+  /** Accessibility high-contrast mode: brighter, slightly larger ground shadow. */
+  contrast = false;
   private textureKey = '';
   private lastFlip = false;
   private flipMs = 0;
@@ -487,6 +565,10 @@ class ActorView {
   private lastFlash = false;
   private scene: Phaser.Scene;
   private tintSupported: boolean;
+  // Guard-stance tracking (Rin): time of entering guard + remaining block-recoil timer.
+  private prevState: Fighter['state'] | null = null;
+  private guardEnterAt: number | null = null;
+  private guardHitMs = 0;
 
   constructor(scene: Phaser.Scene, variant: SpriteVariant, _shadowTexture: string) {
     this.scene = scene;
@@ -502,6 +584,11 @@ class ActorView {
     this.sprite.destroy();
     this.shadow.destroy();
     this.glint.destroy();
+  }
+
+  /** Blocked-chip feedback: snap Rin's guard pose into the guardHit recoil for `ms` (frame 0 → frame 1). */
+  triggerGuardRecoil(ms = GUARD_RECOIL_MS): void {
+    this.guardHitMs = Math.max(this.guardHitMs, ms);
   }
 
   private applyFlash(flash: boolean): void {
@@ -526,7 +613,21 @@ class ActorView {
     const flashing = e.flashMs > 0 && !e.dead;
     this.applyFlash(flashing);
 
-    const pick = pickFrame(e, timeMs, this.flipMs, this.variant);
+    // Guard stance timers: arm the raise on entering guard, clear on leaving, decay recoil every frame.
+    if (e.state === 'guard' && this.prevState !== 'guard') {
+      this.guardEnterAt = timeMs;
+      this.guardHitMs = 0;
+    } else if (e.state !== 'guard') {
+      this.guardEnterAt = null;
+      this.guardHitMs = 0;
+    }
+    this.prevState = e.state;
+    if (this.guardHitMs > 0) this.guardHitMs = Math.max(0, this.guardHitMs - dtMs);
+    // Lineup / rig staging pins.
+    if (e.guardSinceMs !== undefined) this.guardEnterAt = timeMs - Math.max(0, e.guardSinceMs);
+    if (e.guardHitMs !== undefined) this.guardHitMs = Math.max(0, e.guardHitMs);
+
+    const pick = pickFrame(e, timeMs, this.flipMs, this.variant, { enteredAt: this.guardEnterAt, hitMs: this.guardHitMs });
     // Safety net: a variant that lacks a player-only animation falls back to its idle cycle instead of a missing texture.
     let anim = pick.anim; let frame = pick.frame; let rim = pick.rim;
     if (!animsForVariant(this.variant).includes(anim)) {
@@ -569,8 +670,9 @@ class ActorView {
     const shadowVisible = !this.hiddenShadow && !warnHidden && alpha > 0.02 && deadFade > 0.02;
     this.shadow.setVisible(shadowVisible);
     this.shadow.setPosition(drawX, Math.round(e.y / 2) * 2 + 2);
-    this.shadow.setScale((1.35 * (e.radius / 24)) * (scale > 1.5 ? 1.7 : 1) * zShrink, 1.1 * zShrink * (scale > 1.5 ? 1.6 : 1));
-    this.shadow.setAlpha(0.7 * (e.state === 'spawn' ? 0.6 : 1) * deadFade * (warnHidden ? 0 : 1));
+    const contrastMul = this.contrast ? 1.14 : 1;
+    this.shadow.setScale((1.35 * (e.radius / 24)) * (scale > 1.5 ? 1.7 : 1) * zShrink * contrastMul, 1.1 * zShrink * (scale > 1.5 ? 1.6 : 1) * contrastMul);
+    this.shadow.setAlpha((this.contrast ? 0.95 : 0.7) * (e.state === 'spawn' ? 0.6 : 1) * deadFade * (warnHidden ? 0 : 1));
     this.shadow.setDepth(e.y - 1);
 
     // small pale glint while wake-up invulnerability is active (early stand)
@@ -593,6 +695,8 @@ interface Spark {
 interface RingFx { x: number; y: number; radius: number; maxRadius: number; life: number; maxLife: number; color: number; aspect: number; }
 interface SlashFx { x: number; y: number; dir: number; radius: number; start: number; end: number; life: number; maxLife: number; color: number; }
 interface CrossFx { x: number; y: number; radius: number; life: number; maxLife: number; color: number; light: number; }
+/** Crescent slash-wave burst (Neon Rusher's Crescent Cast): expanding bow that sweeps forward then fades. */
+interface ArcFx { x: number; y: number; dir: 1 | -1; halfH: number; bow: number; life: number; maxLife: number; color: number; light: number; }
 interface Floater { text: string; x: number; y: number; vy: number; life: number; maxLife: number; color: string; size: number; bornMs: number; obj?: Phaser.GameObjects.Text; }
 interface FlashFx { color: number; alpha: number; life: number; maxLife: number; }
 
@@ -620,11 +724,18 @@ export class BattleScene extends Phaser.Scene {
   private mode: 'showcase' | 'combat' | 'lineup' = 'showcase';
   private sim: CombatSim | null = null;
   private lineupKinds: EntityKind[] = [];
+  /** Explicit sprite variants staged via LineupOptions.variants (null = default LINEUP_ORDER). */
+  private lineupVariants: SpriteVariant[] | null = null;
   private lineupState: LineupState = 'idle';
   private lineupBackdrop: 'ink' | 'paper' | 'mask' = 'ink';
   private lineupScale = 1;
   private lineupFacing: 1 | -1 = 1;
   private shakeEnabled = true;
+  /** Accessibility: bolder telegraphs/markers/actor underlight for combat readability. */
+  private a11yHighContrast = false;
+  /** Accessibility: trim particles, full-screen flashes and camera shake while keeping gameplay tells. */
+  private a11yReducedFx = false;
+  private wardenPlates = new Map<number, Phaser.GameObjects.Text>();
   private clockMs = 0;
   private parryPoseMs = 0;
   private exitLabel!: Phaser.GameObjects.Text;
@@ -632,6 +743,7 @@ export class BattleScene extends Phaser.Scene {
   private sparks: Spark[] = [];
   private rings: RingFx[] = [];
   private slashes: SlashFx[] = [];
+  private arcWaves: ArcFx[] = [];
   private crossMarks: CrossFx[] = [];
   private floaterPool: Phaser.GameObjects.Text[] = [];
   private floaterUsed = new Set<Phaser.GameObjects.Text>();
@@ -650,7 +762,7 @@ export class BattleScene extends Phaser.Scene {
   create(): void {
     ensurePixelArt(this);
     ensureItemTextures(this);
-    for (const d of [1, 2, 3] as District[]) ensureBackground(this, d);
+    for (const d of [1, 2, 3, 4] as District[]) ensureBackground(this, d);
     this.cameras.main.setBackgroundColor('#080d18');
     this.cameras.main.setZoom(1);
     this.bgBase = this.add.image(0, 0, bgKey(1, false)).setOrigin(0, 0).setDepth(0);
@@ -696,9 +808,40 @@ export class BattleScene extends Phaser.Scene {
     this.shakeEnabled = v;
   }
 
+  /**
+   * Accessibility hooks (called by the app on boot and whenever settings change):
+   *  - highContrast: thicker/brighter telegraphs + blast markers, paper outlines, larger class badges,
+   *    brighter actor shadows and cyan/paper foot rings so actors + tells pop on dark stages.
+   *  - reducedFx: fewer particles, dimmer full-screen flashes and ~0.3× camera shake; tells stay intact.
+   */
+  setAccessibility(opts: { highContrast: boolean; reducedFx: boolean }): void {
+    this.a11yHighContrast = !!opts.highContrast;
+    this.a11yReducedFx = !!opts.reducedFx;
+  }
+
   shake(power: number, durationMs = 120): void {
     if (!this.shakeEnabled || power <= 0) return;
-    this.cameras.main.shake(durationMs, 0.0012 + Math.min(4, power) * 0.0012);
+    const p = this.a11yReducedFx ? power * 0.3 : power;
+    this.cameras.main.shake(durationMs, 0.0012 + Math.min(4, p) * 0.0012);
+  }
+
+  /** High-contrast line-style helper for telegraphs/blast markers (×~1.6 width, ×~1.5 alpha). */
+  private warnLine(g: Phaser.GameObjects.Graphics, width: number, color: number, alpha: number): void {
+    if (this.a11yHighContrast) {
+      g.lineStyle(Math.max(width + 2, Math.round(width * 1.6)), color, Math.min(1, alpha * 1.5));
+    } else {
+      g.lineStyle(width, color, alpha);
+    }
+  }
+
+  /** High-contrast alpha lift for block-drawn marker/telegraph dots (×~1.45, clamped to 1). */
+  private warnA(alpha: number): number {
+    return this.a11yHighContrast ? Math.min(1, alpha * 1.45) : alpha;
+  }
+
+  /** High-contrast block-size lift for marker/telegraph pixel dots. */
+  private warnSz(size: number): number {
+    return this.a11yHighContrast ? size + 2 : size;
   }
 
   showLineup(opts: LineupOptions = {}): void {
@@ -710,10 +853,15 @@ export class BattleScene extends Phaser.Scene {
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.arcWaves = [];
     this.crossMarks = [];
     this.flashes = [];
     this.floatsClear();
-    this.lineupKinds = opts.only && opts.only.length ? [...opts.only] : [...LINEUP_ORDER];
+    const variantList = opts.variants && opts.variants.length ? [...opts.variants] : null;
+    this.lineupVariants = variantList;
+    this.lineupKinds = variantList
+      ? variantList.map((v) => baseKindOf(v) as EntityKind)
+      : (opts.only && opts.only.length ? [...opts.only] : [...LINEUP_ORDER]);
     this.lineupState = opts.state ?? 'idle';
     this.lineupBackdrop = opts.backdrop ?? 'ink';
     this.lineupScale = opts.scale ?? 1;
@@ -727,10 +875,11 @@ export class BattleScene extends Phaser.Scene {
     this.bgLit.setVisible(false);
     this.cameras.main.setBackgroundColor(BACKDROP_COLORS[this.lineupBackdrop]);
     this.lineupKinds.forEach((kind, i) => {
-      const variant: SpriteVariant = kind === 'rin' ? 'rin' : kind;
+      const variant: SpriteVariant = variantList ? variantList[i]! : kind === 'rin' ? 'rin' : kind;
       const actor = new ActorView(this, variant, 'px_shadow');
       actor.extraScale = this.lineupScale;
       actor.hiddenShadow = this.lineupBackdrop !== 'ink';
+      actor.contrast = this.a11yHighContrast;
       this.actors.set(i, actor);
     });
   }
@@ -749,6 +898,7 @@ export class BattleScene extends Phaser.Scene {
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.arcWaves = [];
     this.crossMarks = [];
     this.flashes = [];
     this.floatsClear();
@@ -780,6 +930,7 @@ export class BattleScene extends Phaser.Scene {
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.arcWaves = [];
     this.crossMarks = [];
     this.floatsClear();
     this.flashes = [];
@@ -788,7 +939,7 @@ export class BattleScene extends Phaser.Scene {
     this.exitLabel.setColor('#7d88a6');
     // Fighting light: bright enough for dark enemy bodies to separate from the navy floor,
     // leaving the full stage "color restored" pop for the cleared room.
-    this.setBackground(sim.encounterDistrict, 0.46, true);
+    this.setBackground(sim.encounterDistrict as District, 0.46, true);
     this.targetLit = 0.46;
   }
 
@@ -826,6 +977,7 @@ export class BattleScene extends Phaser.Scene {
 
   private resetCombatTracking(): void {
     this.hideWarningHeads();
+    for (const t of this.wardenPlates.values()) t.setVisible(false);
     this.guardFlashMs = 0;
     this.poiseFlash.clear();
     this.poiseBreakAt.clear();
@@ -882,6 +1034,9 @@ export class BattleScene extends Phaser.Scene {
       }
       case 'guardHit': {
         this.guardFlashMs = 130;
+        // Blocked chip: Rin's sprite snaps into the guardHit recoil pose (frame 0 → frame 1), then settles back.
+        const playerActor = this.sim ? this.actors.get(this.sim.player.id) : undefined;
+        playerActor?.triggerGuardRecoil(GUARD_RECOIL_MS);
         this.sparkBurst(x + (ev.dir ?? 1) * 16, y - 52, 5, [COLORS.cyan, COLORS.paper], 180, 1.5);
         this.addRing(x + (ev.dir ?? 1) * 22, y - 48, 14, 40, 130, COLORS.cyan, 2, 0.9);
         this.addFloater(`BLOCK ${ev.amount ?? 0}`, x, y - 118, '#79d8f0', 12);
@@ -1012,16 +1167,43 @@ export class BattleScene extends Phaser.Scene {
         // Special classes always use their class colour; normal moves keep the attacker's ink colour.
         const col = cls === 'normal' ? enemyInkColor(ev.kind) : style.main;
         const light = cls === 'normal' ? COLORS.paper : style.light;
+        // Radial both-sides sweeps (Quake Stomp, Backhand Roller, Iron Toll) read as a circular shock sweep.
+        const radial = move === 'gilded_stomp' || move === 'boss_backhand' || move === 'warden_toll';
         let radius = 76;
         if (move === 'verdict') radius = 158;
         else if (move === 'fault_line') radius = 142;
+        else if (move === 'warden_toll') radius = 126;
         else if (move === 'can_crusher') radius = 124;
+        else if (move === 'boss_backhand') radius = 122;
+        else if (move === 'spitter_whip') radius = 122;
+        else if (move === 'gilded_stomp') radius = 118;
         else if (move === 'boss_sweep') radius = 116;
         else if (move === 'boss_charge') radius = 104;
         else if (move === 'gilded_slam') radius = 98;
+        else if (move === 'spark_flurry') radius = 94;
         else if (move === 'slide_sweep') radius = 86;
         else if (move === 'neon_dash') radius = 86;
         else if (move === 'rusher_dash') radius = 82;
+        else if (move === 'rusher_rip') radius = 80;
+        else if (move === 'dull_ram') radius = 70;
+        if (radial) {
+          const sweepCol = move === 'warden_toll' ? COLORS.classGold : COLORS.orange;
+          const sweepLight = move === 'warden_toll' ? COLORS.classGoldLight : COLORS.paper;
+          const lowStomp = move === 'gilded_stomp';
+          const sy = lowStomp ? y - 26 : y - 56;
+          // Mirrored half-arcs meet into a full both-sides circular sweep.
+          this.slashes.push({ x, y: sy, dir: 1, radius, start: -1.25, end: 1.25, life: 180, maxLife: 180, color: sweepCol });
+          this.slashes.push({ x, y: sy, dir: -1, radius, start: -1.25, end: 1.25, life: 180, maxLife: 180, color: sweepCol });
+          this.slashes.push({ x, y: sy, dir: 1, radius: radius * 0.7, start: -1.05, end: 1.05, life: 150, maxLife: 150, color: sweepLight });
+          this.slashes.push({ x, y: sy, dir: -1, radius: radius * 0.7, start: -1.05, end: 1.05, life: 150, maxLife: 150, color: sweepLight });
+          this.addRing(x, y - 16, radius * 0.35, radius * 1.04, 230, sweepCol, 3.2, 0.42);
+          this.addRing(x, y - 16, radius * 0.22, radius * 0.78, 190, sweepLight, 2.4, 0.42);
+          if (move === 'warden_toll') this.addRing(x, y - 16, radius * 0.6, radius * 1.16, 240, COLORS.classGoldLight, 2.2, 0.42);
+          this.sparkBurst(x - 46, y - 30, 5, [sweepCol, sweepLight], 210, 1.6, 0.4);
+          this.sparkBurst(x + 46, y - 30, 5, [sweepCol, sweepLight], 210, 1.6, 0.4);
+          this.shake(move === 'warden_toll' ? 1.15 : 0.9, 110);
+          break;
+        }
         const low = move === 'slide_sweep';
         const cy = low ? y - 24 : y - 54;
         this.slashes.push({
@@ -1029,14 +1211,21 @@ export class BattleScene extends Phaser.Scene {
           life: low ? 160 : 120, maxLife: low ? 160 : 120, color: col,
         });
         const bigMove = move === 'verdict' || move === 'fault_line' || move === 'can_crusher';
-        if (bigMove) {
+        if (bigMove || move === 'spitter_whip' || move === 'spark_flurry') {
+          // Second, wider slash pass so whip / flurry / breaker arcs read as a stronger swing.
           this.slashes.push({
-            x, y: cy, dir, radius: radius * 0.68, start: -0.8, end: 0.72,
-            life: 140, maxLife: 140, color: light,
+            x: x + (move === 'spark_flurry' ? dir * 34 : 0), y: cy, dir, radius: move === 'spitter_whip' ? radius * 0.82 : radius * 0.68,
+            start: move === 'spitter_whip' ? -1.08 : -0.8, end: move === 'spitter_whip' ? 1.08 : 0.72,
+            life: 145, maxLife: 145, color: light,
           });
         }
-        if (bigMove || move === 'gilded_slam' || move === 'boss_sweep' || move === 'boss_charge' || move === 'neon_dash' || move === 'slide_sweep') {
-          this.sparkBurst(x + dir * Math.min(64, radius * 0.5), low ? y - 16 : y - 34, bigMove ? 6 : 4, [col, light], bigMove ? 210 : 170, 1.5, 0.4);
+        if (bigMove || move === 'gilded_slam' || move === 'boss_sweep' || move === 'boss_charge' || move === 'neon_dash'
+          || move === 'slide_sweep' || move === 'dull_ram' || move === 'rusher_rip' || move === 'spitter_whip' || move === 'spark_flurry') {
+          this.sparkBurst(x + dir * Math.min(64, radius * 0.5), low ? y - 16 : y - 34, bigMove || move === 'spark_flurry' ? 6 : 4, [col, light], bigMove ? 210 : 170, 1.5, 0.4);
+        }
+        if (move === 'spark_flurry') {
+          this.addRing(x + dir * 30, y - 46, 10, 52, 150, COLORS.classRed, 2.4, 0.8);
+          this.shake(0.65, 70);
         }
         if (move === 'slide_sweep') this.shake(0.5, 70);
         if (bigMove) this.shake(0.9, 90);
@@ -1135,8 +1324,9 @@ export class BattleScene extends Phaser.Scene {
         if (kind === 'geyser') {
           this.addRing(x, y - 14, 16, r * 0.92, 230, style.main, 3.2, 0.5);
           this.addRing(x, y - 14, 10, r * 0.46, 170, style.light, 2.4, 0.5);
-          // violet spout shooting upward out of the ground marker
-          for (let i = 0; i < 12; i++) {
+          // violet spout shooting upward out of the ground marker (trimmed in reduced-FX mode)
+          const spoutN = this.a11yReducedFx ? 4 : 12;
+          for (let i = 0; i < spoutN; i++) {
             const col = i % 2 === 0 ? style.main : style.light;
             this.sparks.push({
               x: this.snap2(x + (Math.random() * 2 - 1) * r * 0.55),
@@ -1151,7 +1341,8 @@ export class BattleScene extends Phaser.Scene {
               streak: i % 3 === 0,
             });
           }
-          if (this.sparks.length > 110) this.sparks.splice(0, this.sparks.length - 110);
+          const spoutCap = this.a11yReducedFx ? 40 : 110;
+          if (this.sparks.length > spoutCap) this.sparks.splice(0, this.sparks.length - spoutCap);
           this.shake(0.7, 80);
           break;
         }
@@ -1178,6 +1369,18 @@ export class BattleScene extends Phaser.Scene {
           this.addRing(x, y - 16, 8, r * 0.46, 150, style.light, 2.2, 0.55);
           this.sparkBurst(x, y - 20, 6, [style.main, style.light, COLORS.paper], 220, 1.7, 0.7);
           this.shake(0.45, 60);
+          break;
+        }
+        if (kind === 'crescent') {
+          // Neon Rusher's Crescent Cast: a waist-height crescent slash wave sweeping forward (ink-outlined arc waves).
+          const dir = this.crescentDirAt(x, y);
+          const cy = y - 34;
+          this.arcWaves.push({ x, y: cy, dir, halfH: 62, bow: 34, life: 240, maxLife: 240, color: COLORS.amber, light: COLORS.orange });
+          this.arcWaves.push({ x: x - dir * 8, y: cy - 2, dir, halfH: 48, bow: 24, life: 190, maxLife: 190, color: COLORS.paper, light: COLORS.amber });
+          this.addRing(x, y - 16, 14, r + 14, 210, style.main, 3, 0.46);
+          this.addRing(x, y - 16, 8, Math.round(r * 0.62), 160, COLORS.amber, 2.2, 0.46);
+          this.sparkBurst(x, y - 34, 7, [style.main, COLORS.amber, COLORS.paper], 260, 1.9, 0.4);
+          this.shake(0.6, 70);
           break;
         }
         this.addRing(x, y - 18, 14, r + 8, 200, style.main, 2.6, 0.5);
@@ -1311,13 +1514,34 @@ export class BattleScene extends Phaser.Scene {
     return best;
   }
 
+  /** Forward direction (+1/-1) of a Crescent Cast at (bx, by): away from its Neon Rusher caster. */
+  private crescentDirAt(bx: number, by: number): 1 | -1 {
+    const sim = this.sim;
+    if (!sim) return 1;
+    let best: Fighter | null = null;
+    let bestD = Infinity;
+    for (const castersOnly of [true, false]) {
+      for (const e of sim.enemies) {
+        if (e.dead) continue;
+        if (castersOnly && !(e.kind === 'neon_rusher' || e.warden === 'sparks')) continue;
+        const d = Math.abs(e.x - bx) + Math.abs(e.y - by) * 1.5;
+        if (d < bestD) { bestD = d; best = e; }
+      }
+      if (best) break;
+    }
+    if (!best) return 1;
+    return bx >= best.x ? 1 : -1;
+  }
+
   private snap2(v: number): number {
     return Math.round(v / 2) * 2;
   }
 
   private sparkBurst(x: number, y: number, count: number, colors: number[], speed: number, size: number, gravity = 1): void {
     const sx = this.snap2(x); const sy = this.snap2(y);
-    for (let i = 0; i < count; i++) {
+    // Reduced-FX accessibility trims particle counts to ~35% (min 1) and lowers the live-spark cap.
+    const want = count <= 0 ? 0 : this.a11yReducedFx ? Math.max(1, Math.round(count * 0.35)) : count;
+    for (let i = 0; i < want; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = speed * (0.35 + Math.random() * 0.8);
       this.sparks.push({
@@ -1332,7 +1556,8 @@ export class BattleScene extends Phaser.Scene {
         streak: Math.random() < 0.25,
       });
     }
-    if (this.sparks.length > 90) this.sparks.splice(0, this.sparks.length - 90);
+    const cap = this.a11yReducedFx ? 36 : 90;
+    if (this.sparks.length > cap) this.sparks.splice(0, this.sparks.length - cap);
   }
 
   private addRing(x: number, y: number, radius: number, maxRadius: number, lifeMs: number, color: number, _width: number, aspect = 0.5): void {
@@ -1410,10 +1635,15 @@ export class BattleScene extends Phaser.Scene {
       const kind = this.lineupKinds[i]!;
       const actor = this.actors.get(i);
       if (!actor) continue;
+      actor.contrast = this.a11yHighContrast;
       const x = 640 + (i - (n - 1) / 2) * step;
+      const variant = actor.variant;
+      const warden: WardenKind | null = variant === 'warden_iron' ? 'iron' : variant === 'warden_sparks' ? 'sparks' : null;
+      const ascendant = variant === 'curator_ascendant';
       const view = blankView({
         id: i + 1, kind, x, y: baseY, facing: this.lineupFacing,
         elite: kind === 'gilded' || kind === 'neon_rusher', isBoss: kind === 'curator', isPlayer: kind === 'rin',
+        warden, ascendant,
         poiseMax: kind === 'gilded' ? 70 : kind === 'neon_rusher' ? 50 : kind === 'curator' ? 140 : 0,
         poise: 0,
       });
@@ -1439,7 +1669,10 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'jump': view.state = 'jump'; view.vz = 1; view.z = 24; time = 0; break;
-        case 'guard': view.state = 'guard'; time = 100; break;
+        // Rin guard stance set: held guard loop, fresh raise (frame 1) and block recoil (frame 0).
+        case 'guard': view.state = 'guard'; view.guardSinceMs = 640; time = 100; break;
+        case 'guardRaise': view.state = 'guard'; view.guardSinceMs = 90; time = 100; break;
+        case 'guardHit': view.state = 'guard'; view.guardSinceMs = 640; view.guardHitMs = 120; time = 100; break;
         case 'roll': view.state = 'roll'; view.stateMs = 160; time = 0; break;
         case 'pickup': view.state = 'pickup'; view.stateMs = PICKUP_MS * 0.45; time = 0; break;
         case 'parry': view.state = 'guard'; view.parryMs = 200; time = 100; break;
@@ -1516,12 +1749,19 @@ export class BattleScene extends Phaser.Scene {
     const views: Array<{ f: Fighter; player: boolean }> = [{ f: sim.player, player: true }, ...sim.enemies.map((f) => ({ f, player: false }))];
     for (const { f, player } of views) {
       seen.add(f.id);
+      // Variant follows the simulated fighter: Rin style variants, Warden champions, Ascendant Curator.
+      const variant: SpriteVariant = player ? playerVariant(sim) : enemyVariantFor(f);
       let view = this.actors.get(f.id);
+      if (view && view.variant !== variant) {
+        view.destroy();
+        this.actors.delete(f.id);
+        view = undefined;
+      }
       if (!view) {
-        const variant: SpriteVariant = player ? playerVariant(sim) : f.kind;
         view = new ActorView(this, variant, 'px_shadow');
         this.actors.set(f.id, view);
       }
+      view.contrast = this.a11yHighContrast;
       const entityView = toView(f, player);
       if (player && this.parryPoseMs > 0) entityView.parryMs = this.parryPoseMs;
       view.update(entityView, dt, this.clockMs);
@@ -1560,6 +1800,7 @@ export class BattleScene extends Phaser.Scene {
   private drawShowcase(): void {
     if (!this.showcaseActor) return;
     this.showcaseActor.extraScale = 2;
+    this.showcaseActor.contrast = this.a11yHighContrast;
     const fake = blankView({ id: -7, kind: 'rin', x: 1002, y: 624, facing: -1, isPlayer: true });
     this.showcaseActor.update(fake, 16.7, this.clockMs);
   }
@@ -1592,6 +1833,14 @@ export class BattleScene extends Phaser.Scene {
     }
     for (const z of sim.zones) this.drawZone(g, z);
     for (const b of sim.blasts) this.drawBlastMarker(g, b, sim);
+    // High-contrast accessibility: bright cyan/paper foot rings behind every live actor.
+    if (this.a11yHighContrast) this.drawActorUnderlights(g, sim);
+    // Champion identity auras (behind sprites, never covering them): Warden ember/gold ring, Ascendant crown ring.
+    for (const e of sim.enemies) {
+      if (e.dead) continue;
+      if (e.warden) this.drawWardenAura(g, e);
+      else if (e.ascendant) this.drawAscendantAura(g, e);
+    }
     this.drawExitGate(g, sim);
     for (const e of sim.enemies) {
       if (e.dead) continue;
@@ -1628,6 +1877,76 @@ export class BattleScene extends Phaser.Scene {
         g.fillStyle(COLORS.yellow, 0.5);
         g.fillRect(ex - 10, ey - 10 - beat * 2, 20, 4);
       }
+    }
+  }
+
+  /** High-contrast accessibility: bright foot rings (drawn in the ground layer, behind sprites) so actors pop on dark floors. */
+  private drawActorUnderlights(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    const p = sim.player;
+    if (!p.dead) {
+      const px = this.snap2(p.x); const py = this.snap2(p.y) + 2;
+      const rx = p.z > 8 ? 34 : 30;
+      strokeEllipseBlocks(g, px, py, rx, Math.round(rx * 0.42), 20, 6, COLORS.ink, 0.55);
+      strokeEllipseBlocks(g, px, py, rx, Math.round(rx * 0.42), 20, 4, COLORS.cyan, 0.98);
+      strokeEllipseBlocks(g, px, py, rx - 10, Math.round((rx - 10) * 0.42), 14, 4, COLORS.paper, 0.85);
+    }
+    for (const e of sim.enemies) {
+      if (e.dead || (e.state === 'spawn' && !e.entry?.entering)) continue;
+      const ex = this.snap2(e.x); const ey = this.snap2(e.y) + 2;
+      const rx = Math.round(e.radius * 1.5 + (e.isBoss ? 24 : 0));
+      const accent = enemyAccentColor(e);
+      strokeEllipseBlocks(g, ex, ey, rx, Math.round(rx * 0.42), 22, 6, COLORS.ink, 0.55);
+      strokeEllipseBlocks(g, ex, ey, rx, Math.round(rx * 0.42), 22, 4, COLORS.paper, 0.98);
+      strokeEllipseBlocks(g, ex, ey, rx - 8, Math.round((rx - 8) * 0.42), 16, 4, accent === COLORS.paper ? COLORS.cyan : accent, 0.9, Math.PI / 16);
+    }
+  }
+
+  /** Warden champion ground aura: subtle pulsing ember/gold ring at the feet (dark-outlined, behind the sprite). */
+  private drawWardenAura(g: Phaser.GameObjects.Graphics, e: Fighter): void {
+    const ex = this.snap2(e.x); const ey = this.snap2(e.y) + 2;
+    const iron = e.warden === 'iron';
+    const rx = Math.round(e.radius * (iron ? 2.0 : 1.85));
+    const ry = Math.round(rx * 0.4);
+    const slow = Math.floor(this.clockMs / 260) % 2;
+    const ember = iron ? COLORS.orange : COLORS.amber;
+    const main = iron ? COLORS.classGold : COLORS.classGoldLight;
+    const phase = slow * 0.16;
+    // dark pixel underlay keeps the ring legible on bright painted floors
+    strokeEllipseBlocks(g, ex, ey, rx, ry, 24, 8, COLORS.ink, 0.6, phase);
+    strokeEllipseBlocks(g, ex, ey, rx, ry, 24, 4, ember, 0.72 + 0.22 * slow, phase);
+    strokeEllipseBlocks(g, ex, ey, rx - 12, Math.max(4, ry - 4), 18, 4, main, 0.82 + 0.18 * slow, Math.PI / 18 - phase);
+    strokeEllipseBlocks(g, ex, ey, rx - 24, Math.max(4, ry - 8), 12, 4, main, 0.42 + 0.22 * slow, 0);
+    // four drifting ember pips around the rim
+    for (let i = 0; i < 4; i++) {
+      const ang = (Math.PI * 2 * i) / 4 + (this.clockMs / 1400) * (i % 2 === 0 ? 1 : -1);
+      const px = this.snap2(ex + Math.cos(ang) * (rx + 2));
+      const py = this.snap2(ey + Math.sin(ang) * (ry + 2) - ((Math.floor(this.clockMs / 220) + i) % 3) * 3);
+      g.fillStyle(COLORS.ink, 0.7);
+      g.fillRect(px - 4, py - 4, 8, 8);
+      g.fillStyle(ember, 0.9);
+      g.fillRect(px - 2, py - 2, 4, 4);
+    }
+  }
+
+  /** Endless Ascendant Curator ground aura: ember/bone crown ring at the feet (behind the sprite). */
+  private drawAscendantAura(g: Phaser.GameObjects.Graphics, e: Fighter): void {
+    const ex = this.snap2(e.x); const ey = this.snap2(e.y) + 2;
+    const rx = Math.round(e.radius * 1.65);
+    const ry = Math.round(rx * 0.36);
+    const beat = Math.floor(this.clockMs / 210) % 2;
+    strokeEllipseBlocks(g, ex, ey, rx, ry, 26, 8, COLORS.ink, 0.6, 0.12);
+    strokeEllipseBlocks(g, ex, ey, rx, ry, 26, 4, beat ? COLORS.paper : COLORS.classGoldLight, 0.88, 0.12);
+    strokeEllipseBlocks(g, ex, ey, rx - 12, Math.max(4, ry - 5), 18, 4, COLORS.orange, 0.62 + 0.26 * beat, Math.PI / 18);
+    // crown points rising from the rim, alternating bone and ember
+    for (let i = 0; i < 8; i++) {
+      const ang = (Math.PI * 2 * i) / 8 + 0.12;
+      const px = this.snap2(ex + Math.cos(ang) * rx);
+      const py = this.snap2(ey + Math.sin(ang) * ry);
+      const lift = i % 2 === 0 ? 10 : 6;
+      g.fillStyle(COLORS.ink, 0.8);
+      g.fillRect(px - 4, py - lift - 2, 8, lift + 4);
+      g.fillStyle(i % 2 === 0 ? COLORS.paper : COLORS.orange, 0.95);
+      g.fillRect(px - 2, py - lift, 4, lift + 2);
     }
   }
 
@@ -1690,6 +2009,13 @@ export class BattleScene extends Phaser.Scene {
     g.strokeRect(z.x - rx, z.y - ry, rx * 2, ry * 2);
   }
 
+  /** High-contrast outer paper halo behind a stroked rect (no-op in normal mode). */
+  private hcRectHalo(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, width: number, alpha: number): void {
+    if (!this.a11yHighContrast) return;
+    g.lineStyle(width + 4, COLORS.paper, Math.min(1, alpha));
+    g.strokeRect(x, y, w, h);
+  }
+
   /** Ground warning marker for a timed blast; colour + shape encode its attack class. */
   private drawBlastMarker(g: Phaser.GameObjects.Graphics, b: TimedBlast, sim: CombatSim): void {
     const isPlayer = b.source === 'player';
@@ -1704,7 +2030,8 @@ export class BattleScene extends Phaser.Scene {
       const col = b.kind === 'bomb' ? COLORS.yellow : COLORS.cyan;
       g.fillStyle(col, 0.07);
       g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
-      g.lineStyle(4, col, 0.5);
+      this.hcRectHalo(g, bx - rx, by - ry, rx * 2, ry * 2, 4, 0.9);
+      this.warnLine(g, 4, col, 0.5);
       g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
       const k = 0.35 + 0.55 * progress;
       g.fillStyle(col, 0.14 * progress);
@@ -1722,10 +2049,11 @@ export class BattleScene extends Phaser.Scene {
       // Normal glob: green rectangle with a shrinking paper timer box (existing behaviour).
       g.fillStyle(COLORS.green, 0.07 + 0.08 * progress);
       g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
-      g.lineStyle(4, COLORS.green, 0.55 + 0.25 * progress);
+      this.hcRectHalo(g, bx - rx, by - ry, rx * 2, ry * 2, 4, pulse);
+      this.warnLine(g, 4, COLORS.green, 0.55 + 0.25 * progress);
       g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
       const inner = 1 - progress * 0.94;
-      g.lineStyle(2, COLORS.paper, 0.22 + 0.28 * progress);
+      this.warnLine(g, 2, COLORS.paper, 0.22 + 0.28 * progress);
       g.strokeRect(bx - Math.round(rx * inner), by - Math.round(ry * inner), Math.round(rx * 2 * inner), Math.round(ry * 2 * inner));
       return;
     }
@@ -1733,12 +2061,13 @@ export class BattleScene extends Phaser.Scene {
     if (b.kind === 'geyser') {
       // PURPLE: filled ground diamond + dashed rings + inner shrinking timer square.
       fillDiamond(g, bx, by, rx, style.main, (0.10 + 0.16 * progress) * pulse);
-      strokeEllipseBlocks(g, bx, by, rx * 0.84, ry * 0.84, 18, 5, style.main, 0.75 * a, progress * 2.4);
-      strokeEllipseBlocks(g, bx, by, rx * 1.02, ry * 1.02, 16, 4, style.light, 0.55 * a, -progress * 1.8);
+      strokeEllipseBlocks(g, bx, by, rx * 0.84, ry * 0.84, 18, this.warnSz(5), style.main, this.warnA(0.75 * a), progress * 2.4);
+      strokeEllipseBlocks(g, bx, by, rx * 1.02, ry * 1.02, 16, this.warnSz(4), style.light, this.warnA(0.55 * a), -progress * 1.8);
       const inner = Math.max(0.12, 1 - progress * 0.9);
       const iw = Math.max(4, Math.round((rx * inner) / 2) * 2);
       const ih = Math.max(4, Math.round((ry * inner) / 2) * 2);
-      g.lineStyle(4, style.light, 0.9 * pulse);
+      this.hcRectHalo(g, bx - iw, by - ih, iw * 2, ih * 2, 4, pulse);
+      this.warnLine(g, 4, style.light, 0.9 * pulse);
       g.strokeRect(bx - iw, by - ih, iw * 2, ih * 2);
       fillDiamond(g, bx, by, 8, style.light, 0.9 * pulse);
       return;
@@ -1750,10 +2079,11 @@ export class BattleScene extends Phaser.Scene {
       const hh = Math.max(8, this.snap2(ry * 0.82));
       g.fillStyle(style.main, (0.09 + 0.14 * progress) * pulse);
       g.fillRect(bx - hw, by - hh, hw * 2, hh * 2);
-      g.lineStyle(4, style.main, (0.72 + 0.28 * progress) * pulse);
+      this.hcRectHalo(g, bx - hw, by - hh, hw * 2, hh * 2, 4, pulse);
+      this.warnLine(g, 4, style.main, (0.72 + 0.28 * progress) * pulse);
       g.strokeRect(bx - hw, by - hh, hw * 2, hh * 2);
       const grow = 0.45 + 0.55 * progress;
-      strokeXBlocks(g, bx, by, hw * grow, hh * grow, style.light, 0.95 * pulse, 4, 10);
+      strokeXBlocks(g, bx, by, hw * grow, hh * grow, style.light, this.warnA(0.95 * pulse), this.warnSz(4), 10);
       g.fillStyle(style.light, 0.9 * pulse);
       for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
         g.fillRect(bx + sx * hw - (sx > 0 ? 0 : 4), by + sy * hh - (sy > 0 ? 0 : 4), 4, 4);
@@ -1771,7 +2101,8 @@ export class BattleScene extends Phaser.Scene {
       const fillW = Math.round((halfW * 2 * progress) / 2) * 2;
       g.fillStyle(style.light, 0.18 + 0.16 * progress);
       g.fillRect(dir > 0 ? bx - halfW : bx + halfW - fillW, by - h / 2 + 2, fillW, h - 4);
-      g.lineStyle(3, style.main, (0.78 + 0.22 * progress) * pulse);
+      this.hcRectHalo(g, bx - halfW, by - h / 2, halfW * 2, h, 3, pulse);
+      this.warnLine(g, 3, style.main, (0.78 + 0.22 * progress) * pulse);
       g.strokeRect(bx - halfW, by - h / 2, halfW * 2, h);
       const drift = Math.floor(this.clockMs / 90) % 4;
       for (let i = 0; i < 3; i++) {
@@ -1789,12 +2120,13 @@ export class BattleScene extends Phaser.Scene {
       const halfH = Math.max(10, this.snap2(ry * 0.78));
       g.fillStyle(style.main, (0.09 + 0.14 * progress) * pulse);
       g.fillRect(bx - halfW, by - halfH, halfW * 2, halfH * 2);
-      g.lineStyle(4, style.main, (0.75 + 0.25 * progress) * pulse);
+      this.hcRectHalo(g, bx - halfW, by - halfH, halfW * 2, halfH * 2, 4, pulse);
+      this.warnLine(g, 4, style.main, (0.75 + 0.25 * progress) * pulse);
       g.strokeRect(bx - halfW, by - halfH, halfW * 2, halfH * 2);
       const inner = Math.max(0.18, 1 - progress * 0.86);
       const iw = Math.max(4, Math.round((halfW * inner) / 2) * 2);
       const ih = Math.max(4, Math.round((halfH * inner) / 2) * 2);
-      g.lineStyle(2, style.light, 0.7 * pulse);
+      this.warnLine(g, 2, style.light, 0.7 * pulse);
       g.strokeRect(bx - iw, by - ih, iw * 2, ih * 2);
       for (let i = 0; i < 3; i++) {
         const dx = this.snap2(bx + (i - 1) * Math.max(10, halfW * 0.52));
@@ -1807,13 +2139,48 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
+    if (b.kind === 'crescent') {
+      // Normal-class slash wave: a waist-height crescent arc that tightens toward the blast point as the timer runs down.
+      // (drawFallingBlasts re-draws the same arc over the actors so it stays readable when Rin stands inside the zone.)
+      const dir = this.crescentDirAt(b.x, b.y);
+      const cx = bx + dir * 6;
+      const cy = by - 30;
+      const halfH = Math.max(34, Math.round(rx * 0.78));
+      const bow = Math.max(14, this.snap2(rx * 0.42));
+      const span = Math.max(0.16, 1 - progress * 0.82);
+      // floor footprint so the blast zone reads on the ground plane
+      g.fillStyle(style.main, (0.08 + 0.1 * progress) * pulse);
+      g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
+      this.hcRectHalo(g, bx - rx, by - ry, rx * 2, ry * 2, 3, pulse);
+      this.warnLine(g, 3, COLORS.amber, (0.62 + 0.3 * progress) * pulse);
+      g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
+      // dotted shock ring around the landing zone
+      strokeEllipseBlocks(g, bx, by, rx, ry, 20, this.warnSz(4), style.main, this.warnA((0.6 + 0.3 * progress) * pulse), progress * 2.2);
+      // ghost guide crescent (full size, faint) behind the shrinking bright slash
+      strokeCrescentBlocks(g, cx, cy, dir, halfH + 8, bow + 8, 1, 4, COLORS.amber, (0.3 + 0.2 * progress) * pulse);
+      // ink underlay → ember → amber → paper core (thick pixel crescent that shrinks with the timer)
+      strokeCrescentBlocks(g, cx, cy, dir, halfH * span + 3, bow * span + 3, span, this.warnSz(10), COLORS.ink, 0.72 * pulse);
+      strokeCrescentBlocks(g, cx, cy, dir, halfH * span, bow * span, span, this.warnSz(8), COLORS.amber, Math.min(1, (0.9 + 0.1 * progress) * pulse));
+      strokeCrescentBlocks(g, cx, cy, dir, halfH * 0.92 * span, bow * 0.74 * span, span, this.warnSz(6), COLORS.orange, Math.min(1, 0.95 * pulse));
+      strokeCrescentBlocks(g, cx, cy, dir, halfH * 0.82 * span, bow * 0.48 * span, span, this.warnSz(4), style.light, Math.min(1, 0.98 * pulse));
+      // leading-edge notch at the bow apex (where the wave breaks), pulsing faster near detonation
+      const apexX = this.snap2(cx + dir * (bow * span + 10));
+      const tick = progress > 0.72 ? (Math.floor(this.clockMs / 70) % 2 === 0 ? 12 : 8) : 9;
+      g.fillStyle(COLORS.ink, 0.85);
+      g.fillRect(apexX - 4, cy - tick - 2, 8, tick * 2 + 4);
+      g.fillStyle(style.light, 0.98 * pulse);
+      g.fillRect(apexX - 2, cy - tick, 4, tick * 2);
+      return;
+    }
+
     // Fallback (future enemy blasts): class-coloured rectangle with shrinking inner timer.
     g.fillStyle(style.main, 0.08 + 0.1 * progress);
     g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
-    g.lineStyle(4, style.main, (0.6 + 0.3 * progress) * pulse);
+    this.hcRectHalo(g, bx - rx, by - ry, rx * 2, ry * 2, 4, pulse);
+    this.warnLine(g, 4, style.main, (0.6 + 0.3 * progress) * pulse);
     g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
     const inner = 1 - progress * 0.94;
-    g.lineStyle(2, style.light, 0.25 + 0.3 * progress);
+    this.warnLine(g, 2, style.light, 0.25 + 0.3 * progress);
     g.strokeRect(bx - Math.round(rx * inner), by - Math.round(ry * inner), Math.round(rx * 2 * inner), Math.round(ry * 2 * inner));
   }
 
@@ -1823,38 +2190,68 @@ export class BattleScene extends Phaser.Scene {
     const dir: 1 | -1 = e.facing;
     const cls: AttackClass = def.attackClass ?? 'normal';
     const style = CLASS_STYLE[cls];
+    const hc = this.a11yHighContrast;
     const pulse = k > 0.68 && Math.floor(this.clockMs / 90) % 2 === 0 ? 0.72 : 1;
+    // High-contrast accessibility: thicker + brighter line work, bigger dots and paper-white halos.
+    const block = (size: number): number => (hc ? size + 2 : size);
+    const alpha = (a: number): number => (hc ? Math.min(1, a * 1.45) : a);
+    const line = (w: number, c: number, a: number): void => this.warnLine(g, w, c, a);
 
-    const drawRectWarn = (cx: number, cy: number, w: number, h: number, col: number, opts: { light?: number; chevrons?: boolean; big?: boolean } = {}): void => {
+    const drawRectWarn = (cx: number, cy: number, w: number, h: number, col: number, opts: { light?: number; chevrons?: boolean; big?: boolean; radial?: boolean; forceChevrons?: boolean } = {}): void => {
       const sw = Math.max(8, Math.round(w / 2) * 2);
       const sh = Math.max(8, Math.round(h / 2) * 2);
       const x = this.snap2(cx - sw / 2);
       const y = this.snap2(cy - sh / 2);
       const light = opts.light ?? COLORS.paper;
-      g.fillStyle(col, ((opts.big ? 0.13 : 0.09) + 0.11 * k) * pulse);
+      const edge = hc ? 6 : 4;
+      g.fillStyle(col, ((opts.big ? 0.13 : 0.09) + 0.11 * k) * pulse + (hc ? 0.04 : 0));
       g.fillRect(x, y, sw, sh);
-      // progress sweep from the attacker toward the strike end
+      // progress sweep: forward from the attacker, or outward from the center for radial both-sides moves
       const fillW = Math.round((sw * k) / 2) * 2;
-      g.fillStyle(light, (0.10 + 0.15 * k) * pulse);
-      g.fillRect(dir > 0 ? x : x + sw - fillW, y, fillW, sh);
-      if (fillW > 4 && fillW < sw - 4) {
-        g.fillStyle(light, 0.55 * pulse);
-        g.fillRect(dir > 0 ? x + fillW - 4 : x + sw - fillW, y, 4, sh);
+      g.fillStyle(light, (0.10 + 0.15 * k) * pulse + (hc ? 0.06 : 0));
+      if (opts.radial) {
+        const fx0 = this.snap2(x + (sw - fillW) / 2);
+        g.fillRect(fx0, y, fillW, sh);
+        if (fillW > 4 && fillW < sw - 4) {
+          g.fillStyle(light, (hc ? 0.85 : 0.55) * pulse);
+          g.fillRect(fx0 - edge, y, edge, sh);
+          g.fillRect(fx0 + fillW, y, edge, sh);
+        }
+      } else {
+        g.fillRect(dir > 0 ? x : x + sw - fillW, y, fillW, sh);
+        if (fillW > 4 && fillW < sw - 4) {
+          g.fillStyle(light, (hc ? 0.85 : 0.55) * pulse);
+          g.fillRect(dir > 0 ? x + fillW - edge : x + sw - fillW, y, edge, sh);
+        }
       }
-      g.lineStyle(4, col, (0.64 + 0.3 * k) * pulse);
+      this.hcRectHalo(g, x, y, sw, sh, 4, pulse);
+      line(4, col, (0.64 + 0.3 * k) * pulse);
       g.strokeRect(x, y, sw, sh);
       if (opts.big) {
-        g.lineStyle(2, light, (0.42 + 0.35 * k) * pulse);
+        line(2, light, (0.42 + 0.35 * k) * pulse);
         g.strokeRect(x + 6, y + 6, sw - 12, sh - 12);
       }
-      if (opts.chevrons && sw >= 80) {
-        const n = sw >= 240 ? 4 : sw >= 140 ? 3 : 2;
+      if (opts.chevrons && (sw >= 80 || opts.forceChevrons)) {
+        const n = sw >= 240 ? 4 : sw >= 140 ? 3 : sw >= 80 ? 2 : 1;
         const cyMid = y + Math.round(sh / 4) * 2;
         const slide = (Math.floor(this.clockMs / 100) % 3) * 3;
-        for (let i = 0; i < n; i++) {
-          const frac = (i + 0.5) / n;
-          const px = dir > 0 ? x + 16 + frac * (sw - 32) : x + sw - 16 - frac * (sw - 32);
-          strokeChevronBlocks(g, px + dir * slide, cyMid, dir, 3, light, (0.5 + 0.32 * k) * pulse);
+        const chevAlpha = (0.5 + 0.32 * k) * pulse;
+        if (opts.radial) {
+          // mirrored chevrons marching outward on both sides
+          const perSide = Math.max(1, Math.round(n / 2));
+          for (const side of [-1, 1] as const) {
+            for (let i = 0; i < perSide; i++) {
+              const frac = (i + 0.5) / perSide;
+              const px = x + sw / 2 + side * (14 + frac * (sw / 2 - 28));
+              strokeChevronBlocks(g, px + side * slide, cyMid, side, 3, light, chevAlpha);
+            }
+          }
+        } else {
+          for (let i = 0; i < n; i++) {
+            const frac = (i + 0.5) / n;
+            const px = dir > 0 ? x + 16 + frac * (sw - 32) : x + sw - 16 - frac * (sw - 32);
+            strokeChevronBlocks(g, px + dir * slide, cyMid, dir, 3, light, chevAlpha);
+          }
         }
       }
     };
@@ -1890,7 +2287,7 @@ export class BattleScene extends Phaser.Scene {
       case 'verdict':
         // RED guard-breaker: huge front slam zone with a gold inner core.
         drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
-        g.lineStyle(3, COLORS.classGold, (0.5 + 0.35 * k) * pulse);
+        line(3, COLORS.classGold, (0.5 + 0.35 * k) * pulse);
         g.strokeRect(this.snap2(e.x + dir * def.offset - 64), this.snap2(e.y - 46), 128, 92);
         break;
       case 'slide_sweep': {
@@ -1919,13 +2316,148 @@ export class BattleScene extends Phaser.Scene {
         drawRectWarn((x0 + x1) / 2, e.y, Math.abs(x1 - x0), 64, COLORS.magenta, { chevrons: true });
         break;
       }
+      // ── second basics & Warden signatures ──────────────────────────────────
+      case 'dull_ram':
+        // Normal: short, quick shoulder ram — compact amber box with a forward chevron (offset 30, width 66).
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 56, COLORS.amber, { light: COLORS.paper, chevrons: true, forceChevrons: true });
+        break;
+      case 'rusher_rip': {
+        // Normal: close riposte — tight box with a bright rising slash line inside (offset 38, width 76).
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 58, COLORS.magenta, { light: COLORS.paper });
+        const x0 = this.snap2(e.x + dir * (def.offset - def.width / 2 + 6));
+        const x1 = this.snap2(e.x + dir * (def.offset + def.width / 2 - 6));
+        const yA = this.snap2(e.y + 14);
+        const yB = this.snap2(e.y - 18);
+        const segs = 8;
+        for (let i = 0; i <= segs; i++) {
+          if (i / segs > 0.2 + k * 0.8) break;
+          const px = this.snap2(x0 + ((x1 - x0) * i) / segs);
+          const py = this.snap2(yA + ((yB - yA) * i) / segs);
+          g.fillStyle(COLORS.ink, 0.85);
+          g.fillRect(px - 5, py - 5, 10, 10);
+          g.fillStyle(i >= segs - 1 ? COLORS.paper : COLORS.cyan, 0.95 * pulse);
+          g.fillRect(px - 3, py - 3, 6, 6);
+        }
+        break;
+      }
+      case 'spitter_whip': {
+        // Normal: mid-range hose lash — wide green box plus a curved lash line sweeping across it (offset 60, width 118).
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 58, COLORS.green, { light: COLORS.paper, chevrons: true });
+        const cx0 = this.snap2(e.x + dir * 10);
+        const cx1 = this.snap2(e.x + dir * (def.offset + def.width / 2 - 4));
+        const segs = 10;
+        for (let i = 0; i <= segs; i++) {
+          if (i / segs > 0.15 + k * 0.85) break;
+          const tp = i / segs;
+          const px = this.snap2(cx0 + (cx1 - cx0) * tp);
+          const py = this.snap2(e.y - 10 - Math.sin(tp * Math.PI) * 22 + (tp - 0.5) * 14);
+          g.fillStyle(COLORS.ink, 0.85);
+          g.fillRect(px - 5, py - 5, 10, 10);
+          g.fillStyle(i % 3 === 0 ? COLORS.paper : COLORS.green, (0.75 + 0.2 * k) * pulse);
+          g.fillRect(px - 3, py - 3, 6, 6);
+        }
+        break;
+      }
+      case 'gilded_stomp': {
+        // Normal radial: double box around Gilded + expanding ground ring on both sides (offset 0, width 232, depth 124).
+        drawRectWarn(e.x, e.y, def.width, def.depth, COLORS.orange, { light: COLORS.yellow, chevrons: true, radial: true, big: true });
+        const rx = Math.round(def.width / 2);
+        const grow = 0.42 + 0.58 * k;
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx * grow, rx * 0.42 * grow, 26, block(5), COLORS.orange, alpha(0.75 + 0.2 * k), k * 1.6);
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx * 0.7 * grow, rx * 0.29 * grow, 18, block(4), COLORS.yellow, alpha(0.7 * pulse), -k * 1.2);
+        break;
+      }
+      case 'boss_backhand': {
+        // Normal radial: wide both-sides backhand sweep — radial box + heavy arcs over both shoulders (offset 0, width 236).
+        drawRectWarn(e.x, e.y, def.width, def.depth, COLORS.orange, { light: COLORS.paper, chevrons: true, radial: true, big: true });
+        const rx = Math.round(def.width / 2);
+        const sweep = 0.35 + 0.65 * k;
+        for (const side of [-1, 1] as const) {
+          for (let i = 0; i < 7; i++) {
+            if (i / 7 > sweep) break;
+            const ang = -1.25 + (2.5 * i) / 6;
+            const px = this.snap2(e.x + side * Math.cos(ang) * rx * 0.94);
+            const py = this.snap2(e.y - 44 - Math.sin(ang) * 52);
+            g.fillStyle(COLORS.ink, 0.8);
+            g.fillRect(px - 5, py - 5, 10, 10);
+            g.fillStyle(i % 2 === 0 ? COLORS.orange : COLORS.paper, (0.72 + 0.2 * k) * pulse);
+            g.fillRect(px - 3, py - 3, 6, 6);
+          }
+        }
+        break;
+      }
+      case 'warden_toll': {
+        // YELLOW jump-only: radial double ring around the Warden of Iron — pulsing gold; jump is the only answer (width 250).
+        const rx = Math.round(def.width / 2);
+        const beat = Math.floor(this.clockMs / (110 + (1 - k) * 180)) % 2;
+        const strong = 1 - k > 0.25 ? beat : 1;
+        g.fillStyle(COLORS.classGold, (0.08 + 0.12 * k + 0.05 * strong) * pulse);
+        g.fillRect(this.snap2(e.x - rx), this.snap2(e.y - rx * 0.42), rx * 2, Math.round((rx * 0.84) / 2) * 2);
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx, rx * 0.42, 30, block(6), COLORS.ink, 0.6, 0);
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx, rx * 0.42, 30, block(4), COLORS.classGold, alpha(0.82 + 0.18 * strong), k * 1.2);
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx * 0.74, rx * 0.31, 22, block(5), COLORS.classGoldLight, alpha(0.85 * pulse), -k * 1.4);
+        strokeEllipseBlocks(g, e.x, e.y + 4, rx * 0.46, rx * 0.19, 16, block(4), COLORS.classGold, alpha(0.7 + 0.25 * strong), k * 1.8);
+        // gold outward chevrons at the ring's left and right edges
+        for (const side of [-1, 1] as const) {
+          strokeChevronBlocks(g, e.x + side * (rx * (0.42 + 0.4 * k)), e.y - 12, side, 3, COLORS.classGoldLight, alpha(0.62 + 0.32 * k));
+          strokeChevronBlocks(g, e.x + side * (rx * (0.54 + 0.4 * k)), e.y - 12, side, 3, COLORS.paper, alpha(0.35 + 0.35 * k));
+        }
+        fillDiamond(g, e.x, e.y - 6, 10, COLORS.classGoldLight, 0.9 * pulse);
+        fillDiamond(g, e.x, e.y - 6, 5, COLORS.ink, 0.95);
+        break;
+      }
+      case 'neon_crescent': {
+        // Normal: forward lane from Neon Rusher to the blast point + faint crescent notch at the target.
+        const tx = this.snap2(e.attack?.targetX ?? Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, e.x + dir * 150)));
+        const ty = this.snap2(e.attack?.targetY ?? e.y);
+        const sx = this.snap2(e.x + dir * 22);
+        const laneLen = Math.max(24, Math.abs(tx - sx));
+        const laneX = dir > 0 ? sx : tx;
+        const laneH = 28;
+        g.fillStyle(COLORS.green, (0.1 + 0.12 * k) * pulse);
+        g.fillRect(laneX, ty - laneH / 2, laneLen, laneH);
+        this.hcRectHalo(g, laneX, ty - laneH / 2, laneLen, laneH, 4, pulse);
+        line(4, COLORS.green, (0.68 + 0.28 * k) * pulse);
+        g.strokeRect(laneX, ty - laneH / 2, laneLen, laneH);
+        const drift = (this.clockMs / 90) % 1;
+        for (let i = 0; i < 4; i++) {
+          const frac = (i / 4 + drift / 4) % 1;
+          const px = this.snap2(sx + dir * frac * laneLen);
+          g.fillStyle(COLORS.ink, 0.72);
+          g.fillRect(px - 5, ty - 11, 10, 22);
+          g.fillStyle(i === 0 ? COLORS.paper : COLORS.amber, (0.6 + 0.3 * k) * pulse);
+          g.fillRect(px - 3, ty - 9, 6, 18);
+        }
+        // faint crescent notch where the slash wave bursts (drawBlastMarker draws the live timed crescent on top)
+        strokeCrescentBlocks(g, tx, ty - 28, dir, 34, 18, 1, block(6), COLORS.green, alpha(0.42 + 0.2 * k));
+        strokeCrescentBlocks(g, tx, ty - 28, dir, 29, 11, 1, block(4), COLORS.amber, alpha(0.52 + 0.25 * k));
+        strokeChevronBlocks(g, this.snap2(sx + dir * Math.max(18, laneLen * 0.5)), ty, dir, 3, COLORS.green, 0.6 + 0.3 * k);
+        break;
+      }
+      case 'spark_flurry': {
+        // RED guard-breaker: fast forward lane with slash ticks — clear red read, block fails.
+        const len = Math.max(def.width, (def.moveSpeed ?? 720) * (def.active / 1000) + def.width);
+        drawRectWarn(e.x + dir * (14 + len / 2), e.y, len, 58, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        const ticks = 5;
+        for (let i = 0; i < ticks; i++) {
+          const frac = (i + 0.5) / ticks;
+          if (frac > 0.25 + k * 0.85) continue;
+          const px = this.snap2(e.x + dir * (18 + frac * (len - 36)));
+          const py = this.snap2(e.y + (i % 2 === 0 ? -10 : 10));
+          g.fillStyle(COLORS.ink, 0.8);
+          g.fillRect(px - 3, py - 12, 6, 24);
+          g.fillStyle(i % 2 === 0 ? COLORS.classRed : COLORS.classGoldLight, (0.7 + 0.3 * k) * pulse);
+          g.fillRect(px - 1, py - 10, 2, 20);
+        }
+        break;
+      }
       case 'sticky_geyser': {
         // PURPLE roll-breaker: target circle marker at the geyser blast spot.
         const tx = this.snap2(e.attack?.targetX ?? Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, e.x + dir * 140)));
         const ty = this.snap2(e.attack?.targetY ?? e.y);
-        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, 0.55 + 0.3 * k, 6, 4);
-        strokeEllipseBlocks(g, tx, ty, 78, 32, 20, 6, COLORS.classViolet, 0.85 * pulse, k * 2.4);
-        strokeEllipseBlocks(g, tx, ty, 62, 25, 14, 4, COLORS.classVioletLight, 0.85 * pulse, -k * 1.8);
+        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, alpha(0.55 + 0.3 * k), 6, block(4));
+        strokeEllipseBlocks(g, tx, ty, 78, 32, 20, block(6), COLORS.classViolet, alpha(0.85 * pulse), k * 2.4);
+        strokeEllipseBlocks(g, tx, ty, 62, 25, 14, block(4), COLORS.classVioletLight, alpha(0.85 * pulse), -k * 1.8);
         fillDiamond(g, tx, ty, 12, COLORS.classVioletLight, 0.85 * pulse);
         fillDiamond(g, tx, ty, 6, COLORS.ink, 0.95);
         break;
@@ -1934,10 +2466,10 @@ export class BattleScene extends Phaser.Scene {
         // PURPLE roll-breaker: diamond/square target marker with pre-drawn X slashes.
         const tx = this.snap2(e.attack?.targetX ?? Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, e.x + dir * 140)));
         const ty = this.snap2(e.attack?.targetY ?? e.y);
-        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, 0.55 + 0.3 * k, 6, 4);
-        strokeEllipseBlocks(g, tx, ty, 82, 32, 18, 4, COLORS.classViolet, 0.55 + 0.3 * k, k * 2, 3);
-        strokeXBlocks(g, tx, ty, 56, 24, COLORS.classViolet, 0.9 * pulse, 4, 10);
-        strokeXBlocks(g, tx, ty, 34, 15, COLORS.classVioletLight, 0.95 * pulse, 4, 12);
+        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, alpha(0.55 + 0.3 * k), 6, block(4));
+        strokeEllipseBlocks(g, tx, ty, 82, 32, 18, block(4), COLORS.classViolet, alpha(0.55 + 0.3 * k), k * 2, 3);
+        strokeXBlocks(g, tx, ty, 56, 24, COLORS.classViolet, alpha(0.9 * pulse), block(4), 10);
+        strokeXBlocks(g, tx, ty, 34, 15, COLORS.classVioletLight, alpha(0.95 * pulse), block(4), 12);
         fillDiamond(g, tx, ty, 10, COLORS.classVioletLight, 0.9 * pulse);
         fillDiamond(g, tx, ty, 5, COLORS.ink, 0.95);
         break;
@@ -1950,9 +2482,9 @@ export class BattleScene extends Phaser.Scene {
           const top = Math.max(170, by - 300);
           for (let yy = top; yy < by - 30; yy += 28) {
             const shimmer = (Math.floor(this.clockMs / 70 + yy / 14) % 2) * 8;
-            g.fillStyle(COLORS.classViolet, 0.3 + 0.3 * k);
+            g.fillStyle(COLORS.classViolet, alpha(0.3 + 0.3 * k));
             g.fillRect(bx - 2, yy + shimmer, 4, 12);
-            g.fillStyle(COLORS.classVioletLight, 0.4 + 0.3 * k);
+            g.fillStyle(COLORS.classVioletLight, alpha(0.4 + 0.3 * k));
             g.fillRect(bx - 3, yy + shimmer + 10, 6, 4);
           }
           fillDiamond(g, bx, by, 12, COLORS.classVioletLight, 0.85 * pulse);
@@ -1969,7 +2501,8 @@ export class BattleScene extends Phaser.Scene {
         const x = dir > 0 ? startX : startX - len;
         g.fillStyle(COLORS.classGold, (0.08 + 0.09 * k) * pulse);
         g.fillRect(x, laneY - 12, len, 24);
-        g.lineStyle(3, COLORS.classGold, (0.55 + 0.3 * k) * pulse);
+        this.hcRectHalo(g, x, laneY - 12, len, 24, 3, pulse);
+        line(3, COLORS.classGold, (0.55 + 0.3 * k) * pulse);
         g.strokeRect(x, laneY - 12, len, 24);
         const drift = (this.clockMs / 700) % 1;
         for (let i = 0; i < 4; i++) {
@@ -1993,9 +2526,11 @@ export class BattleScene extends Phaser.Scene {
   private drawActorsOverlay(sim: CombatSim): void {
     const g = this.airFx;
     this.drawPlayerGuard(g, sim);
+    const platesUsed = new Set<number>();
     for (const e of sim.enemies) {
       if (e.dead || e.state === 'spawn') continue;
-      const height = PIXEL_HEIGHT[e.kind];
+      const variant = enemyVariantFor(e);
+      const height = PIXEL_HEIGHT[baseKindOf(variant)];
       const topY = this.snap2(e.y - e.z - height - 12);
       const w = e.elite || e.isBoss ? 54 : 32;
       // Simple health strip for non-boss enemies (strong enemies no longer carry a second HUD poise bar).
@@ -2012,6 +2547,11 @@ export class BattleScene extends Phaser.Scene {
       if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
         const cls: AttackClass = e.attack.def.attackClass ?? 'normal';
         this.drawClassBadge(g, this.snap2(e.x), this.snap2(topY - 24), cls, e.attack.t / Math.max(1, e.attack.def.startup));
+      }
+      // Champion nameplate (Warden of Iron / Warden of Sparks / Ascendant Curator) sits one row above the class badge.
+      if (e.warden || (e.ascendant && e.isBoss)) {
+        platesUsed.add(e.id);
+        this.drawChampionPlate(g, e, topY - 58);
       }
       if (e.markedMs > 0) {
         g.fillStyle(COLORS.magenta, 1);
@@ -2032,7 +2572,51 @@ export class BattleScene extends Phaser.Scene {
         g.fillRect(e.x - 2, topY - 12, 4, 4);
       }
     }
+    for (const [id, t] of this.wardenPlates) {
+      if (!platesUsed.has(id)) t.setVisible(false);
+    }
     this.drawEntryFx(g, sim);
+  }
+
+  /** Champion nameplate above a Warden / Ascendant Curator: dark backing plate, bone/gold Silkscreen text + diamond crest. */
+  private drawChampionPlate(g: Phaser.GameObjects.Graphics, e: Fighter, cyRaw: number): void {
+    const label = e.warden ? WARDEN_NAMES[e.warden].toUpperCase() : 'ASCENDANT CURATOR';
+    const textHex = e.warden === 'iron' ? '#f2d79a' : e.warden === 'sparks' ? '#f1ece2' : '#ffd9a0';
+    const accent = e.warden === 'iron' ? COLORS.classGold : e.warden === 'sparks' ? COLORS.cyan : COLORS.orange;
+    const edge = e.warden === 'iron' ? COLORS.classGold : e.warden === 'sparks' ? COLORS.paper : COLORS.orange;
+    let text = this.wardenPlates.get(e.id);
+    if (!text) {
+      text = this.add.text(0, 0, label, {
+        fontFamily: FONT, fontStyle: 'normal', fontSize: '10px', color: textHex,
+        stroke: '#080c17', strokeThickness: 3,
+      }).setOrigin(0.5, 0.5).setDepth(9012).setVisible(false);
+      this.wardenPlates.set(e.id, text);
+    }
+    if (text.text !== label) text.setText(label);
+    text.setColor(textHex);
+    text.setVisible(true);
+    const tw = Math.ceil(text.width || label.length * 7);
+    const halfW = Math.ceil(tw / 2) + 14;
+    // Keep the plate inside the stage even when the champion hugs an arena edge.
+    const cx = this.snap2(Math.max(halfW + 6, Math.min(VIEW_W - halfW - 6, e.x)));
+    const cy = this.snap2(Math.max(40, cyRaw));
+    text.setPosition(cx + 4, cy);
+    const halfH = 9;
+    // dark die-cut backing (2 px corner notches)
+    g.fillStyle(COLORS.ink, 0.92);
+    g.fillRect(cx - halfW + 2, cy - halfH, halfW * 2 - 4, halfH * 2);
+    g.fillRect(cx - halfW, cy - halfH + 2, halfW * 2, halfH * 2 - 4);
+    // bone/gold frame lines
+    g.fillStyle(edge, 0.95);
+    g.fillRect(cx - halfW + 4, cy - halfH, halfW * 2 - 8, 2);
+    g.fillRect(cx - halfW + 4, cy + halfH - 2, halfW * 2 - 8, 2);
+    g.fillRect(cx - halfW, cy - halfH + 4, 2, halfH * 2 - 8);
+    g.fillRect(cx + halfW - 2, cy - halfH + 4, 2, halfH * 2 - 8);
+    // diamond crest at the left of the plate
+    const ex = cx - halfW + 8;
+    fillDiamond(g, ex, cy, 7, COLORS.ink, 0.95);
+    fillDiamond(g, ex, cy, 5, accent, 1);
+    fillDiamond(g, ex, cy, 2, COLORS.paper, 1);
   }
 
   /**
@@ -2260,33 +2844,42 @@ export class BattleScene extends Phaser.Scene {
   private drawClassBadge(g: Phaser.GameObjects.Graphics, cx: number, cy: number, cls: AttackClass, k: number): void {
     const urgent = k > 0.66 && Math.floor(this.clockMs / 90) % 2 === 0;
     const x = this.snap2(cx); const y = this.snap2(cy);
+    // High-contrast accessibility: badges grow ~26% and gain a paper-white rim so class reads stay bold.
+    const hc = this.a11yHighContrast;
+    const s = hc ? 1.26 : 1;
+    const r = (v: number): number => Math.round(v * s);
     if (cls === 'normal') {
       // Compact orange hollow diamond — deliberately quieter than the three breakers.
-      fillDiamond(g, x, y, 11, COLORS.ink, 0.92);
-      fillDiamond(g, x, y, 9, COLORS.orange, 1);
-      fillDiamond(g, x, y, 5, COLORS.ink, 0.95);
+      fillDiamond(g, x, y, r(11), COLORS.ink, 0.92);
+      if (hc) fillDiamond(g, x, y, r(10), COLORS.paper, 0.95);
+      fillDiamond(g, x, y, r(9), COLORS.orange, 1);
+      fillDiamond(g, x, y, r(5), COLORS.ink, 0.95);
       g.fillStyle(COLORS.orange, 1);
-      g.fillRect(x - 2, y - 2, 4, 4);
+      const d = Math.round(4 * s / 2) * 2;
+      g.fillRect(x - d / 2, y - d / 2, d, d);
       return;
     }
     if (cls === 'purple') {
       // Roll-breaker: violet diamond + X.
-      fillDiamond(g, x, y, 15, COLORS.ink, 0.95);
-      fillDiamond(g, x, y, 13, urgent ? COLORS.classVioletLight : COLORS.classViolet, 1);
-      fillGlyph(g, 'x', x, y, COLORS.ink, 1);
+      fillDiamond(g, x, y, r(15), COLORS.ink, 0.95);
+      if (hc) fillDiamond(g, x, y, r(14), COLORS.paper, 0.95);
+      fillDiamond(g, x, y, r(13), urgent ? COLORS.classVioletLight : COLORS.classViolet, 1);
+      fillGlyph(g, 'x', x, y, COLORS.ink, 1, s);
       return;
     }
     if (cls === 'red') {
       // Guard-breaker: hot-red notched square + ! (blinks gold just before release).
-      fillNotchedSquare(g, x, y, 15, COLORS.ink, 0.95);
-      fillNotchedSquare(g, x, y, 13, urgent ? COLORS.classGoldLight : COLORS.classRed, 1);
-      fillGlyph(g, '!', x, y, COLORS.ink, 1);
+      fillNotchedSquare(g, x, y, r(15), COLORS.ink, 0.95);
+      if (hc) fillNotchedSquare(g, x, y, r(14), COLORS.paper, 0.95);
+      fillNotchedSquare(g, x, y, r(13), urgent ? COLORS.classGoldLight : COLORS.classRed, 1);
+      fillGlyph(g, '!', x, y, COLORS.ink, 1, s);
       return;
     }
     // Jump-only: gold triangle + ^.
-    fillTriangleUp(g, x, y, 16, COLORS.ink, 0.95);
-    fillTriangleUp(g, x, y, 13, urgent ? COLORS.paper : COLORS.classGold, 1);
-    fillGlyph(g, '^', x, y + 3, COLORS.ink, 1);
+    fillTriangleUp(g, x, y, r(16), COLORS.ink, 0.95);
+    if (hc) fillTriangleUp(g, x, y, r(15), COLORS.paper, 0.95);
+    fillTriangleUp(g, x, y, r(13), urgent ? COLORS.paper : COLORS.classGold, 1);
+    fillGlyph(g, '^', x, y + Math.round(3 * s), COLORS.ink, 1, s);
   }
 
   /** Cheap run-in juice for enemies sprinting in from off-screen: trailing speed lines + foot dust. */
@@ -2354,8 +2947,9 @@ export class BattleScene extends Phaser.Scene {
       const ratio = Math.max(0, Math.min(1, en.warnMs / Math.max(1, en.warnTotalMs)));
       const urgent = ratio < 0.36;
       const blinkOn = Math.floor(this.clockMs / (urgent ? 85 : 170)) % 2 === 0;
-      const col = s.boss ? COLORS.classRed : enemyInkColor(s.e.kind);
-      const accent = s.boss ? COLORS.classGold : COLORS.paper;
+      const variant = enemyVariantFor(s.e);
+      const col = s.boss ? COLORS.classRed : enemyAccentColor(s.e);
+      const accent = s.boss || s.e.warden ? COLORS.classGold : COLORS.paper;
       const x0 = this.snap2(s.cx - s.bw / 2);
       const x1 = x0 + s.bw;
       const top = this.snap2(s.cy - s.bh / 2);
@@ -2426,15 +3020,17 @@ export class BattleScene extends Phaser.Scene {
       strokeChevronBlocks(g, chevA + dir * slide, chevY, dir, 4, s.boss ? COLORS.classGold : accent, blinkOn ? 1 : 0.55);
       strokeChevronBlocks(g, chevB + dir * (slide - 2), chevY, dir, 3, COLORS.ink, 0.85);
       strokeChevronBlocks(g, chevB + dir * slide, chevY, dir, 3, col, blinkOn ? 0.55 : 1);
-      // head icon (real 28 px head crop; silhouette fallback if a variant texture is missing)
-      const headKey = headTextureKey(s.e.kind, false);
-      const fallbackKey = headTextureKey(s.e.kind, true);
+      // head icon (real 28 px head crop for the staged variant; base-kind / silhouette fallback if a texture is missing)
+      const headKey = headTextureKey(variant, false);
+      const baseHeadKey = headTextureKey(s.e.kind, false);
+      const silKey = headTextureKey(variant, true);
+      const baseSilKey = headTextureKey(s.e.kind, true);
       let head = this.warnHeads.get(s.e.id);
       if (!head) {
         head = this.add.image(0, 0, headKey).setOrigin(0.5, 0.5).setDepth(8802);
         this.warnHeads.set(s.e.id, head);
       }
-      const useKey = this.textures.exists(headKey) ? headKey : fallbackKey;
+      const useKey = [headKey, baseHeadKey, silKey, baseSilKey].find((k) => this.textures.exists(k)) ?? baseSilKey;
       if (head.texture.key !== useKey) head.setTexture(useKey);
       const headCy = top + 4 + Math.floor((s.bh - 8 - pipH) / 2);
       head.setPosition(s.cx, headCy);
@@ -2570,6 +3166,30 @@ export class BattleScene extends Phaser.Scene {
         const bx = this.snap2(b.x); const by = this.snap2(b.y);
         const grow = 0.4 + 0.6 * p;
         strokeXBlocks(g, bx, by, 52 * grow, 22 * grow, COLORS.classVioletLight, 0.85, 4, 10);
+      } else if (b.kind === 'crescent' && b.source === 'enemy' && remaining > 0) {
+        // NORMAL Crescent Cast: the ink-outlined crescent arc is re-drawn over the actors (same geometry as the
+        // ground marker in drawBlastMarker) so the shrinking slash timer stays readable when Rin stands on the blast point.
+        const progress = Math.max(0, Math.min(1, b.elapsedMs / Math.max(1, b.delayMs)));
+        const pulse = progress > 0.72 ? (Math.floor(this.clockMs / 70) % 2 === 0 ? 1 : 0.68) : 1;
+        const style = CLASS_STYLE[b.attackClass ?? 'normal'];
+        const dir = this.crescentDirAt(b.x, b.y);
+        const bx = this.snap2(b.x); const by = this.snap2(b.y);
+        const rx = Math.max(8, this.snap2(b.radius));
+        const cx = bx + dir * 6;
+        const cy = by - 30;
+        const halfH = Math.max(34, Math.round(rx * 0.78));
+        const bow = Math.max(14, this.snap2(rx * 0.42));
+        const span = Math.max(0.16, 1 - progress * 0.82);
+        strokeCrescentBlocks(g, cx, cy, dir, halfH * span + 3, bow * span + 3, span, this.warnSz(10), COLORS.ink, 0.78 * pulse);
+        strokeCrescentBlocks(g, cx, cy, dir, halfH * span, bow * span, span, this.warnSz(8), COLORS.amber, Math.min(1, (0.9 + 0.1 * progress) * pulse));
+        strokeCrescentBlocks(g, cx, cy, dir, halfH * 0.92 * span, bow * 0.74 * span, span, this.warnSz(6), COLORS.orange, Math.min(1, 0.95 * pulse));
+        strokeCrescentBlocks(g, cx, cy, dir, halfH * 0.82 * span, bow * 0.48 * span, span, this.warnSz(4), style.light, Math.min(1, 0.98 * pulse));
+        const apexX = this.snap2(cx + dir * (bow * span + 10));
+        const tick = progress > 0.72 ? (Math.floor(this.clockMs / 70) % 2 === 0 ? 12 : 8) : 9;
+        g.fillStyle(COLORS.ink, 0.85);
+        g.fillRect(apexX - 4, cy - tick - 2, 8, tick * 2 + 4);
+        g.fillStyle(style.light, 0.98 * pulse);
+        g.fillRect(apexX - 2, cy - tick, 4, tick * 2);
       }
     }
   }
@@ -2605,6 +3225,14 @@ export class BattleScene extends Phaser.Scene {
       if (s.life > 0) this.slashes[w++] = s;
     }
     this.slashes.length = w;
+
+    w = 0;
+    for (let i = 0; i < this.arcWaves.length; i++) {
+      const a = this.arcWaves[i]!;
+      a.life -= dt;
+      if (a.life > 0) this.arcWaves[w++] = a;
+    }
+    this.arcWaves.length = w;
 
     w = 0;
     for (let i = 0; i < this.crossMarks.length; i++) {
@@ -2645,6 +3273,20 @@ export class BattleScene extends Phaser.Scene {
           g.fillRect(px - 2, py - 2, 4, 4);
         }
       }
+    }
+
+    // crescent slash-wave bursts (Neon Rusher's Crescent Cast): ink-outlined bow that sweeps forward then fades
+    for (const a of this.arcWaves) {
+      const k = 1 - a.life / a.maxLife;
+      const fade = Math.max(0, 1 - k * k);
+      const span = Math.min(1, 0.42 + k * 1.9);
+      const halfH = a.halfH * (0.84 + 0.22 * k);
+      const bow = a.bow * (0.82 + 0.7 * k);
+      const slideX = a.x + a.dir * Math.round(2 + 24 * k);
+      strokeCrescentBlocks(g, slideX, a.y, a.dir, halfH + 3, bow + 3, span, 12, COLORS.ink, fade * 0.72);
+      strokeCrescentBlocks(g, slideX, a.y, a.dir, halfH, bow, span, 10, a.color, fade);
+      strokeCrescentBlocks(g, slideX, a.y, a.dir, halfH * 0.92, bow * 0.76, span, 8, a.light, fade);
+      strokeCrescentBlocks(g, slideX, a.y, a.dir, halfH * 0.82, bow * 0.48, span, 4, COLORS.paper, fade);
     }
 
     // crossing neon X slashes (neon_cross blast)
@@ -2688,7 +3330,8 @@ export class BattleScene extends Phaser.Scene {
     }
 
     for (const f of this.flashes) {
-      const a = f.alpha * Math.pow(f.life / f.maxLife, 1.6);
+      // Reduced-FX accessibility: full-screen flash overlays drop to ~25% opacity (tells live in the markers).
+      const a = f.alpha * Math.pow(f.life / f.maxLife, 1.6) * (this.a11yReducedFx ? 0.25 : 1);
       g.fillStyle(f.color, a);
       g.fillRect(0, 0, VIEW_W, VIEW_H);
     }

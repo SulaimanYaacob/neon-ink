@@ -1,13 +1,14 @@
 import { Rng, hashString } from './rng';
 import { DISTRICT_NAMES } from './data';
 
-export type DistrictId = 1 | 2 | 3;
-export type NodeType = 'skirmish' | 'elite' | 'supply' | 'refuge' | 'boss';
+export type DistrictId = 1 | 2 | 3 | 4;
+export type NodeType = 'skirmish' | 'elite' | 'supply' | 'refuge' | 'boss' | 'warden' | 'shrine' | 'forge';
 export type EnemyType = 'dull' | 'rusher' | 'spitter' | 'gilded' | 'neon_rusher' | 'curator';
+export type WardenKind = 'iron' | 'sparks';
 
 export interface MapNode {
   id: string;
-  step: number; // 0..5 regular rooms, 6 = boss
+  step: number; // 0..7 regular rooms, 8 = boss
   type: NodeType;
   district: DistrictId;
   label: string;
@@ -17,7 +18,7 @@ export interface MapNode {
 
 export interface RunMap {
   seed: string;
-  /** steps[0..5]; step 0 and some others have 1 or 2 choices */
+  /** steps[0..7]; the boss lives in `boss` at step 8 */
   steps: MapNode[][];
   boss: MapNode;
 }
@@ -27,15 +28,26 @@ export interface Encounter {
   type: NodeType;
   district: DistrictId;
   waves: EnemyType[][];
+  /** Present on warden nodes: which champion guards the room. */
+  warden?: WardenKind;
 }
 
-export const STEP_DISTRICTS: DistrictId[] = [1, 1, 2, 2, 3, 3];
+/** Room count and indices for the 9-room story run (8 steps + boss at step 8, done at 9). */
+export const REGULAR_STEP_COUNT = 8;
+export const BOSS_STEP = 8;
+export const RUN_COMPLETE_STEP = 9;
+
+/** District per room step 0..7 (boss is district 4). */
+export const STEP_DISTRICTS: DistrictId[] = [1, 1, 2, 2, 3, 3, 4, 4];
 
 export const NODE_META: Record<NodeType, { label: string; subtitle: string; glyph: string; color: string }> = {
   skirmish: { label: 'Skirmish', subtitle: 'Two waves · one Ink Tag', glyph: 'SK', color: '#9ce6ff' },
-  elite: { label: 'Elite', subtitle: 'Harder fight · rarer tags', glyph: 'EL', color: '#f2d79a' },
+  elite: { label: 'Elite', subtitle: 'Harder fight · elite tag odds', glyph: 'EL', color: '#f2d79a' },
   supply: { label: 'Supply', subtitle: 'Spend Chroma on gear', glyph: 'SU', color: '#a8dcc4' },
   refuge: { label: 'Refuge', subtitle: 'Rest or meditate', glyph: 'RF', color: '#f0b784' },
+  warden: { label: 'Warden', subtitle: 'Champion of the Depths · elite tag', glyph: 'WN', color: '#e0675e' },
+  shrine: { label: 'Shrine', subtitle: 'A curse for a rare tag', glyph: 'SH', color: '#b9a7ff' },
+  forge: { label: 'Forge', subtitle: 'Temper the gauntlet', glyph: 'FG', color: '#f0a35e' },
   boss: { label: 'The Curator', subtitle: 'Final boss', glyph: 'BO', color: '#eb9cb5' },
 };
 
@@ -53,42 +65,49 @@ function makeNode(seed: string, step: number, type: NodeType, district: District
 }
 
 /**
- * Compact branching map:
- *  - Room 1: fixed opening Skirmish
- *  - Rooms 2 & 4: Skirmish OR a support room (Supply / Refuge)
- *  - Rooms 3 & 5: Skirmish OR Elite
- *  - Room 6: Elite OR a support room
- * Across the three support slots, at least one Supply and one Refuge are guaranteed.
+ * 9-room branching Night Run:
+ *  - Room 1 (step 0): fixed opening Skirmish
+ *  - Room 2 (step 1): Skirmish OR Support (Supply/Refuge)
+ *  - Room 3 (step 2): Skirmish OR Elite
+ *  - Room 4 (step 3): Skirmish OR Shrine/Forge (one event type)
+ *  - Room 5 (step 4): fixed Warden champion
+ *  - Room 6 (step 5): Skirmish OR Elite
+ *  - Room 7 (step 6): the other event type OR the other Support (both events and both supports are offered once per run)
+ *  - Room 8 (step 7): Skirmish OR Elite
+ *  - Room 9 (step 8): The Curator
  */
 export function generateMap(seed: string): RunMap {
-  const rng = new Rng(hashString(`${seed}:map`));
-  const supportTypes: NodeType[] = ['supply', 'refuge', rng.pick(['supply', 'refuge'] as const)];
-  const supports = rng.shuffle(supportTypes);
+  const rng = new Rng(hashString(`${seed}:map:v2`));
+  // Both support types are always offered once (one at step 1, the other at step 6); seed decides which is first.
+  const firstSupport: NodeType = rng.chance(0.5) ? 'supply' : 'refuge';
+  const secondSupport: NodeType = firstSupport === 'supply' ? 'refuge' : 'supply';
+  // Both event types are always offered once across steps 3 and 6; seed decides which comes first.
+  const firstEvent: NodeType = rng.chance(0.5) ? 'shrine' : 'forge';
+  const secondEvent: NodeType = firstEvent === 'shrine' ? 'forge' : 'shrine';
 
   const steps: MapNode[][] = [];
-  // Step 0 — opening skirmish
+  // Step 0 — opening skirmish (Lantern Market)
   steps.push([makeNode(seed, 0, 'skirmish', 1)]);
-
-  // Step 1 — skirmish vs support
-  steps.push(rng.shuffle([makeNode(seed, 1, 'skirmish', 1), makeNode(seed, 1, supports[0]!, 1)]));
-
-  // Step 2 — skirmish vs elite (Arcade Alley opens)
+  // Step 1 — skirmish vs first support (Lantern Market)
+  steps.push(rng.shuffle([makeNode(seed, 1, 'skirmish', 1), makeNode(seed, 1, firstSupport, 1)]));
+  // Step 2 — skirmish vs elite (Arcade Alley)
   steps.push(rng.shuffle([makeNode(seed, 2, 'skirmish', 2), makeNode(seed, 2, 'elite', 2)]));
-
-  // Step 3 — skirmish vs support
-  steps.push(rng.shuffle([makeNode(seed, 3, 'skirmish', 2), makeNode(seed, 3, supports[1]!, 2)]));
-
-  // Step 4 — skirmish vs elite (Rooftop Marquee opens)
-  steps.push(rng.shuffle([makeNode(seed, 4, 'skirmish', 3), makeNode(seed, 4, 'elite', 3)]));
-
-  // Step 5 — elite vs support
-  steps.push(rng.shuffle([makeNode(seed, 5, 'elite', 3), makeNode(seed, 5, supports[2]!, 3)]));
+  // Step 3 — skirmish vs first event room (Arcade Alley)
+  steps.push(rng.shuffle([makeNode(seed, 3, 'skirmish', 2), makeNode(seed, 3, firstEvent, 2)]));
+  // Step 4 — Warden chamber (Rooftop Marquee)
+  steps.push([makeNode(seed, 4, 'warden', 3)]);
+  // Step 5 — skirmish vs elite (Rooftop Marquee)
+  steps.push(rng.shuffle([makeNode(seed, 5, 'skirmish', 3), makeNode(seed, 5, 'elite', 3)]));
+  // Step 6 — second event vs second support (The Reliquary)
+  steps.push(rng.shuffle([makeNode(seed, 6, secondEvent, 4), makeNode(seed, 6, secondSupport, 4)]));
+  // Step 7 — skirmish vs elite (The Reliquary)
+  steps.push(rng.shuffle([makeNode(seed, 7, 'skirmish', 4), makeNode(seed, 7, 'elite', 4)]));
 
   const boss: MapNode = {
     id: 'boss-curator',
-    step: 6,
+    step: BOSS_STEP,
     type: 'boss',
-    district: 3,
+    district: 4,
     label: NODE_META.boss.label,
     subtitle: NODE_META.boss.subtitle,
     seed: hashString(`${seed}:boss:curator`),
@@ -98,7 +117,7 @@ export function generateMap(seed: string): RunMap {
 }
 
 export function nodeForStep(map: RunMap, step: number, id: string): MapNode | undefined {
-  if (step >= 6) return map.boss.id === id ? map.boss : undefined;
+  if (step >= BOSS_STEP) return map.boss.id === id ? map.boss : undefined;
   return map.steps[step]?.find((n) => n.id === id);
 }
 
@@ -107,25 +126,42 @@ export function districtName(d: DistrictId): string {
 }
 
 export function mapChoices(map: RunMap, nextStep: number): MapNode[] {
-  if (nextStep >= 6) return nextStep === 6 ? [map.boss] : [];
+  if (nextStep >= RUN_COMPLETE_STEP) return [];
+  if (nextStep >= BOSS_STEP) return nextStep === BOSS_STEP ? [map.boss] : [];
   return map.steps[nextStep] ?? [];
 }
 
-/** Generate a deterministic two-wave (or boss) encounter for a node. */
+/** Generate a deterministic encounter for a node. */
 export function generateEncounter(node: MapNode, ascension = 0): Encounter {
   const rng = new Rng(hashString(`${node.seed}:encounter:${ascension}`));
   const d = node.district;
 
   if (node.type === 'boss') {
-    return { nodeId: node.id, type: node.type, district: 3, waves: [['curator']] };
+    return { nodeId: node.id, type: node.type, district: 4, waves: [['curator']] };
+  }
+
+  if (node.type === 'warden') {
+    const warden: WardenKind = rng.chance(0.5) ? 'iron' : 'sparks';
+    const enemy: EnemyType = warden === 'iron' ? 'gilded' : 'neon_rusher';
+    return { nodeId: node.id, type: node.type, district: d, waves: [[enemy]], warden };
+  }
+
+  if (node.type === 'shrine' || node.type === 'forge') {
+    return { nodeId: node.id, type: node.type, district: d, waves: [] };
   }
 
   if (node.type === 'elite') {
     const wave1 = generateSkirmishWave(d, rng, 0);
-    const eliteType: EnemyType = rng.chance(d >= 3 ? 0.55 : 0.35) ? 'neon_rusher' : 'gilded';
+    const eliteChance = d >= 4 ? 0.6 : d >= 3 ? 0.55 : 0.35;
+    const eliteType: EnemyType = rng.chance(eliteChance) ? 'neon_rusher' : 'gilded';
     const eliteWave: EnemyType[] = [eliteType];
     if (d === 2) {
       eliteWave.push(rng.pick(['dull', 'dull', 'rusher'] as const));
+    } else if (d === 4) {
+      eliteWave.push(rng.pick(['dull', 'rusher', 'spitter', 'dull'] as const));
+      eliteWave.push(rng.pick(['rusher', 'dull', 'rusher'] as const));
+      if (ascension >= 2) eliteWave.push(rng.pick(['spitter', 'rusher'] as const));
+      if (ascension >= 4) eliteWave.push('dull');
     } else {
       eliteWave.push(rng.pick(['dull', 'rusher', 'rusher', 'spitter'] as const));
       eliteWave.push(rng.pick(['dull', 'dull', 'rusher'] as const));
@@ -164,14 +200,26 @@ function generateSkirmishWave(district: DistrictId, rng: Rng, waveIndex: number)
     return rng.shuffle(base);
   }
 
-  // District 3
-  if (waveIndex === 0) {
-    const base: EnemyType[] = ['dull', 'rusher', 'spitter'];
-    base.push(rng.chance(0.55) ? 'dull' : 'rusher');
+  if (district === 3) {
+    if (waveIndex === 0) {
+      const base: EnemyType[] = ['dull', 'rusher', 'spitter'];
+      base.push(rng.chance(0.55) ? 'dull' : 'rusher');
+      return rng.shuffle(base);
+    }
+    const base: EnemyType[] = ['dull', 'dull', 'rusher', 'rusher', 'spitter'];
+    if (rng.chance(0.4)) base.push('spitter');
     return rng.shuffle(base);
   }
-  const base: EnemyType[] = ['dull', 'dull', 'rusher', 'rusher', 'spitter'];
-  if (rng.chance(0.4)) base.push('spitter');
+
+  // District 4 — The Reliquary: dense mixed waves.
+  if (waveIndex === 0) {
+    const base: EnemyType[] = ['dull', 'rusher', 'spitter', 'dull'];
+    base.push(rng.pick(['rusher', 'spitter', 'dull'] as const));
+    return rng.shuffle(base);
+  }
+  const base: EnemyType[] = ['dull', 'rusher', 'rusher', 'spitter', 'dull'];
+  base.push(rng.pick(['spitter', 'rusher', 'dull'] as const));
+  if (rng.chance(0.5)) base.push(rng.pick(['rusher', 'spitter'] as const));
   return rng.shuffle(base);
 }
 
@@ -181,6 +229,6 @@ export function pathSummary(map: RunMap, path: { step: number; nodeId: string; t
     const node = nodeForStep(map, p.step, p.nodeId);
     const dist = node ? DISTRICT_NAMES[node.district] : '';
     const label = node ? node.label : NODE_META[p.type].label;
-    return p.step >= 6 ? `${DISTRICT_NAMES[3]} — ${label}` : `${dist} — ${label}`;
+    return `${dist} — ${label}`;
   });
 }

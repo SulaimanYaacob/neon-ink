@@ -3,11 +3,11 @@
  * Pure deterministic TypeScript — no Phaser, DOM, or wall-clock dependencies.
  * Fixed 60 Hz steps; renderer reads public state and consumes events.
  */
-import type { StyleId, TagId } from './data';
+import type { CurseId, StyleId, TagId, TemperId } from './data';
 import {
   ARENA_MAX_X, ARENA_MIN_X, BASE_INK_CAP, FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W,
 } from './data';
-import type { DistrictId, EnemyType, NodeType } from './map';
+import type { DistrictId, EnemyType, NodeType, WardenKind } from './map';
 import { Rng } from './rng';
 import type { CombatSummary } from './run';
 import type { ItemKind } from './pixelItems';
@@ -56,7 +56,7 @@ export const DEFEAT_DELAY_MS = 1900;
  * Defense classes for enemy attacks:
  *  - normal: block (chip), roll, parry; hits airborne Rin
  *  - purple (Roll-Breaker): block, parry, jump; roll i-frames fail
- *  - red (Guard-Breaker): roll, jump, outspace; block + parry fail, guard knocked away
+ *  - red (Guard-Breaker): Perfect Parry negates (+ Crit Sweep), roll, jump or outspace; block fails and the guard is shattered
  *  - yellow (Low / Jump-Only): jump only; block, roll, parry fail
  * Guard Badge absorbs one hit of any class when it would otherwise connect.
  */
@@ -67,6 +67,20 @@ export const ATTACK_CLASS_LABEL: Record<AttackClass, string> = {
 
 export type EnemyKind = 'dull' | 'rusher' | 'spitter' | 'gilded' | 'neon_rusher' | 'curator';
 export type EntityKind = 'rin' | EnemyKind;
+
+/** Warden champions: upgraded elite encounters that block Room 5 and every 5th Endless depth. */
+export const WARDEN_NAMES: Record<WardenKind, string> = {
+  iron: 'Warden of Iron',
+  sparks: 'Warden of Sparks',
+};
+export const WARDEN_PATTERNS: Record<WardenKind, string[]> = {
+  iron: ['gilded_slam', 'gilded_stomp', 'fault_line', 'warden_toll'],
+  sparks: ['neon_dash', 'neon_crescent', 'neon_cross', 'spark_flurry'],
+};
+const WARDEN_STATS: Record<WardenKind, { hpMul: number; dmgMul: number }> = {
+  iron: { hpMul: 1.7, dmgMul: 1.12 },
+  sparks: { hpMul: 1.65, dmgMul: 1.12 },
+};
 export type FighterState =
   | 'idle' | 'move' | 'attack' | 'dash' | 'jump' | 'divekick' | 'landing' | 'run' | 'guard' | 'roll'
   | 'guardBroken' | 'pickup'
@@ -106,6 +120,10 @@ export interface CombatLoadout {
   maxHp: number;
   ink: number;
   secondWindUsed: boolean;
+  /** Shrine curses afflicting this run (bleed over into combat behaviour). */
+  curses?: CurseId[];
+  /** Forge gauntlet tempers bought for this run. */
+  tempers?: TemperId[];
 }
 
 export interface CombatInit {
@@ -114,6 +132,10 @@ export interface CombatInit {
   district: DistrictId;
   nodeType: NodeType;
   seed: string | number;
+  /** Warden node champion (when nodeType === 'warden'). */
+  warden?: WardenKind;
+  /** Ascendant Curator encounter (Endless boss floors). */
+  ascendant?: boolean;
 }
 
 export interface MoveDef {
@@ -136,7 +158,7 @@ export interface MoveDef {
   attackClass?: AttackClass;
   special?:
     | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow' | 'critSweep'
-    | 'canCrusher' | 'slideSweep' | 'geyser' | 'faultLine' | 'neonCross'
+    | 'canCrusher' | 'slideSweep' | 'geyser' | 'faultLine' | 'neonCross' | 'crescent'
     | 'verdict' | 'gallerySweep' | 'colorRain';
   label?: string;
 }
@@ -175,6 +197,16 @@ const MOVES: Record<string, MoveDef> = {
   verdict: { id: 'verdict', startup: 860, active: 160, recovery: 980, offset: 110, width: 300, depth: 160, hitstop: 120, hitstun: 460, kbX: 400, dmgMul: 1.12, launch: true, armor: true, attackClass: 'red', special: 'verdict', label: "Curator's Verdict" },
   gallery_sweep: { id: 'gallery_sweep', startup: 640, active: 80, recovery: 820, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 360, kbX: 280, dmgMul: 0.95, launch: false, armor: true, attackClass: 'yellow', special: 'gallerySweep', label: 'Gallery Sweep' },
   color_rain: { id: 'color_rain', startup: 620, active: 80, recovery: 760, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 360, kbX: 260, dmgMul: 0.8, launch: false, armor: true, attackClass: 'purple', special: 'colorRain', label: 'Color Rain' },
+
+  // -- second basics (normal class, contrasting range/speed) & Warden signatures --
+  dull_ram: { id: 'dull_ram', startup: 340, active: 90, recovery: 380, offset: 30, width: 66, depth: 58, hitstop: 55, hitstun: 300, kbX: 300, dmgMul: 0.85, attackClass: 'normal', label: 'Shoulder Ram' },
+  rusher_rip: { id: 'rusher_rip', startup: 350, active: 90, recovery: 380, offset: 38, width: 76, depth: 60, hitstop: 55, hitstun: 300, kbX: 230, dmgMul: 0.85, attackClass: 'normal', label: 'Rising Rip' },
+  spitter_whip: { id: 'spitter_whip', startup: 470, active: 110, recovery: 480, offset: 60, width: 118, depth: 60, hitstop: 55, hitstun: 320, kbX: 260, dmgMul: 0.85, attackClass: 'normal', label: 'Hose Whip' },
+  gilded_stomp: { id: 'gilded_stomp', startup: 560, active: 120, recovery: 680, offset: 0, width: 232, depth: 124, hitstop: 85, hitstun: 360, kbX: 300, dmgMul: 0.9, attackClass: 'normal', label: 'Quake Stomp' },
+  neon_crescent: { id: 'neon_crescent', startup: 420, active: 70, recovery: 420, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 320, kbX: 220, dmgMul: 0.85, launch: false, attackClass: 'normal', special: 'crescent', label: 'Crescent Cast' },
+  boss_backhand: { id: 'boss_backhand', startup: 540, active: 150, recovery: 660, offset: 0, width: 236, depth: 104, hitstop: 95, hitstun: 400, kbX: 320, dmgMul: 0.9, launch: true, armor: true, attackClass: 'normal', label: 'Backhand Roller' },
+  warden_toll: { id: 'warden_toll', startup: 700, active: 130, recovery: 820, offset: 0, width: 250, depth: 124, hitstop: 105, hitstun: 420, kbX: 300, dmgMul: 1.1, launch: true, armor: true, attackClass: 'yellow', label: 'Iron Toll' },
+  spark_flurry: { id: 'spark_flurry', startup: 420, active: 200, recovery: 520, offset: 34, width: 116, depth: 74, moveSpeed: 720, hitstop: 95, hitstun: 440, kbX: 380, dmgMul: 1.15, launch: true, armor: true, attackClass: 'red', label: 'Spark Flurry' },
 };
 
 const MOVE_ORDER = ['jab', 'cross', 'finisher'] as const;
@@ -213,6 +245,12 @@ export const ENEMY_POISE: Partial<Record<EnemyKind, PoiseConfig>> = {
   curator: { max: 140, breakMs: 1100, fortifyMs: 3500, regenDelayMs: 2000, regenPerS: 30 },
 };
 
+/** Poise for the two Warden champions (overrides the base kind's poise config). */
+export const WARDEN_POISE: Record<WardenKind, PoiseConfig> = {
+  iron: { max: 100, breakMs: 900, fortifyMs: 1800, regenDelayMs: 1500, regenPerS: 25 },
+  sparks: { max: 65, breakMs: 700, fortifyMs: 1400, regenDelayMs: 1500, regenPerS: 20 },
+};
+
 /** Poise damage dealt by each player damage source. */
 export const POISE_DAMAGE: Partial<Record<DamageSource, number>> = {
   jab: 4, cross: 5, finisher: 12, divekick: 10, streak: 8,
@@ -232,10 +270,17 @@ const ENEMY_ATTACK_STAGGER: Record<string, number> = {
   boss_sweep: 32,
   boss_charge: 38,
   verdict: 50,
+  dull_ram: 18,
+  rusher_rip: 18,
+  spitter_whip: 20,
+  gilded_stomp: 36,
+  boss_backhand: 36,
+  warden_toll: 40,
+  spark_flurry: 30,
 };
 
-const BOSS_PHASE1_PATTERN = ['verdict', 'boss_sweep', 'boss_charge', 'boss_sweep'];
-const BOSS_PHASE2_PATTERN = ['color_rain', 'gallery_sweep', 'verdict', 'boss_charge', 'boss_sweep', 'gallery_sweep'];
+const BOSS_PHASE1_PATTERN = ['verdict', 'boss_sweep', 'boss_backhand', 'boss_charge', 'boss_sweep'];
+const BOSS_PHASE2_PATTERN = ['color_rain', 'gallery_sweep', 'verdict', 'boss_backhand', 'boss_charge', 'boss_sweep', 'gallery_sweep'];
 
 /** Cooldown between enemy signature specials (normal attacks remain the default pressure). */
 const SPECIAL_COOLDOWN_MS: Record<EnemyKind, number> = {
@@ -301,6 +346,8 @@ export interface FighterAI {
   orbitPhase: number;
   /** Cooldown before the next signature special. */
   specialCooldownMs: number;
+  /** Warden champions cycle through their own attack pattern instead of the token AI. */
+  wardenStep?: number;
   entryOrder?: number;
   hitWall?: boolean;
   boss?: {
@@ -365,6 +412,10 @@ export interface Fighter {
   chromaValue: number;
   elite: boolean;
   isBoss: boolean;
+  /** Warden champion variant ('iron' = Gilded-based, 'sparks' = Neon Rusher-based); null for normal enemies. */
+  warden: WardenKind | null;
+  /** Endless Ascendant Curator variant flag (Endless pass). */
+  ascendant: boolean;
   /** Stagger armour for strong enemies (0 for regular goons and the player). */
   poise: number;
   poiseMax: number;
@@ -398,7 +449,7 @@ export interface TimedBlast {
   elapsedMs: number;
   damage: number;
   source: 'player' | 'enemy';
-  kind: 'puddle' | 'glob' | 'rain' | 'bomb' | 'geyser' | 'cross' | 'gallery' | 'colorRain';
+  kind: 'puddle' | 'glob' | 'rain' | 'bomb' | 'geyser' | 'cross' | 'gallery' | 'colorRain' | 'crescent';
   attackClass?: AttackClass;
   fromX?: number;
   fromY?: number;
@@ -462,6 +513,7 @@ export interface CombatDebugSnapshot {
     facing: number; attack: string | null; attackT: number; attackClass: AttackClass | null;
     token: boolean; dead: boolean; armor: boolean;
     markedMs: number; stainStacks: number; elite: boolean; isBoss: boolean; invulnMs: number;
+    warden: WardenKind | null; ascendant: boolean;
     poise: number; poiseMax: number; poiseFortifyMs: number;
     deathMs: number; deathDurationMs: number; deathDir: number;
     entrySide: 'left' | 'right' | null; entryWarnMs: number; entryWarnTotalMs: number;
@@ -505,6 +557,10 @@ export class CombatSim {
 
   waves: EnemyType[][];
   waveIndex = 0;
+  /** Warden champion guarding this encounter (set for nodeType 'warden'); null otherwise. */
+  wardenKind: WardenKind | null = null;
+  /** Endless Ascendant Curator variant (Endless pass; false in the story run). */
+  ascendantEncounter = false;
   waveDelayMs = -1;
   private waveQueued = false;
   private rawChroma = 0;
@@ -571,6 +627,8 @@ export class CombatSim {
     this.totalWaves = this.waves.length;
     this.rng = new Rng(init.seed);
     this.secondWindUsed = !!init.loadout.secondWindUsed;
+    this.wardenKind = init.warden ?? null;
+    this.ascendantEncounter = !!init.ascendant;
 
     this.maxDashCharges = 1;
     this.dashCharges = 1;
@@ -587,6 +645,16 @@ export class CombatSim {
     return this.loadout.tags[id] ?? 0;
   }
 
+  /** True when a Shrine curse is afflicting this run. */
+  hasCurse(id: CurseId): boolean {
+    return this.loadout.curses?.includes(id) ?? false;
+  }
+
+  /** True when a Forge gauntlet temper has been bought for this run. */
+  hasTemper(id: TemperId): boolean {
+    return this.loadout.tempers?.includes(id) ?? false;
+  }
+
   get maxHp(): number {
     return this.loadout.maxHp;
   }
@@ -601,7 +669,7 @@ export class CombatSim {
       flashMs: 0, invulnMs: 0, rollIFramesMs: 0, dead: false, deathMs: 0, deathDurationMs: 0, deathDir: 1,
       airJumpsLeft: 1, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
-      armor: false, shield: 0, shieldMs: 0, chromaValue: 0, elite: false, isBoss: false,
+      armor: false, shield: 0, shieldMs: 0, chromaValue: 0, elite: false, isBoss: false, warden: null, ascendant: false,
       poise: 0, poiseMax: 0, poiseFortifyMs: 0, poiseRegenDelayMs: 0,
       ai: { token: false, cooldownMs: 0, attackId: null, orbitDir: 1, orbitPhase: 0, specialCooldownMs: 0 },
     };
@@ -617,7 +685,8 @@ export class CombatSim {
   }
 
   private meleeStyleMul(): number {
-    return 1;
+    // Forge temper: Whet Ink raises gauntlet/melee strike damage by 12% for the run.
+    return this.hasTemper('whet_ink') ? 1.12 : 1;
   }
 
   getJabDamage(): number {
@@ -649,7 +718,7 @@ export class CombatSim {
   }
 
   getRisingDamage(): number {
-    return 16 * this.outMul();
+    return 16 * this.meleeStyleMul() * this.outMul();
   }
 
   getSlamDamage(): number {
@@ -679,7 +748,8 @@ export class CombatSim {
   }
 
   private inkGainMul(): number {
-    return (1 + 0.25 * (this.styleIs('ink') ? 1 : 0)) * (1 + 0.2 * this.t('quick_dry')) * (1 + 0.15 * this.t('overflow'));
+    const base = (1 + 0.25 * (this.styleIs('ink') ? 1 : 0)) * (1 + 0.2 * this.t('quick_dry')) * (1 + 0.15 * this.t('overflow'));
+    return base * (this.hasCurse('empty_vessel') ? 0.8 : 1);
   }
 
   private roomStartInk(): number {
@@ -692,7 +762,7 @@ export class CombatSim {
   }
 
   getCritDamage(): number {
-    return 24 * this.outMul();
+    return 24 * this.meleeStyleMul() * this.outMul();
   }
 
   private guardLocked(): boolean {
@@ -715,7 +785,8 @@ export class CombatSim {
   rollCooldownMs(): number {
     if (this.t('double_step') > 0) return 0;
     const stackMul = Math.max(0.4, 1 - 0.2 * this.t('slick_steps'));
-    return Math.round(ROLL_COOLDOWN_MS * (this.styleIs('flow') ? 0.75 : 1) * stackMul);
+    const curseMul = this.hasCurse('leaden_arms') ? 1.2 : 1;
+    return Math.round(ROLL_COOLDOWN_MS * (this.styleIs('flow') ? 0.75 : 1) * stackMul * curseMul);
   }
 
   private rollIFrames(): number {
@@ -904,7 +975,7 @@ export class CombatSim {
       } else if (e.poise > 0 && e.poise < e.poiseMax) {
         if (e.poiseRegenDelayMs > 0) e.poiseRegenDelayMs = Math.max(0, e.poiseRegenDelayMs - dt);
         else {
-          const cfg = ENEMY_POISE[e.kind as EnemyKind];
+          const cfg = this.poiseCfgOf(e);
           if (cfg) e.poise = Math.min(e.poiseMax, e.poise + cfg.regenPerS * (dt / 1000));
         }
       }
@@ -1387,7 +1458,8 @@ export class CombatSim {
     if (p.state !== 'guard') {
       // Only a fresh Defend press opens the Perfect Parry window. Holding Defend while landing,
       // recovering, or already guarding starts/keeps guard but never arms a parry.
-      this.guardFreshMs = this.defendEdge ? PARRY_WINDOW_MS : 0;
+      // Forge temper: Deep Breath widens the fresh-guard Perfect Parry window by 30 ms.
+    this.guardFreshMs = this.defendEdge ? PARRY_WINDOW_MS + (this.hasTemper('deep_breath') ? 30 : 0) : 0;
       this.emit({ type: 'guardStart', x: p.x, y: p.y });
     }
     p.state = 'guard';
@@ -1472,7 +1544,7 @@ export class CombatSim {
       // Parry chips a little poise on strong enemies but never breaks it by itself.
       if (attacker.poiseMax > 0 && attacker.poiseFortifyMs <= 0 && attacker.poise > 1) {
         attacker.poise = Math.max(1, attacker.poise - 6);
-        attacker.poiseRegenDelayMs = ENEMY_POISE[attacker.kind as EnemyKind]?.regenDelayMs ?? 1500;
+        attacker.poiseRegenDelayMs = this.poiseCfgOf(attacker)?.regenDelayMs ?? 1500;
       }
     }
   }
@@ -1889,7 +1961,8 @@ export class CombatSim {
 
   private executeCritSweep(a: AttackRuntime): void {
     const p = this.player;
-    const radius = CRIT_RADIUS;
+    // Forge temper: Wide Arc grows the Crit Sweep radius by 15%.
+    const radius = Math.round(CRIT_RADIUS * (this.hasTemper('wide_arc') ? 1.15 : 1));
     const dmg = this.getCritDamage();
     let hits = 0;
     this.emit({ type: 'crit', x: p.x, y: p.y, radius, dir: p.facing });
@@ -2157,7 +2230,7 @@ export class CombatSim {
     }
 
     // ── Strong-enemy poise: absorb hits until poise breaks, then fortify after recovery ──
-    const poiseCfg = ENEMY_POISE[target.kind as EnemyKind];
+    const poiseCfg = this.poiseCfgOf(target);
     let poiseBroke = false;
     if (poiseCfg && target.poiseMax > 0) {
       target.poiseRegenDelayMs = poiseCfg.regenDelayMs;
@@ -2237,17 +2310,20 @@ export class CombatSim {
     }
 
     const dirIn: 1 | -1 = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
-    const parryable = cls === 'normal' || cls === 'purple';
+    // RED Guard-Breakers can be answered by a Perfect Parry (but never by holding block). YELLOW cannot be parried.
+    const parryable = cls === 'normal' || cls === 'purple' || cls === 'red';
+    const blockable = cls === 'normal' || cls === 'purple';
+    const incomingMul = this.hasCurse('blood_price') ? 1.2 : 1;
 
     if (p.state === 'guard') {
-      if (parryable) {
-        // Perfect Parry: a hit inside the fresh-guard window is negated and opens the crit window.
-        if (this.guardFreshMs > 0) {
-          this.resolveParry(rawDamage, attacker, dirIn, opts.hitstop);
-          return true;
-        }
+      // Perfect Parry: a hit inside the fresh-guard window is negated and opens the crit window.
+      if (parryable && this.guardFreshMs > 0) {
+        this.resolveParry(rawDamage, attacker, dirIn, opts.hitstop);
+        return true;
+      }
+      if (blockable) {
         // Block: holding Defend absorbs most of a hit as chip damage, no launch; blocked hits fill stagger.
-        let chip = rawDamage * 0.2;
+        let chip = rawDamage * 0.2 * incomingMul;
         const tough = this.t('tough_hide');
         if (tough > 0) chip *= Math.max(0.5, 1 - 0.1 * tough);
         chip = Math.max(1, Math.round(chip));
@@ -2277,7 +2353,7 @@ export class CombatSim {
         if (broke) this.breakGuard(dirIn);
         return true;
       }
-      // RED Guard-Breaker / YELLOW Low: guard is bypassed and knocked away. Fall through to
+      // RED beyond the parry window (or YELLOW Low): guard is bypassed and knocked away. Fall through to
       // Guard Badge (a true one-hit shield) and then normal damage if no badge is active.
       p.state = 'idle';
       p.stateMs = 0;
@@ -2306,7 +2382,7 @@ export class CombatSim {
       return true;
     }
 
-    let dmg = rawDamage;
+    let dmg = rawDamage * incomingMul;
     const tough = this.t('tough_hide');
     if (tough > 0) dmg *= Math.max(0.5, 1 - 0.1 * tough);
     dmg = Math.max(1, Math.round(dmg));
@@ -2475,21 +2551,32 @@ export class CombatSim {
    * Create an enemy staged in a side lane. `targetX/targetY` is where it stops after running in;
    * the actual spawn position is off-screen on `side`, with `warnMs` of edge warning first.
    */
+  private poiseCfgOf(e: Fighter): PoiseConfig | undefined {
+    return e.warden ? WARDEN_POISE[e.warden] : ENEMY_POISE[e.kind as EnemyKind];
+  }
+
   private makeEnemy(kind: EnemyKind, targetX: number, targetY: number, opts: {
     isAdd?: boolean; side?: 'left' | 'right'; warnMs?: number; spawnMs?: number; entryOrder?: number;
+    warden?: WardenKind;
   } = {}): Fighter {
     const base = ENEMY_BASE[kind];
     const asc = this.loadout.ascension;
     const hpMul = 1 + 0.12 * asc;
     const dmgMul = 1 + 0.08 * asc;
-    const hp = Math.max(1, Math.round(base.hp * this.districtHpMul(this.encounterDistrict) * hpMul));
-    const dmg = base.dmg * this.districtDmgMul(this.encounterDistrict) * dmgMul;
+    const warden = opts.warden ?? null;
+    const wStats = warden ? WARDEN_STATS[warden] : null;
     const isBoss = kind === 'curator';
+    const ascendant = isBoss && this.ascendantEncounter;
+    // Shrine curse: Hunted makes Wardens and elites tougher.
+    const huntedMul = this.hasCurse('hunted') && (warden !== null || !!base.elite) ? 1.15 : 1;
+    const hp = Math.max(1, Math.round(base.hp * this.districtHpMul(this.encounterDistrict) * hpMul * (wStats?.hpMul ?? 1) * huntedMul));
+    const dmg = base.dmg * this.districtDmgMul(this.encounterDistrict) * dmgMul * (wStats?.dmgMul ?? 1);
+    const poiseCfg = warden ? WARDEN_POISE[warden] : ENEMY_POISE[kind];
     const order = opts.entryOrder ?? 0;
     const side: 'left' | 'right' = opts.side ?? (order % 2 === 0 ? 'left' : 'right');
     const tx = Math.max(ARENA_MIN_X + 60, Math.min(ARENA_MAX_X - 60, targetX));
     const ty = Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 12, targetY));
-    const warn = opts.warnMs ?? opts.spawnMs ?? (isBoss ? 900 : ENTRY_WARNING_MS + order * ENTRY_STAGGER_MS);
+    const warn = opts.warnMs ?? opts.spawnMs ?? (isBoss ? 900 : warden ? 900 : ENTRY_WARNING_MS + order * ENTRY_STAGGER_MS);
     const entry: EntryInfo = {
       side, laneY: ty, targetX: tx, targetY: ty,
       warnMs: warn, warnTotalMs: warn, entering: false, done: false,
@@ -2498,13 +2585,14 @@ export class CombatSim {
     const offX = side === 'left' ? -ENTRY_OFFSCREEN_X : VIEW_W + ENTRY_OFFSCREEN_X;
     const ai: FighterAI = {
       token: false,
-      cooldownMs: isBoss ? 999999 : ENTRY_OPENING_COOLDOWN[kind],
+      cooldownMs: isBoss ? 999999 : warden ? 760 : ENTRY_OPENING_COOLDOWN[kind],
       attackId: null,
       orbitDir: this.rng.chance(0.5) ? 1 : -1,
       orbitPhase: this.rng.next() * Math.PI * 2,
-      specialCooldownMs: kind === 'curator' ? 0 : 1500 + (order % 2) * 500,
+      specialCooldownMs: kind === 'curator' || warden ? 0 : 1500 + (order % 2) * 500,
       entryOrder: order,
     };
+    if (warden) ai.wardenStep = 0;
     if (isBoss) {
       ai.orbitDir = 1;
       ai.orbitPhase = 0;
@@ -2526,10 +2614,10 @@ export class CombatSim {
       entry,
       airJumpsLeft: 0, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
-      armor: isBoss, shield: 0, shieldMs: 0, chromaValue: base.chroma,
-      elite: !!base.elite, isBoss,
-      poise: ENEMY_POISE[kind]?.max ?? 0, poiseMax: ENEMY_POISE[kind]?.max ?? 0,
-      poiseFortifyMs: 0, poiseRegenDelayMs: ENEMY_POISE[kind]?.regenDelayMs ?? 0,
+      armor: isBoss || warden !== null, shield: 0, shieldMs: 0, chromaValue: base.chroma,
+      elite: !!base.elite || warden !== null, isBoss, warden, ascendant,
+      poise: poiseCfg?.max ?? 0, poiseMax: poiseCfg?.max ?? 0,
+      poiseFortifyMs: 0, poiseRegenDelayMs: poiseCfg?.regenDelayMs ?? 0,
       ai,
     };
     this.enemies.push(f);
@@ -2546,6 +2634,12 @@ export class CombatSim {
       if (kind === 'curator') {
         const side: 'left' | 'right' = this.player.x < 640 ? 'right' : 'left';
         this.makeEnemy('curator', side === 'right' ? 930 : 350, 590, { side, warnMs: 900, entryOrder: 0 });
+        continue;
+      }
+      // Warden chamber: the champion enters from a side lane as a single glowing presence.
+      if (this.nodeType === 'warden' && this.wardenKind && order === 0 && (kind === 'gilded' || kind === 'neon_rusher')) {
+        const side: 'left' | 'right' = this.player.x < 640 ? 'right' : 'left';
+        this.makeEnemy(kind, side === 'right' ? 980 : 300, 590, { side, warnMs: 900, entryOrder: 0, warden: this.wardenKind });
         continue;
       }
       const side: 'left' | 'right' = (order + index) % 2 === 0 ? 'left' : 'right';
@@ -2623,7 +2717,7 @@ export class CombatSim {
             if (e.poiseMax > 0) {
               // Was this a poise break (not a parry recoil)? Refill and fortify.
               if (e.poise <= 0) this.restorePoiseAfterBreak(e);
-              else e.poiseRegenDelayMs = ENEMY_POISE[e.kind as EnemyKind]?.regenDelayMs ?? 1500;
+              else e.poiseRegenDelayMs = this.poiseCfgOf(e)?.regenDelayMs ?? 1500;
             }
           }
           break;
@@ -2746,6 +2840,12 @@ export class CombatSim {
 
     const kind = e.kind;
 
+    // Warden champions (Warden of Iron / Warden of Sparks) use a dedicated pattern AI.
+    if (e.warden) {
+      this.updateWardenAI(e, dt);
+      return;
+    }
+
     if (kind === 'spitter') {
       // Maintain range, lob globs with a token.
       const preferredMin = 300;
@@ -2753,6 +2853,11 @@ export class CombatSim {
       const orbitY = Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 18, p.y + Math.sin(e.ai.orbitPhase) * 58));
       e.ai.orbitPhase += 0.9 * dt / 1000;
       if (e.ai.token && e.ai.cooldownMs <= 0) {
+        // Close-range defence: lash with the hose when Rin hugs the Spitter.
+        if (adx <= 120 && ady <= 26) {
+          this.startEnemyAttack(e, 'spitter_whip');
+          return;
+        }
         // Start throw once roughly in a reasonable range or after a short approach
         if (adx > 150 && adx < 620) {
           if (e.ai.specialCooldownMs <= 0) {
@@ -2788,6 +2893,17 @@ export class CombatSim {
           this.startEnemyAttack(e, kind === 'gilded' ? 'fault_line' : 'can_crusher');
           return;
         }
+        if (kind === 'gilded') {
+          // Quake Stomp is a radial answer to hugging; Piston Slam is the longer reach punch.
+          if (adx <= 104 && ady <= 28 && (adx > 78 || this.rng.chance(0.4))) {
+            this.startEnemyAttack(e, 'gilded_stomp');
+            return;
+          }
+        } else if (adx <= 56 && ady <= 20 && this.rng.chance(0.6)) {
+          // Shoulder Ram: quick close barge when Rin stands right on top of the Dull.
+          this.startEnemyAttack(e, 'dull_ram');
+          return;
+        }
         if (adx <= range && ady <= depthTol) {
           this.startEnemyAttack(e, kind === 'gilded' ? 'gilded_slam' : 'dull_swing');
           return;
@@ -2804,6 +2920,16 @@ export class CombatSim {
         if (kind === 'neon_rusher' && e.ai.specialCooldownMs <= 0 && adx > 110 && adx < 440 && ady < 56) {
           e.facing = dx >= 0 ? 1 : -1;
           this.startEnemyAttack(e, 'neon_cross');
+          return;
+        }
+        // Close-range cleaver riposte for Rusher; mid-range crescent slash-wave for Neon Rusher.
+        if (kind === 'rusher' && adx <= 56 && ady <= 18 && this.rng.chance(0.6)) {
+          this.startEnemyAttack(e, 'rusher_rip');
+          return;
+        }
+        if (kind === 'neon_rusher' && adx >= 80 && adx <= 290 && ady <= 24 && this.rng.chance(0.5)) {
+          e.facing = dx >= 0 ? 1 : -1;
+          this.startEnemyAttack(e, 'neon_crescent');
           return;
         }
         if (ady > 16) {
@@ -2913,6 +3039,17 @@ export class CombatSim {
         });
       }
       this.emit({ type: 'bossRain', x: e.x, y: e.y });
+    } else if (moveId === 'neon_crescent') {
+      // Normal-class slash-wave projectile: a fast crescent blast lands a short step ahead of the duelist.
+      const dir = e.facing;
+      const bx = clampX(e.x + dir * 150);
+      const by = clampY(e.y);
+      a.targetX = bx; a.targetY = by;
+      this.blasts.push({
+        id: this.nextEffectId++, x: bx, y: by, radius: 56, delayMs: def.startup,
+        elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'crescent', attackClass: 'normal',
+        exploded: false, launch: false,
+      });
     } else if (moveId === 'gallery_sweep') {
       // YELLOW jump-only floor wave: a row of low paint waves rolling down Rin's lane.
       const dir = e.facing;
@@ -3026,7 +3163,7 @@ export class CombatSim {
   /** Called whenever a broken strong enemy finishes its stagger/knockdown and is ready to act again. */
   private restorePoiseAfterBreak(e: Fighter): void {
     if (e.poiseMax <= 0 || e.poise > 0) return;
-    const cfg = ENEMY_POISE[e.kind as EnemyKind];
+    const cfg = this.poiseCfgOf(e);
     if (!cfg) return;
     e.poise = e.poiseMax;
     e.poiseFortifyMs = cfg.fortifyMs;
@@ -3043,6 +3180,75 @@ export class CombatSim {
       case 'neon_rusher': return 480;
       default: return 500;
     }
+  }
+
+  /** Warden champion AI: approach into range of the next pattern move, then execute it. */
+  private updateWardenAI(e: Fighter, dt: number): void {
+    const p = this.player;
+    const w = e.warden!;
+    const pattern = WARDEN_PATTERNS[w];
+    const step = (e.ai.wardenStep ?? 0) % pattern.length;
+    const moveId = pattern[step]!;
+    const kind = e.kind as EnemyKind;
+    const speed = ENEMY_BASE[kind].speed * 1.08;
+    const dx = p.x - e.x;
+    const dy = p.y - e.y;
+    const adx = Math.abs(dx);
+    const ady = Math.abs(dy);
+    if (dx !== 0) e.facing = dx > 0 ? 1 : -1;
+
+    // Recover between pattern moves while keeping pressure on the player.
+    if (e.ai.cooldownMs > 0) {
+      const tx = Math.max(ARENA_MIN_X + 70, Math.min(ARENA_MAX_X - 70, p.x - Math.sign(dx || 1) * 150));
+      const ddx = tx - e.x;
+      const ddy = p.y - e.y;
+      const d = Math.hypot(ddx, ddy);
+      if (d > 6) {
+        const st = Math.min(d, speed * 0.85 * (dt / 1000));
+        e.x += (ddx / d) * st;
+        e.y += (ddy / d) * st;
+        e.moving = true;
+        e.state = 'move';
+      } else {
+        e.moving = false;
+        e.state = 'idle';
+      }
+      return;
+    }
+
+    const spec: Record<string, { min: number; max: number; tol: number; offset: number }> = {
+      gilded_slam: { min: 0, max: 72, tol: 18, offset: 60 },
+      gilded_stomp: { min: 0, max: 84, tol: 22, offset: 54 },
+      fault_line: { min: 0, max: 150, tol: 24, offset: 120 },
+      warden_toll: { min: 0, max: 92, tol: 24, offset: 62 },
+      neon_dash: { min: 80, max: 260, tol: 20, offset: 180 },
+      spark_flurry: { min: 60, max: 280, tol: 20, offset: 190 },
+      neon_crescent: { min: 80, max: 300, tol: 22, offset: 150 },
+      neon_cross: { min: 110, max: 430, tol: 30, offset: 250 },
+    };
+    const s = spec[moveId] ?? { min: 0, max: 90, tol: 22, offset: 70 };
+    const ready = adx >= s.min && adx <= s.max && ady <= s.tol;
+    if (!ready) {
+      const side = dx >= 0 ? 1 : -1;
+      const tx = Math.max(ARENA_MIN_X + 70, Math.min(ARENA_MAX_X - 70, p.x - side * s.offset));
+      const ty = Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 14, p.y));
+      const ddx = tx - e.x;
+      const ddy = ty - e.y;
+      const d = Math.hypot(ddx, ddy);
+      if (d > 2) {
+        const st = Math.min(d, speed * (dt / 1000));
+        e.x += (ddx / d) * st;
+        e.y += (ddy / d) * st;
+        e.moving = true;
+        e.state = 'move';
+      } else {
+        e.moving = false;
+        e.state = 'idle';
+      }
+      return;
+    }
+    e.ai.wardenStep = (step + 1) % pattern.length;
+    this.startEnemyAttack(e, moveId);
   }
 
   private updateBossAI(e: Fighter, dt: number): void {
@@ -3078,25 +3284,18 @@ export class CombatSim {
     const moveId = boss.pattern[boss.patternIndex % boss.pattern.length]!;
     const def = MOVES[moveId]!;
 
-    if (moveId === 'boss_sweep' || moveId === 'verdict') {
-      // approach until in a useful range (Verdict is the wide RED guard-breaker slam)
-      const wantRange = moveId === 'verdict' ? 255 : 235;
+    if (moveId === 'boss_sweep' || moveId === 'verdict' || moveId === 'boss_backhand') {
+      // approach until in a useful range (Verdict is the wide RED parry exam; Backhand punishes hugging)
+      const wantRange = moveId === 'verdict' ? 255 : moveId === 'boss_backhand' ? 120 : 235;
+      // close distance until the move's useful range is actually reached (e.g. Backhand wants a hug,
+      // Sweep/Verdict want mid range); the old fixed standoff could stall outside wantRange
       if (adx > wantRange) {
-        const targetX = p.x - Math.sign(dx || 1) * 190;
-        const tx = Math.max(ARENA_MIN_X + 90, Math.min(ARENA_MAX_X - 90, targetX));
-        const ddx = tx - e.x;
-        const ddy = p.y - e.y;
-        const d = Math.hypot(ddx, ddy);
-        if (d > 4) {
-          const step = Math.min(d, 118 * (dt / 1000));
-          e.x += (ddx / d) * step;
-          e.y += (ddy / d) * step;
-          e.moving = true;
-          e.state = 'move';
-        } else {
-          e.moving = false;
-          e.state = 'idle';
-        }
+        const step = Math.min(adx - wantRange + 2, 118 * (dt / 1000));
+        e.x = Math.max(ARENA_MIN_X + 90, Math.min(ARENA_MAX_X - 90, e.x + Math.sign(dx || 1) * step));
+        const ddy2 = p.y - e.y;
+        if (Math.abs(ddy2) > 2) e.y += Math.sign(ddy2) * Math.min(Math.abs(ddy2), 100 * (dt / 1000));
+        e.moving = true;
+        e.state = 'move';
         return;
       }
       this.startEnemyAttack(e, moveId);
@@ -3356,7 +3555,7 @@ export class CombatSim {
               this.emit({ type: 'evade', x: p.x, y: p.y, text: 'JUMP', attackClass: cls, kind: b.kind });
             } else {
               const dir: 1 | -1 = p.x >= b.x ? 1 : -1;
-              const stagger = b.kind === 'colorRain' ? 10 : b.kind === 'gallery' ? 26 : b.kind === 'glob' ? 14 : 24;
+              const stagger = b.kind === 'colorRain' ? 10 : b.kind === 'gallery' ? 26 : b.kind === 'glob' ? 14 : b.kind === 'crescent' ? 18 : 24;
               this.hitPlayer(b.damage, null, {
                 hitstop: 70, hitstun: 340, kbX: b.launch ? 320 : 240, launch: !!b.launch, dir, noThorns: true,
                 stagger, attackClass: cls,
@@ -3514,7 +3713,7 @@ export class CombatSim {
         }
       }
     } else {
-      const bonus = this.nodeType === 'elite' ? 14 : 8;
+      const bonus = this.nodeType === 'elite' ? 14 : this.nodeType === 'warden' ? 18 : 8;
       this.onVictory(bonus);
     }
   }
@@ -3578,6 +3777,7 @@ export class CombatSim {
         token: e.ai.token,
         dead: e.dead, armor: e.armor, markedMs: Math.round(e.markedMs), stainStacks: e.stainStacks,
         elite: e.elite, isBoss: e.isBoss, invulnMs: Math.round(e.invulnMs),
+        warden: e.warden, ascendant: e.ascendant,
         poise: Math.round(e.poise * 10) / 10, poiseMax: e.poiseMax,
         poiseFortifyMs: Math.round(e.poiseFortifyMs),
         deathMs: Math.round(e.deathMs), deathDurationMs: e.deathDurationMs, deathDir: e.deathDir,

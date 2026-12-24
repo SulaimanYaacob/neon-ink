@@ -5,6 +5,7 @@ import { generateEncounter, type MapNode } from '../../src/game/map';
 import {
   startRun, choicesForRun, applyCombatOutcome, chooseReward, rerollReward,
   openShop, buyShopOffer, leaveShop, chooseRefuge, finalizeRun, type RunState,
+  makeShrineOffer, resolveShrine, makeForgeOffers, canBuyTemper, buyTemper, leaveForge,
 } from '../../src/game/run';
 import { UNLOCKS } from '../../src/game/data';
 import { defaultMeta } from '../../src/core/storage';
@@ -29,8 +30,10 @@ function playNode(run: RunState, node: MapNode): { sim: CombatSim; frames: numbe
     loadout: {
       style: run.style, tags: { ...run.tags }, ascension: run.ascension,
       hp: run.hp, maxHp: run.maxHp, ink: run.ink, secondWindUsed: !!run.flags.secondWindUsed,
+      curses: [...run.curses], tempers: [...run.tempers],
     },
     waves: enc.waves, district: node.district, nodeType: node.type,
+    warden: enc.warden,
     seed: `${run.seed}:${node.id}:${run.path.length}:${run.ascension}`,
   });
   const st = makeBotState();
@@ -43,6 +46,7 @@ function playNode(run: RunState, node: MapNode): { sim: CombatSim; frames: numbe
     if (snap.phase === 'victory' && victoryAt < 0) victoryAt = snap.timeMs;
     for (const e of snap.enemies) {
       if (e.attack && e.attackClass && e.attackClass !== 'normal' && e.attackT < 20) specials[e.attack] = (specials[e.attack] ?? 0) + 1;
+      if (e.warden) specials[`warden:${e.warden}`] = (specials[`warden:${e.warden}`] ?? 0) + 1;
     }
     const input: InputFrameLike = botInputForSnapshot(snap, st);
     sim.stepFixed(input);
@@ -77,7 +81,7 @@ function runSeed(seed: string, style: 'street' | 'flow' | 'ink' = 'street', asc 
     else if (elite) pick = elite;
     else pick = support ?? choices[0]!;
 
-    if (pick.type === 'skirmish' || pick.type === 'elite' || pick.type === 'boss') {
+    if (pick.type === 'skirmish' || pick.type === 'elite' || pick.type === 'boss' || pick.type === 'warden') {
       const { sim, specials: seen } = playNode(run, pick);
       for (const [k, v] of Object.entries(seen)) specials[k] = (specials[k] ?? 0) + v;
       const summary = sim.getOutcome();
@@ -117,6 +121,16 @@ function runSeed(seed: string, style: 'street' | 'flow' | 'ink' = 'street', asc 
       leaveShop(run, pick);
     } else if (pick.type === 'refuge') {
       chooseRefuge(run, pick, run.hp < run.maxHp * 0.65 ? 'rest' : 'meditate');
+    } else if (pick.type === 'shrine') {
+      const offer = makeShrineOffer(run, pick);
+      // The bot only accepts bargains whose curse it can stomach.
+      const accept = !!offer.tagId && offer.curse !== 'frail' && offer.curse !== 'blood_price';
+      resolveShrine(run, pick, accept);
+    } else if (pick.type === 'forge') {
+      for (const offer of makeForgeOffers(run, pick)) {
+        if (canBuyTemper(run, offer).ok && run.chroma - offer.price >= 15) buyTemper(run, offer);
+      }
+      leaveForge(run, pick);
     }
   }
   return { run, rooms, specials };

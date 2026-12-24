@@ -337,17 +337,62 @@ export const ASCENSIONS: AscensionDef[] = [
   { level: 5, name: 'Ink Pressure V', description: 'Enemies: +60% HP, +40% damage. Shops: +50% prices. Chroma: -25%. Elites bring extra backup.' },
 ];
 
-export const DISTRICT_NAMES: Record<1 | 2 | 3, string> = {
+export const DISTRICT_NAMES: Record<1 | 2 | 3 | 4, string> = {
   1: 'Lantern Market',
   2: 'Arcade Alley',
   3: 'Rooftop Marquee',
+  4: 'The Reliquary',
 };
 
-export const DISTRICT_SUBTITLES: Record<1 | 2 | 3, string> = {
+export const DISTRICT_SUBTITLES: Record<1 | 2 | 3 | 4, string> = {
   1: 'Where the night begins.',
-  2: 'Wires, rain, and bad intentions.',
-  3: 'The Curator is waiting.',
+  2: 'Bone vaults and bad intentions.',
+  3: 'Under a bleeding moon.',
+  4: 'The Curator is waiting.',
 };
 
 export const BASE_HP = 100;
 export const BASE_INK_CAP = 100;
+
+// ── Shrine curses & Forge gauntlet tempers (dark-fantasy event rooms) ────────
+
+export type CurseId = 'frail' | 'blood_price' | 'leaden_arms' | 'empty_vessel' | 'hunted';
+
+export interface CurseDef {
+  id: CurseId;
+  name: string;
+  description: string;
+  glyph: string;
+}
+
+export const CURSES: CurseDef[] = [
+  { id: 'frail', name: 'Frail', description: 'Max HP reduced by 15%.', glyph: 'FR' },
+  { id: 'blood_price', name: 'Blood Price', description: 'Damage taken from hits +20%.', glyph: 'BP' },
+  { id: 'leaden_arms', name: 'Leaden Arms', description: 'Evade Roll cooldown +20%.', glyph: 'LA' },
+  { id: 'empty_vessel', name: 'Empty Vessel', description: 'MP gain -20% (regen and hits).', glyph: 'EV' },
+  { id: 'hunted', name: 'Hunted', description: 'Wardens and elite enemies gain +15% HP.', glyph: 'HU' },
+];
+
+export const CURSE_BY_ID: Record<CurseId, CurseDef> = Object.fromEntries(CURSES.map((c) => [c.id, c])) as Record<CurseId, CurseDef>;
+
+export type TemperId = 'whet_ink' | 'deep_breath' | 'wide_arc' | 'cinder_hoard';
+
+export interface TemperDef {
+  id: TemperId;
+  name: string;
+  description: string;
+  glyph: string;
+  basePrice: number;
+}
+
+/** Gauntlet tempers sold at a Forge for Chroma. `cinder_hoard` is added with Ember Ward in the Endless pass. */
+export const TEMPERS: TemperDef[] = [
+  { id: 'whet_ink', name: 'Whet Ink', description: 'Gauntlet strikes deal +12% damage for the run.', glyph: 'WI', basePrice: 28 },
+  { id: 'deep_breath', name: 'Deep Breath', description: 'Perfect Parry window +30 ms for the run.', glyph: 'DB', basePrice: 26 },
+  { id: 'wide_arc', name: 'Wide Arc', description: 'Crit Sweep radius +15% for the run.', glyph: 'WA', basePrice: 26 },
+];
+
+export const TEMPER_BY_ID: Record<string, TemperDef> = Object.fromEntries(TEMPERS.map((t) => [t.id, t]));
+
+/** Extra Chroma granted for clearing a Warden chamber (on top of its room clear bonus). */
+export const WARDEN_BONUS_CHROMA = 10;

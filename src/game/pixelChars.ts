@@ -8,8 +8,8 @@ import type Phaser from 'phaser';
 import { PX, PixBuf, registerCanvasTexture } from './pixelCore';
 import {
   PIXEL_ANIM_FRAMES, PIXEL_W, PIXEL_H, PIXEL_GX, PIXEL_GY, PIXEL_ORIGIN_Y,
-  SPRITE_VARIANTS, baseKindOf, enforceCellBorder,
-  type CharacterArtModule, type PixelAnim, type SpriteVariant, type BaseKind,
+  SPRITE_VARIANTS, baseKindOf, enforceCellBorder, enemyVariantOf,
+  type CharacterArtModule, type PixelAnim, type SpriteVariant, type BaseKind, type PlayerVariant,
 } from './art/types';
 import { rinArt } from './art/rin';
 import { dullArt } from './art/dull';
@@ -20,7 +20,8 @@ import { neonRusherArt } from './art/neonRusher';
 import { curatorArt } from './art/curator';
 
 export * from './art/types';
-export { PIXEL_ANIM_FRAMES, PIXEL_W, PIXEL_H, PIXEL_GX, PIXEL_GY, PIXEL_ORIGIN_Y, SPRITE_VARIANTS, baseKindOf };
+export { PIXEL_ANIM_FRAMES, PIXEL_W, PIXEL_H, PIXEL_GX, PIXEL_GY, PIXEL_ORIGIN_Y, SPRITE_VARIANTS, baseKindOf, enemyVariantOf };
+export type { PlayerVariant };
 
 const MODULES: CharacterArtModule[] = [rinArt, dullArt, rusherArt, spitterArt, gildedArt, neonRusherArt, curatorArt];
 
@@ -43,11 +44,13 @@ export function headTextureKey(v: SpriteVariant, silhouette = false): string {
 
 /** Display height (stage px) used for enemy health bars, glints and lineup spacing. */
 export const PIXEL_HEIGHT: Record<BaseKind, number> = {
-  rin: 100, dull: 96, rusher: 104, spitter: 96, gilded: 108, neon_rusher: 112, curator: 138,
+  rin: 88, dull: 92, rusher: 98, spitter: 92, gilded: 108, neon_rusher: 112, curator: 140,
 };
 for (const mod of MODULES) {
   for (const [variant, h] of Object.entries(mod.heights)) {
-    if (typeof h === 'number' && variant in PIXEL_HEIGHT) PIXEL_HEIGHT[variant as BaseKind] = h;
+    if (typeof h !== 'number') continue;
+    const bk = baseKindOf(variant as SpriteVariant);
+    if (bk in PIXEL_HEIGHT) PIXEL_HEIGHT[bk] = h;
   }
 }
 
