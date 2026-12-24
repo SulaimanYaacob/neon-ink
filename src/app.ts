@@ -10,6 +10,7 @@ import {
 import { portraitDataUrl, renderCharacterFrame, type SpriteVariant } from './game/pixelChars';
 import { ITEM_DEFS, ITEM_KINDS, itemIconDataUrl, type ItemKind } from './game/pixelItems';
 import { drawItemIcon } from './game/pixelItems';
+import { TAG_ICON_SIZE, drawTagIcon, tagIconDataUrl } from './game/pixelTags';
 import {
   ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, DISTRICT_NAMES,
   RARITY_COLOR, RARITY_PRICE, STYLES, STYLE_BY_ID, TAGS, TAG_BY_ID, UNLOCKS, UNLOCK_BY_ID,
@@ -40,7 +41,9 @@ export type ScreenName = 'title' | 'settings' | 'style' | 'intro' | 'map' | 'com
 
 interface HudRefs {
   hpFill: HTMLElement; hpText: HTMLElement; inkBar: HTMLElement; inkFill: HTMLElement; inkText: HTMLElement;
+  staggerBar: HTMLElement; staggerFill: HTMLElement; staggerText: HTMLElement;
   chroma: HTMLElement; wave: HTMLElement; roomType: HTMLElement; bossWrap: HTMLElement; bossFill: HTMLElement;
+  bossPoise: HTMLElement; bossPoiseFill: HTMLElement; bossPoiseText: HTMLElement;
   bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
   itemSlot: HTMLElement; itemIcon: HTMLImageElement; itemText: HTMLElement; badge: HTMLElement;
 }
@@ -66,7 +69,7 @@ function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTa
   return `
     <button class="tag-card ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-act="${opts.action}" ${opts.dataTag} ${opts.disabled ? 'disabled' : ''}>
       <span class="tag-head">
-        <span class="tag-glyph" style="background:${ARCHETYPE_COLOR[tag.archetype]}">${tag.glyph}</span>
+        <span class="tag-glyph tag-icon"><img src="${tagIconDataUrl(tag.id, 2)}" alt=""></span>
         <span class="tag-meta">
           <span class="tag-name">${esc(tag.name)}</span>
           <span class="tag-kind"><i style="background:${RARITY_COLOR[tag.rarity]}"></i>${tag.rarity} · ${ARCHETYPE_LABEL[tag.archetype].toLowerCase()}</span>
@@ -83,7 +86,7 @@ function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTa
 function miniTagHtml(id: string, count: number): string {
   const def = TAG_BY_ID[id];
   if (!def) return '';
-  return `<span class="tag-pill" title="${esc(def.description)}"><i style="background:${ARCHETYPE_COLOR[def.archetype]}"></i>${esc(def.name)}${count > 1 ? `<b>x${count}</b>` : ''}</span>`;
+  return `<span class="tag-pill" title="${esc(def.description)}"><img class="tag-pill-icon" src="${tagIconDataUrl(id, 1)}" alt="">${esc(def.name)}${count > 1 ? `<b>x${count}</b>` : ''}</span>`;
 }
 
 export class App {
@@ -442,14 +445,16 @@ export class App {
     const L = this.actLabel('left'); const R = this.actLabel('right'); const U = this.actLabel('up'); const Dn = this.actLabel('down');
     const LR = L === R ? L : `${L}/${R}`;
     const rows: Array<{ keys: string; name: string; desc: string }> = [
-      { keys: this.kbds([A]), name: 'Attack', desc: '3-hit combo: Jab > Cross > Finisher. While running: Streak.' },
+      { keys: this.kbds([A]), name: 'Attack', desc: '3-hit combo: Jab > Cross > Finisher. Running Attack: Streak. Near an item: Pick Up.' },
       { keys: this.kbds([J]), name: 'Jump', desc: 'Press again in the air for a Double Jump. Air Attack = Dive Kick.' },
-      { keys: this.kbds([D]), name: 'Defend', desc: 'Hold to Block. Chip damage only; no launch. Release to act.' },
+      { keys: this.kbds([D]), name: 'Defend / Guard', desc: 'Hold to Block (chip only, no launch). Blocked hits fill STAGGER; at 100: GUARD BREAK, 1.2s vulnerable.' },
+      { keys: this.kbds([D, 'tap']), name: 'Perfect Parry', desc: 'Tap Defend just before a hit (0.18s window). Negates it, no stagger, and opens CRIT SWEEP.' },
+      { keys: this.kbds([A]), name: 'Crit Sweep', desc: 'After a Perfect Parry, press Attack within 0.6s: 0 MP radial crit that launches and shatters poise.' },
       { keys: this.kbds([D, '+', J]), name: 'Evade Roll', desc: '0 MP · i-frames · held direction (backstep if neutral).' },
-      { keys: this.kbds([D, '+', A]), name: 'Ink Burst', desc: '35 MP · radial knockback blast with invulnerable startup.' },
-      { keys: this.kbds([D, '+', LR, '+', A]), name: 'Chroma Wave', desc: '25 MP · piercing projectile that turns you toward that direction.' },
-      { keys: this.kbds([D, '+', U, '+', A]), name: 'Rising Ink', desc: `30 MP${' '}· leaping uppercut that launches enemies (Flow: 24 MP).` },
-      { keys: this.kbds([D, '+', Dn, '+', A]), name: 'Paint Slam', desc: '30 MP · ground AoE. Airborne Defend + Attack = dive slam.' },
+      { keys: this.kbds([D, '+', A]), name: 'Ink Burst', desc: '35 MP · radial knockback blast with invulnerable startup. No arrow held = this super.' },
+      { keys: this.kbds([D, '+', LR, '+', A]), name: 'Chroma Wave', desc: '25 MP · hold Left/Right with Defend + Attack. Pierces; turns you that way.' },
+      { keys: this.kbds([D, '+', U, '+', A]), name: 'Rising Ink', desc: `30 MP${' '}· hold Up with Defend + Attack. Leaping launcher (Flow: 24 MP).` },
+      { keys: this.kbds([D, '+', Dn, '+', A]), name: 'Paint Slam', desc: '30 MP · hold Down with Defend + Attack. Ground AoE. Airborne Defend + Attack = dive slam.' },
     ];
     let html = rows.map((r) => `
       <div class="move-row">
@@ -513,19 +518,23 @@ export class App {
           <div class="howto-grid">
             <section>
               <h3>THE RUN</h3>
-              <p>Pick a fighter, then clear six rooms and The Curator. Skirmish and Elite rooms drop one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
-              <h3>RUN &amp; JUMP</h3>
-              <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.</p>
+              <p>Pick a fighter, then clear six rooms and The Curator. Each room is one LF2-style arena: beat every wave, grab what you want, then run right through the EXIT gate. Skirmish and Elite rooms award one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
+              <h3>RUN, JUMP &amp; THE EXIT</h3>
+              <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.<br><b>Exit gate:</b> when the room is clear the LOCKED gate at the far right opens. Leftover items stay on the floor, so pick up what you need, then run into the gate.</p>
+              <h3 class="howto-sub">UTILITY ITEMS - ATTACK TO PICK UP</h3>
+              <div class="howto-items howto-items--side">${items}</div>
             </section>
             <section>
               <h3>THREE BUTTONS + DEFEND COMMANDS</h3>
-              <p>Hold <b>Defend</b> to Block (only chip damage, no launch). Press <b>Attack</b> or <b>Jump</b> while holding Defend to fire a super or roll. All bindings below update live.</p>
+              <p>Hold <b>Defend</b> to Guard. Commands never remember old directions: <b>Defend + Attack</b> with no arrow held is always <b>Ink Burst</b>; only a direction held at that moment picks Wave, Rising Ink, or Paint Slam. All bindings below update live.</p>
               <div class="move-list">${this.moveRowsHtml(false)}</div>
             </section>
           </div>
-          <h3 class="howto-sub">UTILITY ITEMS - WALK OVER THEM TO PICK UP</h3>
-          <div class="howto-items">${items}</div>
-          <p class="howto-note"><b>MP:</b> start with 50, gain +3 per clean melee hit and +20 per room clear. No passive regen. <b>Wake-up rule:</b> a knocked-down enemy (or you) is fully invulnerable from ground impact through standing up plus 0.15s; their sprite blinks with a pale-blue rim. <b>Chroma Bomb</b> sits in your item slot and replaces your next Attack with a throw.</p>
+          <div class="howto-notes">
+            <p><b>MP</b> Start at 50, regenerate 2/s while fighting, gain +3 per clean melee hit and +20 per room clear. Steady Drip and other MP-gain tags increase regeneration.</p>
+            <p><b>DEFEND</b> Blocked hits add Stagger; at 100 you suffer a Guard Break (1.2s vulnerable). A fresh Defend tap (0.18s) is a Perfect Parry - follow with Attack within 0.6s for a free Crit Sweep.</p>
+            <p><b>POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Curator) absorb hits on a poise bar; break it with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw.</p>
+          </div>
         </div>
       </div>`;
   }
@@ -542,9 +551,10 @@ export class App {
       const owned = this.meta.unlocks.includes(u.id);
       const afford = this.meta.inkMarks >= u.cost;
       const tint = u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)';
+      const linkedTag = u.kind === 'tag' ? TAGS.find((t) => t.unlockId === u.id) : undefined;
       return `
         <div class="unlock-card ${owned ? 'is-owned' : 'is-locked'}">
-          <div class="unlock-icon" style="background:${tint}; color:#0a0f1c;">${u.glyph}</div>
+          <div class="unlock-icon ${linkedTag ? 'unlock-icon--tag' : ''}" style="background:${tint}; color:#0a0f1c;">${linkedTag ? `<img src="${tagIconDataUrl(linkedTag.id, 2)}" alt="">` : u.glyph}</div>
           <div class="unlock-body">
             <div class="unlock-kind">${u.kind}</div>
             <div class="unlock-name">${esc(u.name)}</div>
@@ -873,9 +883,11 @@ export class App {
   private shopOfferHtml(run: RunState, o: ShopOffer): string {
     const check = canBuyOffer(run, o);
     let icon = '?'; let bg = 'var(--green)'; let iconColor = 'var(--ink)'; let meta = '';
+    let iconHtml = '';
     if (o.kind === 'tag' && o.tagId) {
       const def = TAG_BY_ID[o.tagId]!;
       icon = def.glyph; bg = ARCHETYPE_COLOR[def.archetype]; iconColor = 'var(--ink)';
+      iconHtml = `<img src="${tagIconDataUrl(def.id, 2)}" alt="">`;
       const cnt = tagCount(run.tags, def.id);
       meta = `${def.rarity} · ${ARCHETYPE_LABEL[def.archetype].toLowerCase()} · ${cnt > 0 ? `stack ${cnt} > ${cnt + 1}` : (def.stackable ? 'new' : 'unique')}`;
     } else if (o.kind === 'heal') {
@@ -887,7 +899,7 @@ export class App {
     }
     return `
       <div class="offer-card ${o.sold ? 'is-sold' : ''}">
-        <div class="offer-icon" style="background:${bg}; color:${iconColor}">${icon}</div>
+        <div class="offer-icon ${iconHtml ? 'offer-icon--tag' : ''}" style="background:${bg}; color:${iconColor}">${iconHtml || icon}</div>
         <div class="offer-info">
           <div class="offer-title"><span class="offer-name">${esc(o.name)}</span><span class="offer-meta">${meta}</span></div>
           <div class="offer-desc">${esc(o.description)}</div>
@@ -992,6 +1004,7 @@ export class App {
             <div class="hud-name">RIN <span class="hud-style" style="color:${style.color}">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
             <div class="bar bar-hp"><i id="hud-hp-fill"></i><span id="hud-hp-text">100 / 100</span></div>
             <div class="bar bar-mp" id="hud-ink-bar"><i id="hud-ink-fill"></i><span id="hud-ink-text">MP 50 / 100</span></div>
+            <div class="bar bar-stagger is-idle" id="hud-stagger-bar"><i id="hud-stagger-fill"></i><span id="hud-stagger-text">STAGGER 0</span></div>
             <div class="hud-utility">
               <div class="hud-item is-off" id="hud-item"><img id="hud-item-icon" alt=""><span id="hud-item-text">ITEM SLOT</span></div>
               <div class="hud-badge is-off" id="hud-badge"><img src="${itemIconDataUrl('guard_badge')}" alt=""><span>BADGE</span></div>
@@ -1001,6 +1014,7 @@ export class App {
         <div class="hud-boss is-hidden" id="hud-boss">
           <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">PHASE 1</span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
+          <div class="hud-boss-poise" id="hud-boss-poise"><span>POISE</span><div class="bar bar-poise"><i id="hud-boss-poise-fill"></i></div></div>
         </div>
         <div class="hud-run">
           <div class="hud-wave"><b id="hud-wave">WAVE 1/2</b><span id="hud-room-type">${esc(NODE_META[node.type].label.toUpperCase())}</span></div>
@@ -1013,8 +1027,10 @@ export class App {
     this.hudRefs = {
       hpFill: document.getElementById('hud-hp-fill')!, hpText: document.getElementById('hud-hp-text')!,
       inkBar: document.getElementById('hud-ink-bar')!, inkFill: document.getElementById('hud-ink-fill')!, inkText: document.getElementById('hud-ink-text')!,
+      staggerBar: document.getElementById('hud-stagger-bar')!, staggerFill: document.getElementById('hud-stagger-fill')!, staggerText: document.getElementById('hud-stagger-text')!,
       chroma: document.getElementById('hud-chroma')!, wave: document.getElementById('hud-wave')!, roomType: document.getElementById('hud-room-type')!,
       bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossPhase: document.getElementById('hud-boss-phase')!,
+      bossPoise: document.getElementById('hud-boss-poise')!, bossPoiseFill: document.getElementById('hud-boss-poise-fill')!, bossPoiseText: document.querySelector('#hud-boss-poise > span') as HTMLElement,
       comboWrap: document.getElementById('hud-combo')!, comboNum: document.getElementById('hud-combo-num')!,
       hints: document.getElementById('hud-hints')!, banner: document.getElementById('hud-banner')!,
       itemSlot: document.getElementById('hud-item')!, itemIcon: document.getElementById('hud-item-icon') as HTMLImageElement,
@@ -1025,22 +1041,37 @@ export class App {
   }
 
   private updateHudHints(): void {
-    if (!this.hudRefs) return;
-    const A = this.actLabel('attack'); const J = this.actLabel('jump'); const D = this.actLabel('defend');
-    const hints: Array<[string, string]> = [
-      [A, 'Attack'], [J, 'Jump x2'], [D, 'Defend'],
-    ];
-    const key = hints.map(([k, l]) => `${k}:${l}`).join('|') + `|${this.heldHintKey()}`;
-    if (this.hudRefs.hints.dataset.key === key) return;
-    this.hudRefs.hints.dataset.key = key;
-    const held = this.sim?.heldItem === 'chroma_bomb';
-    this.hudRefs.hints.innerHTML =
-      hints.map(([k, label]) => `<span class="hint"><kbd>${esc(k)}</kbd>${esc(label)}</span>`).join('') +
-      `<span class="hint hint--tip">${held ? `<b class="hint-alert">${esc(A)}: THROW BOMB</b>` : `${this.kbds([D, '+', A])} SUPERS · ${this.kbds([D, '+', J])} ROLL`}</span>`;
-  }
+    const refs = this.hudRefs;
+    const sim = this.sim;
+    if (!refs || !sim) return;
+    const A = this.actLabel('attack'); const J = this.actLabel('jump'); const D = this.actLabel('defend'); const R = this.actLabel('right');
+    const held = sim.heldItem === 'chroma_bomb';
+    const prompt = sim.pickupPrompt();
+    const cleared = sim.phase === 'victory';
+    const crit = !cleared && sim.parryCritMs > 0;
+    const broken = sim.player.state === 'guardBroken';
+    const nearGate = !cleared && sim.phase === 'fighting' && sim.player.x > 980;
+    const key = [A, J, D, R, cleared, held, crit, broken, nearGate, prompt ? `${prompt.id}:${prompt.usable}:${prompt.reason ?? ''}` : '-'].join('|');
+    if (refs.hints.dataset.key === key) return;
+    refs.hints.dataset.key = key;
 
-  private heldHintKey(): string {
-    return this.sim?.heldItem === 'chroma_bomb' ? 'bomb' : 'none';
+    const promptHtml = prompt
+      ? `<span class="hint ${prompt.usable ? 'hint--pickup' : 'hint--blocked'}"><kbd>${esc(A)}</kbd>${prompt.usable ? 'PICK UP' : esc(prompt.reason ?? 'CANNOT PICK UP')} - ${esc(ITEM_DEFS[prompt.kind].name.toUpperCase())}</span>`
+      : '';
+    let hintsHtml = '';
+    let tip = '';
+    if (cleared) {
+      hintsHtml = `<span class="hint hint--go"><kbd>${esc(R)}</kbd>RUN TO EXIT <b>EXIT &gt;&gt;</b></span>${promptHtml}`;
+    } else {
+      hintsHtml = `<span class="hint"><kbd>${esc(A)}</kbd>Attack</span><span class="hint"><kbd>${esc(J)}</kbd>Jump x2</span><span class="hint"><kbd>${esc(D)}</kbd>Defend</span>`;
+      if (broken) tip = `<span class="hint hint--danger"><kbd>!</kbd>GUARD BROKEN - RECOVER</span>`;
+      else if (crit) tip = `<span class="hint hint--crit"><kbd>${esc(A)}</kbd>CRIT SWEEP READY!</span>`;
+      else if (prompt) tip = promptHtml;
+      else if (held) tip = `<span class="hint hint--tip"><b class="hint-alert">${esc(A)}: THROW BOMB</b></span>`;
+      else if (nearGate) tip = `<span class="hint hint--tip"><b class="hint-alert">CLEAR THE ROOM TO OPEN THE GATE</b></span>`;
+      else tip = `<span class="hint hint--tip">${this.kbds([D, '+', A])} SUPERS · ${this.kbds([D, '+', J])} ROLL · TAP ${esc(D)} PARRY</span>`;
+    }
+    refs.hints.innerHTML = hintsHtml + tip;
   }
 
   private refreshHud(): void {
@@ -1055,6 +1086,15 @@ export class App {
     refs.inkFill.style.width = `${inkPct}%`;
     refs.inkText.textContent = `MP ${Math.floor(p.ink)} / ${MP_CAP}`;
     refs.inkBar.classList.toggle('is-full', p.ink >= 35);
+    // Guard stagger meter: visible while guarding or carrying stagger; red near the break point.
+    const guarding = p.state === 'guard';
+    const stagger = sim.guardStagger;
+    const broken = p.state === 'guardBroken';
+    refs.staggerFill.style.width = `${Math.max(0, Math.min(100, stagger))}%`;
+    refs.staggerText.textContent = broken ? 'GUARD BREAK!' : `STAGGER ${Math.round(stagger)} / 100`;
+    refs.staggerBar.classList.toggle('is-idle', !guarding && stagger <= 0.5 && !broken);
+    refs.staggerBar.classList.toggle('is-danger', stagger >= 70 || broken);
+    refs.staggerBar.classList.toggle('is-broken', broken);
     // Item slot + Guard Badge pips
     const held = sim.heldItem === 'chroma_bomb';
     if (held) {
@@ -1070,10 +1110,7 @@ export class App {
     }
     refs.badge.classList.toggle('is-on', p.shield > 0);
     refs.badge.classList.toggle('is-off', p.shield <= 0);
-    if (refs.hints.dataset.bomb !== String(held)) {
-      refs.hints.dataset.bomb = String(held);
-      this.updateHudHints();
-    }
+    this.updateHudHints();
     refs.chroma.textContent = String(this.activeRunChroma(sim));
     const total = sim.totalWaves;
     if (this.activeNode?.type === 'boss') {
@@ -1087,6 +1124,12 @@ export class App {
       refs.bossWrap.classList.remove('is-hidden');
       refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
       refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'Phase 2' : 'Phase 1';
+      const fortified = boss.poiseFortifyMs > 0;
+      const poiseRatio = fortified ? 1 : boss.poiseMax > 0 ? Math.max(0, Math.min(1, boss.poise / boss.poiseMax)) : 0;
+      refs.bossPoiseFill.style.width = `${poiseRatio * 100}%`;
+      refs.bossPoise.classList.toggle('is-fortified', fortified);
+      refs.bossPoise.classList.toggle('is-broken', !fortified && boss.poise <= 0);
+      refs.bossPoiseText.textContent = fortified ? 'POISE LOCKED' : boss.poise <= 0 ? 'POISE BROKEN' : 'POISE';
     } else {
       refs.bossWrap.classList.add('is-hidden');
     }
@@ -1135,7 +1178,8 @@ export class App {
         case 'hit': {
           const k = ev.kind;
           if (k === 'zone' || k === 'stain' || k === 'thorns') break;
-          if (k === 'finisher' || (ev.heavy && (ev.amount ?? 0) >= 12)) this.sound.play('hit_finisher');
+          if (k === 'crit') this.sound.play('crit');
+          else if (k === 'finisher' || (ev.heavy && (ev.amount ?? 0) >= 12)) this.sound.play('hit_finisher');
           else if (ev.heavy) this.sound.play('hit_heavy');
           else this.sound.play('hit_light');
           if (ev.heavy) this.input.rumble(0.25, 0.18, 55);
@@ -1144,6 +1188,7 @@ export class App {
         case 'playerHit': this.sound.play('player_hit'); this.input.rumble(0.55, 0.35, 110); break;
         case 'ko': if (ev.kind === 'curator') { /* bossDown handles */ } else this.sound.play('ko'); this.input.rumble(0.3, 0.2, 60); break;
         case 'swing': this.sound.play(ev.move === 'finisher' || ev.move === 'cross' || ev.move === 'rising_ink' ? 'swing_heavy' : 'swing'); break;
+        case 'enemySwing': this.sound.play(ev.kind === 'curator' || ev.kind === 'gilded' ? 'swing_heavy' : 'swing'); break;
         case 'dash':
         case 'roll': this.sound.play('dash'); break;
         case 'runStart': this.sound.play('dash'); break;
@@ -1151,6 +1196,15 @@ export class App {
         case 'doubleJump': this.sound.play('jump'); break;
         case 'guardStart': this.sound.play('ui_click'); break;
         case 'guardHit': this.sound.play('block'); this.input.rumble(0.25, 0.15, 40); break;
+        case 'parry': this.sound.play('parry'); this.input.rumble(0.4, 0.2, 60); break;
+        case 'critStart': this.sound.play('select'); break;
+        case 'guardBreak': this.sound.play('guard_break'); this.input.rumble(0.7, 0.4, 150); break;
+        case 'guardRecover': this.sound.play('ui_back'); break;
+        case 'poiseBreak': this.sound.play('poise_break'); this.input.rumble(0.5, 0.3, 90); break;
+        case 'poiseHit': break;
+        case 'poiseRestore': break;
+        case 'exitOpen': this.sound.play('exit_open'); break;
+        case 'stageExit': this.sound.play('select'); break;
         case 'specialStart': break;
         case 'slam': this.sound.play('shockwave'); this.input.rumble(0.6, 0.4, 90); break;
         case 'throw': this.sound.play('swing_heavy'); break;
@@ -1199,7 +1253,7 @@ export class App {
         case 'roomClear': {
           this.sound.play('room_clear');
           const boss = this.activeNode?.type === 'boss';
-          this.showBanner(boss ? 'CURATOR DOWN' : 'ROOM CLEAR', '', 'clear');
+          this.showBanner(boss ? 'CURATOR DOWN' : 'STAGE CLEAR', 'RUN RIGHT TO THE EXIT >>', 'clear');
           this.sound.play('unlock');
           break;
         }
@@ -1208,12 +1262,22 @@ export class App {
     }
   }
 
+  /** Short pixel-block wipe used when crossing the exit gate. Purely visual; never blocks input. */
+  private playStageWipe(): void {
+    const el = document.getElementById('stage-wipe');
+    if (!el) return;
+    el.classList.remove('is-wipe');
+    void el.offsetWidth;
+    el.classList.add('is-wipe');
+  }
+
   private finishCombat(): void {
     const sim = this.sim;
     const node = this.activeNode;
     const run = this.run;
     if (!sim || !node || !run) return;
     const summary = sim.getOutcome();
+    if (summary.victory) this.playStageWipe();
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     const prevWins = this.meta.wins;
@@ -2207,6 +2271,14 @@ export class App {
       autoWinCombat: () => app.debugAutoWinCombat(),
       /** Stage a utility pickup in the active combat (for mechanics tests / icon QA). */
       spawnPickup: (kind: ItemKind, x?: number, y?: number) => app.debugSpawnPickup(kind, x, y),
+      /** QA helper: defeat every enemy in the current room (all waves) without leaving combat, to test the exit flow. */
+      clearRoom: () => app.debugClearRoom(),
+      /** QA helper: have a living enemy's attack land on Rin (for staging guard break / parry visuals). */
+      enemyStrike: (amount = 18, opts: { stagger?: number; launch?: boolean; dir?: 1 | -1 } = {}) => app.debugEnemyStrike(amount, opts),
+      /** QA helper: spawn a specific enemy near Rin (e.g. 'gilded') to stage poise/break visuals. */
+      spawnEnemy: (kind = 'gilded') => app.debugSpawnEnemy(kind),
+      /** QA helper: apply a hit (and poise damage) to the first living enemy via the real damage pipeline. */
+      strikeEnemy: (damage = 14, poiseDamage = 12, source = 'finisher') => app.debugStrikeEnemy(damage, poiseDamage, source),
       /** QA helper: make living enemies hold off so movement/animation states can be captured cleanly. */
       calmEnemies: (ms = 60000) => {
         if (!app.sim) return false;
@@ -2215,8 +2287,59 @@ export class App {
       },
       /** Dev-only item icon contact sheet (world/HUD sizes, grayscale and 8x zoom). */
       showItemSheet: () => app.debugShowItemSheet(),
+      /** Dev-only Ink Tag pictogram contact sheet (25 seals at 3x colour/silhouette/grayscale, 2x card, 1x chip). */
+      showTagSheet: () => app.debugShowTagSheet(),
       getSavedRun: () => loadSavedRun(),
     };
+  }
+
+  private debugClearRoom(): boolean {
+    const sim = this.sim;
+    if (!sim || this.screen !== 'combat' || sim.phase !== 'fighting') return sim?.phase === 'victory';
+    for (let round = 0; round < 5 && sim.phase === 'fighting'; round++) {
+      // Use the sim's own kill path so drops/KO/chroma are real, without giant 99999 damage floaters.
+      for (const e of [...sim.enemies]) {
+        if (!e.dead) (sim as any).killEnemy(e);
+      }
+      for (let i = 0; i < 100 && sim.phase === 'fighting'; i++) sim.stepFixed(emptyFrame());
+    }
+    this.afterCombatAdvance(sim);
+    return (sim.phase as string) === 'victory';
+  }
+
+  private debugEnemyStrike(amount: number, opts: { stagger?: number; launch?: boolean; dir?: 1 | -1 } = {}): boolean {
+    const sim = this.sim;
+    if (!sim || sim.phase !== 'fighting') return false;
+    const e = sim.enemies.find((x) => !x.dead && x.state !== 'spawn');
+    if (!e) return false;
+    e.ai.cooldownMs = Math.max(e.ai.cooldownMs, 2000);
+    const dir = opts.dir ?? (e.x <= sim.player.x ? 1 : -1);
+    return (sim as any).hitPlayer(amount, e, {
+      dir, stagger: opts.stagger ?? 20, launch: !!opts.launch, hitstop: 70, hitstun: 360, kbX: 220,
+    }) as boolean;
+  }
+
+  private debugSpawnEnemy(kind: string): boolean {
+    const sim = this.sim;
+    if (!sim || sim.phase !== 'fighting') return false;
+    const dist = kind === 'curator' ? 190 : 130;
+    const x = Math.max(90, Math.min(1090, sim.player.x + dist));
+    (sim as any).makeEnemy(kind, x, sim.player.y, { spawnMs: 180 });
+    return true;
+  }
+
+  private debugStrikeEnemy(damage: number, poiseDamage: number, source: string): number {
+    const sim = this.sim;
+    if (!sim || sim.phase !== 'fighting') return 0;
+    const candidates = sim.enemies.filter((x) => !x.dead && x.state !== 'spawn' && x.state !== 'down' && x.state !== 'getup');
+    // Prefer strong enemies so staged poise-break QA hits the Gilded / boss instead of a nearby goon.
+    const e = candidates.find((x) => x.poiseMax > 0) ?? candidates[0];
+    if (!e) return 0;
+    e.ai.cooldownMs = Math.max(e.ai.cooldownMs, 2000);
+    return (sim as any).hitEnemy(e, damage, {
+      sourceKind: source === 'crit' ? 'crit' : source === 'burst' ? 'burst' : 'finisher',
+      dir: 1, hitstop: 70, hitstun: 360, kbX: 200, launch: false, poiseDamage,
+    }) as number;
   }
 
   private debugSpawnPickup(kind: ItemKind, x?: number, y?: number): boolean {
@@ -2246,6 +2369,35 @@ export class App {
         <div class="pixel-sheet-head"><h2>ITEM ICONS</h2><span>silhouette-first · distinct outer shape · value contrast beyond hue</span></div>
         ${cards}
         <div class="pixel-sheet-cols"><span>8x COLOUR</span><span>8x SILHOUETTE</span><span>8x GRAYSCALE</span><span>32 px HUD</span></div>
+      </div>`;
+  }
+
+  private debugShowTagSheet(): void {
+    this.paused = true;
+    const cards = TAGS.map((t) => {
+      const buf = drawTagIcon(t.id);
+      const big = buf.toCanvas(3).toDataURL('image/png');
+      return `
+        <div class="tag-sheet-card" data-rarity="${t.rarity}">
+          <div class="tag-sheet-art">
+            <img class="tag-sheet-big" src="${big}" alt="">
+            <div class="px-sil"><img src="${big}" alt=""></div>
+            <div class="px-gray"><img src="${big}" alt=""></div>
+          </div>
+          <div class="tag-sheet-meta">
+            <img class="tag-sheet-card-icon" src="${tagIconDataUrl(t.id, 2)}" alt="">
+            <img class="tag-sheet-chip-icon" src="${tagIconDataUrl(t.id, 1)}" alt="">
+            <b>${esc(t.name)}</b>
+            <small>${esc(ARCHETYPE_LABEL[t.archetype])} · ${esc(t.rarity)} · ${TAG_ICON_SIZE}x${TAG_ICON_SIZE}</small>
+            <span>${esc(t.description)}</span>
+          </div>
+        </div>`;
+    }).join('');
+    this.uiRoot.innerHTML = `
+      <div class="pixel-sheet tag-sheet">
+        <div class="pixel-sheet-head"><h2>INK TAG PICTOGRAMS · ${TAGS.length}</h2><span>archetype seal shape · rarity border · one unique symbol per rule</span></div>
+        <div class="tag-sheet-grid">${cards}</div>
+        <div class="tag-sheet-legend">Each card: 3x colour · 3x silhouette · 3x grayscale · 2x card · 1x chip — ${TAG_ICON_SIZE}x${TAG_ICON_SIZE} logical pixels</div>
       </div>`;
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "NEON INK",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "created": "2026-12-23",
   "updated": "2026-12-24",
   "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and three open-source (SIL OFL) font families bundled by Vite.",
@@ -8,8 +8,15 @@
     {
       "id": "art-pixel-fighters",
       "kind": "code-generated",
-      "description": "Native-low-res pixel fighters rasterised at boot on a 72x80 logical grid (2x nearest-neighbour to screen): a tiny software pixel buffer with hard primitives and a 1 px auto outline bakes every frame for Rin (Street / Flow / Ink palettes), Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator. Discrete animation sets cover idle, walk, run, jump, double-jump flip, land, 3-hit combo, Streak, Dive Kick, Guard, Evade Roll, Ink Burst, Chroma Wave, Rising Ink, Paint Slam, enemy attacks, hurt, launch, knockdown (with pale-blue rim frames), getup and KO.",
+      "description": "LF2-style 80x80 pixel sprite cells (79x79 usable art inside a 1 px transparent safety border, shared ground anchor at 40,77, 2x nearest-neighbour to 160x160 textures): a software pixel buffer with hard primitives and a 1 px ink outline bakes every frame for 9 variants (Rin Street / Flow / Ink, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher, The Curator). Discrete animation sets cover idle, walk, run, jump, double-jump flip, land, spawn, 3-hit combo, Streak, Dive Kick, Guard, Perfect Parry, Crit Sweep, manual pickup, Guard Break, Ink Burst, Chroma Wave, Rising Ink, Paint Slam, enemy attacks (paint-can mallet, shoulder lunge, underhand lob, ground slam, neon blade slash, boss roller), hurt, strong-enemy poise break, launch, knockdown (with pale-blue rim frames), getup, KO, and boss phase change (with two Dull adds). Each enemy has its own attack and break frames rather than palette swaps.",
       "source": "src/game/pixelCore.ts, src/game/pixelChars.ts",
+      "license": "Original project code"
+    },
+    {
+      "id": "art-tag-seals",
+      "kind": "code-generated",
+      "description": "25 hand-built 24x24 logical-pixel Ink Tag seals exported at integer scales (2x = 48 px for reward/shop/Hideout cards, 1x = 24 px for map/reward/results chips): archetype plate shapes (Fists chamfered octagon, Flow circle, Ink clipped tag plate, Grit shield), a 2 px rarity border (cyan common, gold rare, rose epic), dark archetype plate, 1 px ink outline and a unique flat-colour pictogram per tag. Shown on the dev contact sheet at 3x colour / silhouette / grayscale plus 2x and 1x sizes.",
+      "source": "src/game/pixelTags.ts, src/game/pixelCore.ts",
       "license": "Original project code"
     },
     {
@@ -29,14 +36,14 @@
     {
       "id": "vfx",
       "kind": "code-generated",
-      "description": "Pixel effects: square-particle sparks, chunky dotted rings, blocky slash arcs, pixel bomb/glob/rain shapes, flat-colour warning rectangles and telegraphs, coalesced Silkscreen damage numbers and command callouts. No gradients, anti-aliased particles, rain or ambient noise.",
+      "description": "Pixel effects: square-particle sparks, chunky dotted rings, blocky slash arcs, pixel bomb/glob/rain shapes, flat-colour warning rectangles and telegraphs, gold parry/crit/guard-break/poise-break rings, the right-hand LOCKED / EXIT >> gate with lit doorway and chevrons, pickup reach brackets, coalesced Silkscreen damage numbers and command callouts. No gradients, anti-aliased particles, rain or ambient noise.",
       "source": "src/game/GameScene.ts",
       "license": "Original project code"
     },
     {
       "id": "audio-sfx",
       "kind": "code-generated",
-      "description": "All 50+ sound effects are synthesized at runtime with the Web Audio API (oscillator + filtered noise patches), including new block and pickup cues.",
+      "description": "All 50+ sound effects are synthesized at runtime with the Web Audio API (oscillator + filtered noise patches), including block and pickup cues plus dedicated Perfect Parry, Crit Sweep, Guard Break, poise-break and exit-open sounds.",
       "source": "src/core/audio.ts",
       "license": "Original project code"
     },
@@ -50,7 +57,7 @@
     {
       "id": "ui",
       "kind": "code-generated",
-      "description": "Pixel DOM/CSS interface layered over the canvas: bitmap Silkscreen typography, chunky 2-3 px borders, square corners, hard offset shadows, compact portrait HP/MP HUD with item slot and badge, Move List overlay using live bindings, command-reference pause sheet, arrow-key/gamepad focus navigation, reward/shop/refuge/results/Hideout/Options screens.",
+      "description": "Pixel DOM/CSS interface layered over the canvas: bitmap Silkscreen typography, chunky 2-3 px borders, square corners, hard offset shadows, compact portrait HP/MP HUD with Guard Stagger bar, item slot and badge, boss poise bar, priority context hints, 10-row Move List overlay and pause command sheet using live bindings, Ink Tag seals on reward/shop/map/results/Hideout, 0.44 s stage-wipe overlay, arrow-key/gamepad focus navigation, reward/shop/refuge/results/Hideout/Options screens.",
       "source": "src/app.ts, src/styles.css, src/pixel.css, src/main.ts, index.html",
       "license": "Original project code"
     },

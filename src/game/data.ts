@@ -195,6 +195,11 @@ export const TAGS: TagDef[] = [
     unlockId: null, glyph: 'QD',
   },
   {
+    id: 'steady_drip', name: 'Steady Drip', archetype: 'ink', rarity: 'common',
+    description: 'MP regeneration +40% per stack.', stackable: true, maxStacks: 2,
+    unlockId: null, glyph: 'DR',
+  },
+  {
     id: 'vampiric_ink', name: 'Vampiric Ink', archetype: 'ink', rarity: 'rare',
     description: 'Ink Burst heals 5 HP per enemy hit (up to 20 per burst) per stack.', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'VI',

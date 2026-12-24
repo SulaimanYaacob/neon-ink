@@ -249,9 +249,10 @@ test.describe('Roguelike systems & meta', () => {
       'thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'heavy_line', 'one_two', 'quick_dry', 'echo_jab',
       'aftershock', 'big_burst', 'stain', 'phantom_mark', 'splat_dash', 'skyline', 'slick_steps', 'ghost_step',
       'lingering_color', 'paint_blood', 'last_stroke', 'tough_hide', 'chromatic_echo', 'ricochet_ink', 'double_step', 'overflow',
+      'steady_drip',
     ];
     const pickTag = (choices: string[], hpRatio: number): string => {
-      const defensive = ['thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'tough_hide'];
+      const defensive = ['thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'tough_hide', 'steady_drip'];
       const order = hpRatio < 0.55 ? [...defensive, ...preferredTags] : preferredTags;
       for (const id of order) if (choices.includes(id)) return id;
       return choices[0]!;

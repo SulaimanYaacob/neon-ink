@@ -52,9 +52,10 @@ const preferredTags = [
   'thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'heavy_line', 'one_two', 'quick_dry', 'echo_jab',
   'aftershock', 'big_burst', 'stain', 'phantom_mark', 'splat_dash', 'skyline', 'slick_steps', 'ghost_step',
   'lingering_color', 'paint_blood', 'last_stroke', 'tough_hide', 'chromatic_echo', 'ricochet_ink', 'double_step', 'overflow',
+  'steady_drip',
 ];
 const pickTag = (choices, hpRatio) => {
-  const defensive = ['thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'tough_hide'];
+  const defensive = ['thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'tough_hide', 'steady_drip'];
   const order = hpRatio < 0.55 ? [...defensive, ...preferredTags] : preferredTags;
   for (const id of [...new Set(order)]) if (choices.includes(id)) return id;
   return choices[0];
@@ -66,7 +67,7 @@ for (let iter = 0; iter < 40; iter++) {
     return { screen: s.screen, run: s.run ? { hp: s.run.hp, maxHp: s.run.maxHp, chroma: s.run.chroma, nextStep: s.run.nextStep, rerolls: s.run.rerolls, reward: s.run.reward, tags: s.run.tags, ink: s.run.ink, path: s.run.path, result: s.run.result, marks: s.run.marksAwarded, style: s.run.style, ascension: s.run.ascension } : null, choices: window.__NEONINK__.currentChoices(), sim: s.sim, errors: s.errors };
   });
   if (st.screen === 'results') {
-    report.final = { screen: 'results', result: st.run?.result, hp: st.run?.hp, marks: st.run?.marks, rooms: st.run?.path?.length, run: st.run };
+    report.final = { screen: 'results', result: st.run?.result, victory: st.run?.result === 'victory', hp: st.run?.hp, maxHp: st.run?.maxHp, marks: st.run?.marks, rooms: st.run?.path?.length, run: st.run };
     await shot('results');
     break;
   }
@@ -111,7 +112,7 @@ for (let iter = 0; iter < 40; iter++) {
       }
       if (afterState.screen === 'reward') {
         const choices2 = afterState.run.reward.choices;
-        const pick = pickTag(choices2, afterState.run.hp / 100);
+        const pick = pickTag(choices2, afterState.run.hp / afterState.run.maxHp);
         report.events.push(`  pick reward: ${pick} (from ${choices2.join(', ')})`);
         if (wantShots) await shot(`reward-${st.run?.nextStep}`);
         await page.locator(`.tag-card[data-tag="${pick}"]`).click();

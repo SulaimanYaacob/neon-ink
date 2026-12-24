@@ -1,9 +1,11 @@
 /**
  * NEON INK pixel fighters.
- * Every frame is built from a compact side-view skeleton (IK legs, FK arms) into a logical
- * 72×80 bitmap, auto-outlined with a 1 px ink line, then upscaled 2× to a texture.
- * Characters keep the seven approved silhouette identities: Rin bun+scarf, Dull square hood,
- * Rusher crest, Spitter mask+tank, Gilded pauldrons+gauntlets, Neon Rusher long scarf, Curator halo+roller.
+ * LF2-style frame sheet: every frame is built from a compact side-view skeleton (IK legs, FK arms)
+ * on an 80×80 cell (79×79 sprite area + 1 px transparent safety border), auto-outlined with a
+ * 1 px ink line, then upscaled 2× nearest-neighbour to a 160×160 texture.
+ * Characters keep seven distinct silhouettes and props: Rin bun+scarf, Dull hood+can-mallet,
+ * Rusher crest+forearm blade, Spitter mask+tank+hose, Gilded pauldrons+cape+gauntlets,
+ * Neon Rusher ribbon scarf+long blade, Curator halo+coat+giant roller.
  */
 import type Phaser from 'phaser';
 import type { EntityKind } from './combat';
@@ -13,34 +15,41 @@ export type { RGB } from './pixelCore';
 
 export type SpriteVariant = EntityKind | 'rin_flow' | 'rin_ink';
 export type PixelAnim =
-  | 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'flip' | 'land'
-  | 'jab' | 'cross' | 'finisher' | 'streak' | 'dive' | 'guard' | 'roll'
-  | 'hurt' | 'launched' | 'down' | 'getup' | 'ko'
+  | 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'flip' | 'land' | 'spawn'
+  | 'jab' | 'cross' | 'finisher' | 'streak' | 'dive' | 'guard' | 'roll' | 'parry' | 'crit' | 'pickup' | 'guardBroken'
+  | 'hurt' | 'launched' | 'down' | 'getup' | 'ko' | 'broken'
   | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow'
   | 'swing' | 'throw' | 'bossSlam' | 'bossCharge' | 'bossRain' | 'phase';
 
-export const PIXEL_W = 72;
+/**
+ * LF2-style sprite-sheet convention: every frame is an 80×80 cell containing a 79×79 sprite
+ * area with a 1 px transparent safety border. Nothing is ever drawn on the outer ring, so cells
+ * can sit edge-to-edge on a sheet without bleeding, and every fighter shares one ground anchor.
+ */
+export const PIXEL_W = 80;
 export const PIXEL_H = 80;
-export const PIXEL_GX = 36;
-export const PIXEL_GY = 76;
+export const PIXEL_GX = 40;
+export const PIXEL_GY = 77;
+/** Ground anchor inside the 80×80 cell, used as the display origin Y. */
+export const PIXEL_ORIGIN_Y = PIXEL_GY / PIXEL_H;
 
 export const PIXEL_ANIM_FRAMES: Record<PixelAnim, number> = {
-  idle: 4, walk: 6, run: 6, jump: 1, fall: 1, flip: 4, land: 1,
-  jab: 3, cross: 3, finisher: 3, streak: 3, dive: 2, guard: 2, roll: 4,
-  hurt: 1, launched: 1, down: 2, getup: 2, ko: 1,
+  idle: 4, walk: 6, run: 6, jump: 1, fall: 1, flip: 4, land: 1, spawn: 3,
+  jab: 3, cross: 3, finisher: 3, streak: 3, dive: 2, guard: 2, roll: 4, parry: 2, crit: 5, pickup: 4, guardBroken: 3,
+  hurt: 1, launched: 1, down: 2, getup: 2, ko: 1, broken: 2,
   burst: 3, wave: 3, rising: 2, slam: 3, itemThrow: 2,
   swing: 3, throw: 3, bossSlam: 3, bossCharge: 3, bossRain: 3, phase: 2,
 };
 
-const COMMON: PixelAnim[] = ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'hurt', 'launched', 'down', 'getup', 'ko'];
-const RIN_EXTRA: PixelAnim[] = ['flip', 'jab', 'cross', 'finisher', 'streak', 'dive', 'guard', 'roll', 'burst', 'wave', 'rising', 'slam', 'itemThrow'];
+const COMMON: PixelAnim[] = ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'spawn', 'pickup', 'hurt', 'launched', 'down', 'getup', 'ko'];
+const RIN_EXTRA: PixelAnim[] = ['flip', 'jab', 'cross', 'finisher', 'streak', 'dive', 'guard', 'roll', 'parry', 'crit', 'guardBroken', 'burst', 'wave', 'rising', 'slam', 'itemThrow'];
 const ENEMY_ANIMS: Record<Exclude<EntityKind, 'rin'>, PixelAnim[]> = {
-  dull: ['swing'],
-  rusher: ['streak'],
-  spitter: ['throw'],
-  gilded: ['swing'],
-  neon_rusher: ['streak'],
-  curator: ['swing', 'bossSlam', 'bossCharge', 'bossRain', 'phase'],
+  dull: ['swing', 'guardBroken'],
+  rusher: ['streak', 'guardBroken'],
+  spitter: ['throw', 'guardBroken'],
+  gilded: ['swing', 'broken', 'guardBroken'],
+  neon_rusher: ['streak', 'broken', 'guardBroken'],
+  curator: ['swing', 'bossSlam', 'bossCharge', 'bossRain', 'phase', 'broken', 'guardBroken'],
 };
 
 export const SPRITE_VARIANTS: SpriteVariant[] = ['rin', 'rin_flow', 'rin_ink', 'dull', 'rusher', 'spitter', 'gilded', 'neon_rusher', 'curator'];
@@ -138,10 +147,11 @@ const SPECS: Record<SpriteVariant, CharSpec> = {
     walkArmF: [18, 30], walkArmB: [-12, 18], idleArmF: [32, 120], idleArmB: [-36, -12], idleLean: 3, walkLean: 5, runLean: 21,
   }),
   dull: spec('dull', makePal({
-    skin: hex('#b8c1d6'), hair: hex('#5b6988'), top: hex('#43506c'), topDark: hex('#2a344e'),
-    sleeve: hex('#43506c'), forearm: hex('#3a4560'), hand: hex('#1b2238'),
-    pants: hex('#2b344c'), pantsDark: hex('#1b2238'), boots: hex('#212940'), sole: hex('#e58fa8'),
-    accent: hex('#e58fa8'), accent2: hex('#9ce6ff'), visor: hex('#e58fa8'), metal: hex('#8e9ab8'),
+    // Lifted slate-blue body so Dull reads against the navy night-market floor even in fighting light.
+    skin: hex('#c3cce0'), hair: hex('#6d7c9f'), top: hex('#52628a'), topDark: hex('#34405f'),
+    sleeve: hex('#52628a'), forearm: hex('#46557b'), hand: hex('#27314e'),
+    pants: hex('#374463'), pantsDark: hex('#252f49'), boots: hex('#2b3552'), sole: hex('#f0a0b8'),
+    accent: hex('#f0a0b8'), accent2: hex('#9ce6ff'), visor: hex('#f0a0b8'), metal: hex('#a4b0cc'),
   }), {
     base: 'dull', legU: 7, legL: 7.5, armU: 8.6, armL: 7.6, torsoLen: 14, torsoW: 13.6, headR: 6.2,
     armW: 5.6, legW: 5.6, hipSep: 3.2, shoulderSep: 6.6, handR: 3.7,
@@ -210,6 +220,9 @@ const SPECS: Record<SpriteVariant, CharSpec> = {
 SPECS.curator.weaponIdle = 172;
 SPECS.curator.holdWeaponRun = true;
 SPECS.curator.scarfLen = 13;
+SPECS.dull.weaponIdle = 76; // can-mallet rests forward on the ground
+SPECS.dull.holdWeaponRun = false;
+SPECS.neon_rusher.holdWeaponRun = true;
 SPECS.rin.scarfLen = 9;
 SPECS.rin_flow.scarfLen = 9;
 SPECS.rin_ink.scarfLen = 9;
@@ -409,6 +422,77 @@ function poseFor(s: CharSpec, anim: PixelAnim, f: number): Pose {
       };
       break;
     }
+    case 'parry': {
+      // Crisp deflect: front forearm snaps up and across, body stays compact behind it.
+      const k = f === 0 ? 0 : 1;
+      p = {
+        ...b, hipY: hip + 1, lean: -4 + k * 3,
+        footF: [GX + 6, GY - 3], footB: [GX - 6, GY - 3],
+        armF: [92 + k * 6, 42 - k * 8], armB: [44, 112 - k * 8],
+        scarf: 0.35, weapon: s.weaponIdle + 24,
+      };
+      break;
+    }
+    case 'guardBroken': {
+      // Off-balance, arms flung wide, guard blown open. Vulnerable and readable.
+      const k = [0, 1, 2][f] ?? 0;
+      const sway = [-3, 3, 1][k]!;
+      const lean = [-16, 18, 8][k]!;
+      p = {
+        ...b, hipX: GX + sway, hipY: hip + [2, 5, 3][k]!, lean,
+        footF: [GX + [7, 4, 6][k]!, GY - 3], footB: [GX - [8, 10, 7][k]!, GY - 3],
+        armF: ([[118, 96], [58, 24], [80, 64]] as Array<[number, number]>)[k]!,
+        armB: ([[-88, -52], [-110, -86], [-70, -34]] as Array<[number, number]>)[k]!,
+        scarf: [0.5, 0.2, 0.35][k]!, weapon: s.weaponIdle + [44, -18, 22][k]!,
+      };
+      break;
+    }
+    case 'pickup': {
+      // Crouch and reach a hand down to the item, then rise with it.
+      const k = f;
+      const crouch = [7, 10, 7, 2][k] ?? 0;
+      p = {
+        ...b, hipX: GX + (k >= 3 ? 0 : 1), hipY: hip + crouch, lean: [20, 26, 20, 9][k] ?? 10,
+        footF: [GX + 5, GY - 3], footB: [GX - 6, GY - 3],
+        armF: ([[62, 138], [72, 152], [84, 108], [68, 78]] as Array<[number, number]>)[k] ?? [68, 78],
+        armB: ([[-28, 24], [-34, 10], [-30, 26], [-32, 12]] as Array<[number, number]>)[k] ?? [-32, 12],
+        scarf: 0.08, weapon: s.weaponIdle + 18,
+      };
+      break;
+    }
+    case 'broken': {
+      // Strong enemies only: dazed on one knee during a poise break.
+      const k = f === 0 ? 0 : 1;
+      if (v === 'curator') {
+        // Tall boss needs a much deeper kneel and a planted roller to read as staggered, not lunging.
+        p = {
+          ...b, hipX: GX - 3 + k * 2, hipY: hip + 11 + k, lean: 34 - k * 10,
+          footF: [GX + 9, GY - 3], footB: [GX - 9, GY - 3],
+          armF: [52, 66 + k * 10], armB: [24, 42 - k * 8],
+          scarf: 0.08, weapon: 44 + k * 6,
+        };
+      } else {
+        p = {
+          ...b, hipX: GX - 2 + k * 2, hipY: hip + 7 + k, lean: 20 - k * 8,
+          footF: [GX + 7, GY - 3], footB: [GX - 8, GY - 3],
+          armF: [34, 46 + k * 10], armB: [-26, 6 - k * 8],
+          scarf: 0.12, weapon: s.weaponIdle + 56,
+        };
+      }
+      break;
+    }
+    case 'spawn': {
+      // Materialise out of a low ink pool.
+      const k = f;
+      p = {
+        ...b, hipX: GX, hipY: hip + [14, 8, 3][k]!, lean: [30, 20, 10][k]!,
+        footF: [GX + 5, GY - 3], footB: [GX - 6, GY - 3],
+        armF: ([[46, 118], [52, 106], [44, 96]] as Array<[number, number]>)[k]!,
+        armB: ([[-44, 10], [-42, 2], [-38, -10]] as Array<[number, number]>)[k]!,
+        scarf: 0.12, weapon: s.weaponIdle + 26,
+      };
+      break;
+    }
     default:
       p = b;
   }
@@ -416,9 +500,17 @@ function poseFor(s: CharSpec, anim: PixelAnim, f: number): Pose {
   if (s.base === 'rin') return rinAttackPose(s, anim, f, p);
   switch (anim) {
     case 'streak': {
-      if (f === 0) p = withPose(s, { hipX: GX, hipY: hip + 3, lean: 30, footF: [GX + 8, GY - 3], footB: [GX - 10, GY - 4], armF: [-20, 50], armB: [40, 80], scarf: 0.7, weapon: s.weaponIdle });
-      else if (f === 1) p = withPose(s, { hipX: GX + 5, hipY: hip + 1, lean: 40, footF: [GX + 14, GY - 8], footB: [GX - 13, GY - 4], armF: [94, 94], armB: [-78, -52], scarf: 1 });
-      else p = withPose(s, { hipX: GX + 2, hipY: hip + 2, lean: 18, footF: [GX + 9, GY - 3], footB: [GX - 8, GY - 3], armF: [40, 60], armB: [-30, 10], scarf: 0.5 });
+      if (v === 'neon_rusher') {
+        // Neon Rusher: upright cross-body neon blade draw and slash.
+        if (f === 0) p = withPose(s, { hipX: GX - 1, hipY: hip + 3, lean: 16, footF: [GX + 8, GY - 3], footB: [GX - 9, GY - 4], armF: [-54, -142], armB: [70, 112], scarf: 0.65, weapon: 212 });
+        else if (f === 1) p = withPose(s, { hipX: GX + 5, hipY: hip + 1, lean: 32, footF: [GX + 14, GY - 7], footB: [GX - 12, GY - 4], armF: [100, 62], armB: [-100, -72], scarf: 1, weapon: 78 });
+        else p = withPose(s, { hipX: GX + 2, hipY: hip + 2, lean: 16, footF: [GX + 9, GY - 3], footB: [GX - 8, GY - 3], armF: [76, 92], armB: [-50, -22], scarf: 0.5, weapon: 116 });
+      } else {
+        // Rusher: low shoulder-first elbow lunge, almost horizontal.
+        if (f === 0) p = withPose(s, { hipX: GX - 2, hipY: hip + 4, lean: 34, footF: [GX + 8, GY - 3], footB: [GX - 11, GY - 4], armF: [10, 70], armB: [-60, -30], scarf: 0.65 });
+        else if (f === 1) p = withPose(s, { hipX: GX + 6, hipY: hip + 2, lean: 46, footF: [GX + 15, GY - 8], footB: [GX - 14, GY - 5], armF: [96, 84], armB: [-88, -64], scarf: 1 });
+        else p = withPose(s, { hipX: GX + 2, hipY: hip + 3, lean: 24, footF: [GX + 10, GY - 3], footB: [GX - 10, GY - 3], armF: [58, 78], armB: [-42, -12], scarf: 0.5 });
+      }
       break;
     }
     case 'swing': {
@@ -426,19 +518,24 @@ function poseFor(s: CharSpec, anim: PixelAnim, f: number): Pose {
         if (f === 0) p = withPose(s, { hipY: hip + 1, lean: -8, footF: [GX + 6, GY - 3], footB: [GX - 7, GY - 3], armF: [130, 150], armB: [-30, 20], weapon: 200, scarf: 0.1 });
         else if (f === 1) p = withPose(s, { hipX: GX + 4, hipY: hip + 3, lean: 22, footF: [GX + 9, GY - 3], footB: [GX - 9, GY - 3], armF: [88, 92], armB: [-60, -30], weapon: 82, scarf: 0.4 });
         else p = withPose(s, { hipX: GX + 2, hipY: hip + 1, lean: 8, armF: [64, 76], armB: [-24, 8], weapon: 120, scarf: 0.2 });
-      } else if (f === 0) {
-        p = withPose(s, { hipY: hip + 1, lean: -8, footF: [GX + 5, GY - 3], footB: [GX - 6, GY - 3], armF: [-52, -118], armB: [12, 42], scarf: 0.1 });
-      } else if (f === 1) {
-        p = withPose(s, { hipX: GX + 4, hipY: hip + 2, lean: 20, footF: [GX + 8, GY - 3], footB: [GX - 8, GY - 3], armF: [86, 86], armB: [-20, -10], scarf: 0.4 });
+      } else if (v === 'gilded') {
+        // Armoured two-fist ground slam — heavy, wide, and totally different from Dull's overhead mallet.
+        if (f === 0) p = withPose(s, { hipY: hip, lean: -10, footF: [GX + 7, GY - 3], footB: [GX - 7, GY - 3], armF: [156, 178], armB: [148, 170], scarf: 0.1 });
+        else if (f === 1) p = withPose(s, { hipX: GX + 3, hipY: hip + 7, lean: 26, footF: [GX + 10, GY - 3], footB: [GX - 10, GY - 3], armF: [60, 68], armB: [46, 58], scarf: 0.45 });
+        else p = withPose(s, { hipX: GX + 1, hipY: hip + 3, lean: 12, footF: [GX + 8, GY - 3], footB: [GX - 8, GY - 3], armF: [42, 58], armB: [-18, 10], scarf: 0.2 });
       } else {
-        p = withPose(s, { hipX: GX + 1, hipY: hip + 1, lean: 8, armF: [46, 52], armB: [-14, 2], scarf: 0.2 });
+        // Dull: huge overhead two-handed mallet swing.
+        if (f === 0) p = withPose(s, { hipX: GX - 2, hipY: hip + 2, lean: -12, footF: [GX + 5, GY - 3], footB: [GX - 7, GY - 3], armF: [148, 172], armB: [138, 164], weapon: 204, scarf: 0.1 });
+        else if (f === 1) p = withPose(s, { hipX: GX + 4, hipY: hip + 4, lean: 26, footF: [GX + 9, GY - 3], footB: [GX - 9, GY - 3], armF: [80, 86], armB: [68, 78], weapon: 84, scarf: 0.45 });
+        else p = withPose(s, { hipX: GX + 2, hipY: hip + 2, lean: 12, armF: [58, 86], armB: [42, 72], weapon: 112, scarf: 0.2 });
       }
       break;
     }
     case 'throw': {
-      if (f === 0) p = withPose(s, { lean: -4, armF: [-42, 152], armB: [24, 70], footF: [GX + 5, GY - 3], footB: [GX - 6, GY - 3], scarf: 0.1 });
-      else if (f === 1) p = withPose(s, { hipX: GX + 3, lean: 16, armF: [102, 94], armB: [-36, 20], scarf: 0.4 });
-      else p = withPose(s, { hipX: GX + 1, lean: 8, armF: [62, 72], armB: [-16, 14], scarf: 0.2 });
+      // Spitter: hunched underhand lob with tank recoil.
+      if (f === 0) p = withPose(s, { hipX: GX - 1, hipY: hip + 5, lean: 22, footF: [GX + 5, GY - 3], footB: [GX - 7, GY - 3], armF: [-52, -8], armB: [52, 104], scarf: 0.1 });
+      else if (f === 1) p = withPose(s, { hipX: GX + 3, hipY: hip + 1, lean: 2, footF: [GX + 8, GY - 3], footB: [GX - 7, GY - 3], armF: [104, 86], armB: [-38, 10], scarf: 0.4 });
+      else p = withPose(s, { hipX: GX + 2, hipY: hip + 2, lean: -4, armF: [142, 116], armB: [-28, 18], scarf: 0.2 });
       break;
     }
     case 'bossSlam': {
@@ -519,6 +616,14 @@ function rinAttackPose(s: CharSpec, anim: PixelAnim, f: number, base: Pose): Pos
     case 'itemThrow': {
       if (f === 0) return mk({ lean: -2, armF: [-56, 150], armB: [40, 80], scarf: 0.2 });
       return mk({ hipX: GX + 2, lean: 15, armF: [96, 92], armB: [-42, -18], scarf: 0.4 });
+    }
+    case 'crit': {
+      // Crit Sweep: coil -> rising wind-up -> full 360° spin slash -> high follow-through -> settle.
+      if (f === 0) return mk({ hipX: GX - 2, hipY: hip + 3, lean: -8, footF: [GX + 5, GY - 3], footB: [GX - 7, GY - 3], armF: [-58, 26], armB: [48, 112], scarf: 0.12 });
+      if (f === 1) return mk({ hipX: GX, hipY: hip + 1, lean: 4, footF: [GX + 7, GY - 3], footB: [GX - 7, GY - 3], armF: [-98, -150], armB: [-78, -132], scarf: 0.5 });
+      if (f === 2) return mk({ hipX: GX + 3, hipY: hip + 1, lean: 18, footF: [GX + 10, GY - 3], footB: [GX - 9, GY - 3], armF: [102, 96], armB: [-100, -96], scarf: 1 });
+      if (f === 3) return mk({ hipX: GX + 4, hipY: hip + 2, lean: 10, footF: [GX + 11, GY - 3], footB: [GX - 9, GY - 3], armF: [138, 172], armB: [62, 104], scarf: 0.9 });
+      return mk({ hipX: GX + 1, hipY: hip + 2, lean: 8, footF: [GX + 7, GY - 3], footB: [GX - 6, GY - 3], armF: [58, 82], armB: [-28, 12], scarf: 0.35 });
     }
     default:
       return base;
@@ -645,6 +750,73 @@ function drawHalo(buf: PixBuf, s: CharSpec, j: Joints): void {
   // a single darker notch gives the ring some pixel weight
   const n = local(c, j.fw, j.up, outer - 0.9, 1.2);
   buf.disc(n.x, n.y, 0.9, s.pal.topDark);
+}
+
+/** Dull's signature: a dented paint-can mallet swung with both hands. */
+function drawCanMallet(buf: PixBuf, s: CharSpec, hand: { x: number; y: number }, angleDeg: number): void {
+  const r = (angleDeg * Math.PI) / 180;
+  const dx = Math.sin(r); const dy = Math.cos(r);
+  const px = -dy; const py = dx;
+  const pal = s.pal;
+  // handle from behind the grip through the can head
+  buf.line(hand.x - dx * 5, hand.y - dy * 5, hand.x + dx * 12, hand.y + dy * 12, 2.2, pal.pantsDark);
+  // Hard rectangular paint-can head (flat ends, reads as a can-mallet instead of a rounded paddle).
+  const corner = (along: number, side: number): [number, number] => [
+    hand.x + dx * along + px * side, hand.y + dy * along + py * side,
+  ];
+  buf.poly([corner(12, -5), corner(12, 5), corner(22, 5), corner(22, -5)], pal.metal ?? pal.sole);
+  // top lid + bottom rim bands
+  buf.line(hand.x + dx * 21 + px * -5, hand.y + dy * 21 + py * -5, hand.x + dx * 21 + px * 5, hand.y + dy * 21 + py * 5, 2.4, pal.accent2 ?? pal.sole);
+  buf.line(hand.x + dx * 12.5 + px * -5, hand.y + dy * 12.5 + py * -5, hand.x + dx * 12.5 + px * 5, hand.y + dy * 12.5 + py * 5, 2.0, pal.pantsDark);
+  // paint label band + drip
+  buf.line(hand.x + dx * 17 + px * -4.4, hand.y + dy * 17 + py * -4.4, hand.x + dx * 17 + px * 4.4, hand.y + dy * 17 + py * 4.4, 3.0, pal.accent);
+  buf.disc(hand.x + dx * 22.4, hand.y + dy * 22.4, 1.25, pal.accent2 ?? pal.sole);
+}
+
+/** Rusher's forearm scraper blade. */
+function drawArmBlade(buf: PixBuf, s: CharSpec, elbow: { x: number; y: number }, hand: { x: number; y: number }, long: boolean): void {
+  const pal = s.pal;
+  let ux = hand.x - elbow.x; let uy = hand.y - elbow.y;
+  const len = Math.hypot(ux, uy) || 1;
+  ux /= len; uy /= len;
+  if (!long) {
+    // short bracer blade bolted to the forearm
+    buf.line(elbow.x + ux * len * 0.45, elbow.y + uy * len * 0.45, hand.x + ux * 7.5, hand.y + uy * 7.5, 2.0, pal.accent);
+    buf.line(hand.x + ux * 6.5, hand.y + uy * 6.5, hand.x + ux * 10.5, hand.y + uy * 10.5, 1.0, pal.sole);
+    return;
+  }
+  buf.line(elbow.x + ux * 2, elbow.y + uy * 2, hand.x + ux * 3, hand.y + uy * 3, 2.6, pal.pantsDark);
+  buf.line(hand.x + ux * 2, hand.y + uy * 2, hand.x + ux * 18, hand.y + uy * 18, 2.2, pal.accent2);
+  buf.line(hand.x + ux * 5, hand.y + uy * 5, hand.x + ux * 16.5, hand.y + uy * 16.5, 1.0, pal.sole);
+  const kx = -uy; const ky = ux;
+  buf.line(hand.x + ux * 2 - kx * 2.4, hand.y + uy * 2 - ky * 2.4, hand.x + ux * 2 + kx * 2.4, hand.y + uy * 2 + ky * 2.4, 1.6, pal.metal ?? pal.sole);
+}
+
+/** Spitter's tank hose snaking up to the mask. */
+function drawHose(buf: PixBuf, s: CharSpec, j: Joints): void {
+  const pal = s.pal;
+  const anchor = local(j.hip, j.fw, j.up, -(s.torsoW * 0.5 + 3.2), s.torsoLen * 0.62);
+  const top = local(anchor, j.fw, j.up, 1.2, 5.6);
+  const mid = local(j.neck, j.fw, j.up, -s.torsoW * 0.45, -1.6);
+  const mask = local(j.head, j.fw, j.up, 3.2, -1.2);
+  buf.line(top.x, top.y, mid.x, mid.y, 2.2, pal.pantsDark);
+  buf.line(mid.x, mid.y, mask.x, mask.y, 2.2, pal.pantsDark);
+  buf.line(top.x + 1, top.y + 1, mid.x + 1, mid.y + 1, 0.9, pal.tankDark ?? pal.accent);
+}
+
+/** Gilded's short heavy cape. */
+function drawCape(buf: PixBuf, s: CharSpec, j: Joints, p: Pose): void {
+  const pal = s.pal;
+  const neckBack = local(j.chest, j.fw, j.up, -s.torsoW * 0.35, 1.6);
+  const sway = p.scarf;
+  const end = { x: neckBack.x - 14 - sway * 6, y: neckBack.y + 18 - sway * 2.5 };
+  const mid = { x: neckBack.x - 8.6 - sway * 3, y: neckBack.y + 8 };
+  buf.line(neckBack.x, neckBack.y, mid.x, mid.y, 7.6, pal.topDark);
+  buf.line(mid.x, mid.y, end.x, end.y, 6.2, pal.topDark);
+  buf.line(neckBack.x, neckBack.y + 1, end.x + 0.4, end.y - 1, 1.5, pal.metal ?? pal.accent);
+  // hem stripe
+  const hx = end.x + 1.5; const hy = end.y - 2.5;
+  buf.line(hx - 1, hy, hx + 3.5, hy - 1.5, 1.6, pal.accent);
 }
 
 function drawRoller(buf: PixBuf, s: CharSpec, hand: { x: number; y: number }, angleDeg: number): void {
@@ -793,6 +965,7 @@ function drawFrame(s: CharSpec, anim: PixelAnim, f: number, rim: boolean): PixBu
   drawHalo(buf, s, j);
   if (s.variant === 'spitter') drawTank(buf, s, j);
   if (s.variant === 'curator') drawCoatTails(buf, s, j, p);
+  if (s.variant === 'gilded') drawCape(buf, s, j, p);
   if (s.variant === 'rin' || s.variant === 'rin_flow' || s.variant === 'rin_ink' || s.variant === 'neon_rusher') {
     const sc = pal.scarf ?? pal.accent;
     drawScarf(buf, s, j, p, sc, dark(sc, 0.24), s.scarfLen, s.variant === 'neon_rusher' ? 2.8 : 2.5);
@@ -879,6 +1052,8 @@ function drawFrame(s: CharSpec, anim: PixelAnim, f: number, rim: boolean): PixBu
 
   // head
   drawHead(buf, s, j);
+  // Spitter's hose sits over the torso so the tank-to-mask line stays readable.
+  if (s.variant === 'spitter') drawHose(buf, s, j);
 
   // pauldrons on Gilded sit over the shoulder joins
   if (s.variant === 'gilded') {
@@ -920,23 +1095,43 @@ function drawFrame(s: CharSpec, anim: PixelAnim, f: number, rim: boolean): PixBu
   if (s.variant === 'curator') {
     drawRoller(buf, s, j.armF.hand, p.weapon);
   }
+  if (s.variant === 'dull') {
+    drawCanMallet(buf, s, j.armF.hand, p.weapon);
+  }
+  if (s.variant === 'rusher') {
+    drawArmBlade(buf, s, j.armF.elbow, j.armF.hand, false);
+  }
+  if (s.variant === 'neon_rusher') {
+    drawArmBlade(buf, s, j.armF.elbow, j.armF.hand, true);
+  }
 
   buf.outline(outlineColor);
   return buf;
 }
 
 function maybeRotate(anim: PixelAnim, f: number, buf: PixBuf): PixBuf {
-  if (anim === 'flip') return buf.rotate90(f, PIXEL_GX, 44);
-  if (anim === 'roll') return buf.rotate90(f, PIXEL_GX, 58);
+  if (anim === 'flip') return buf.rotate90(f, PIXEL_GX, 45);
+  if (anim === 'roll') return buf.rotate90(f, PIXEL_GX, 56);
   return buf;
 }
 
-/** Render one logical-pixel frame (used by textures, HUD portraits and QA sheets). */
+/** LF2 cell rule: the outermost 1 px ring of every 80×80 frame is always transparent. */
+export function enforceCellBorder(buf: PixBuf, border = 1): PixBuf {
+  const w = buf.w; const h = buf.h;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x < border || y < border || x >= w - border || y >= h - border) buf.set(x, y, null);
+    }
+  }
+  return buf;
+}
+
+/** Render one logical-pixel frame on an 80×80 cell (used by textures, HUD portraits and QA sheets). */
 export function renderCharacterFrame(variant: SpriteVariant, anim: PixelAnim, frame: number, rim = false): PixBuf {
   const s = SPECS[variant];
   const max = PIXEL_ANIM_FRAMES[anim] - 1;
   const f = Math.max(0, Math.min(max, frame));
-  return maybeRotate(anim, f, drawFrame(s, anim, f, rim));
+  return enforceCellBorder(maybeRotate(anim, f, drawFrame(s, anim, f, rim)));
 }
 
 /** Bake every fighter frame into Phaser textures once at boot. */
@@ -973,7 +1168,7 @@ export function portraitDataUrl(variant: SpriteVariant): string {
   // head area of the mirrored (now facing-left) idle frame: 30×30 logical crop centred on the head
   for (let y = 0; y < 30; y++) {
     for (let x = 0; x < 30; x++) {
-      const sx = 19 + x; const sy = 18 + y;
+      const sx = 22 + x; const sy = 18 + y;
       if (sx >= 0 && sy >= 0 && sx < buf.w && sy < buf.h && buf.alphaAt(sx, sy) > 0) {
         const i = (sy * buf.w + sx) * 4;
         crop.set(x, y, [buf.d[i]!, buf.d[i + 1]!, buf.d[i + 2]!]);

@@ -346,6 +346,39 @@ export class SoundManager {
         T({ type: 'sawtooth', f0: 90, f1: 50, dur: 0.6, gain: 0.2 });
         N({ dur: 0.5, gain: 0.2, filter: 'lowpass', f0: 500, f1: 180 });
         break;
+      case 'parry':
+        // bright metallic "ting" + airy shing
+        T({ type: 'triangle', f0: 1568, dur: 0.12, gain: 0.14 });
+        T({ type: 'sine', f0: 2349, dur: 0.22, gain: 0.09, delay: 0.01 });
+        T({ type: 'square', f0: 784, dur: 0.05, gain: 0.05 });
+        N({ dur: 0.12, gain: 0.1, filter: 'highpass', f0: 3600, f1: 5200 });
+        break;
+      case 'crit':
+        // layered impact with a rising gold chime
+        T({ type: 'sine', f0: 132, f1: 38, dur: 0.34, gain: 0.6 });
+        T({ type: 'triangle', f0: 880, dur: 0.16, gain: 0.12, delay: 0.02 });
+        T({ type: 'triangle', f0: 1174, dur: 0.24, gain: 0.12, delay: 0.08 });
+        T({ type: 'triangle', f0: 1760, dur: 0.34, gain: 0.1, delay: 0.14 });
+        N({ dur: 0.22, gain: 0.28, filter: 'bandpass', f0: 3200, f1: 700, q: 0.8 });
+        break;
+      case 'guard_break':
+        // cracking plastic/metal and a descending "whoop" as the guard drops
+        N({ dur: 0.2, gain: 0.28, filter: 'bandpass', f0: 2400, f1: 600, q: 0.9 });
+        T({ type: 'square', f0: 320, f1: 90, dur: 0.3, gain: 0.14 });
+        T({ type: 'sine', f0: 210, f1: 62, dur: 0.36, gain: 0.32 });
+        break;
+      case 'poise_break':
+        // heavy armour crack + deep thunk
+        N({ dur: 0.16, gain: 0.26, filter: 'bandpass', f0: 1700, f1: 420, q: 0.8 });
+        T({ type: 'sine', f0: 118, f1: 44, dur: 0.3, gain: 0.48 });
+        T({ type: 'sawtooth', f0: 340, f1: 110, dur: 0.16, gain: 0.08 });
+        break;
+      case 'exit_open':
+        // rising two-note chime with a shutter rattle
+        N({ dur: 0.22, gain: 0.14, filter: 'lowpass', f0: 420, f1: 1100 });
+        T({ type: 'triangle', f0: 523, dur: 0.2, gain: 0.12, delay: 0.14 });
+        T({ type: 'triangle', f0: 784, dur: 0.34, gain: 0.13, delay: 0.24 });
+        break;
       default:
         break;
     }

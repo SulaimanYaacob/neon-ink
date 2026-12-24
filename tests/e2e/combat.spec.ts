@@ -102,55 +102,138 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     expect(errors).toEqual([]);
   });
 
-  test('LF2 commands in real time: Defend+Right+Attack = Chroma Wave, Defend+Attack = Ink Burst; pickups + item slot', async ({ page }) => {
+  test('LF2 commands in real time: Defend+Right+Attack = Chroma Wave, Defend+Attack = Ink Burst; manual pickups + item slot', async ({ page }) => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-COMMANDS-1', skipIntro: true });
     await enterFirstCombat(page);
     await page.waitForTimeout(1000);
     await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
 
-    // Defend + Right + Attack → Chroma Wave (25 MP)
+    // Defend + Right + Attack → Chroma Wave (25 MP; MP also regenerates slowly in combat)
+    const inkBeforeWave = (await getState(page)).sim.player.ink;
     await page.keyboard.down('ArrowRight');
     await page.keyboard.down('l');
     await page.waitForTimeout(50);
     await page.keyboard.press('j');
     await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'chroma_wave', null, { timeout: 2000 });
     let st = await getState(page);
-    expect(st.sim.player.ink).toBe(25);
+    // 25 MP cost; allow for ~2 MP/s passive regen accumulating during the waitForFunction round-trip.
+    expect(st.sim.player.ink).toBeGreaterThan(inkBeforeWave - 26.5);
+    expect(st.sim.player.ink).toBeLessThan(inkBeforeWave - 22);
     expect(st.sim.player.facing).toBe(1);
     await page.keyboard.up('l');
     await page.keyboard.up('ArrowRight');
     await page.waitForFunction(() => ['idle', 'move', 'guard'].includes((window as any).__NEONINK__.getState().sim?.player.state), null, { timeout: 2500 });
 
-    // Ink Soda restores +35 MP into the HUD
+    // Items are NOT auto-collected: standing on an Ink Soda does nothing until Attack is pressed.
     const p = (await getState(page)).sim.player;
-    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('ink_soda', x + 2, y); }, { x: p.x, y: p.y });
-    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.ink === 60, null, { timeout: 2000 });
-    await expect(page.locator('#hud-ink-text')).toContainText('MP 60 / 100');
+    const inkBeforeItem = p.ink;
+    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('ink_soda', x + 20, y); }, { x: p.x, y: p.y });
+    await page.waitForTimeout(380);
+    st = await getState(page);
+    expect(st.sim.player.ink).toBeLessThan(inkBeforeItem + 5);
+    expect(st.sim.pickups.some((k: any) => k.kind === 'ink_soda')).toBe(true);
+    expect(st.sim.pickupPrompt).toMatchObject({ kind: 'ink_soda', usable: true });
+    await expect(page.locator('#hud-hints')).toContainText('PICK UP');
+    await expect(page.locator('#hud-hints')).toContainText('INK SODA');
+    await page.keyboard.press('j');
+    await page.waitForFunction((before: number) => (window as any).__NEONINK__.getState().sim?.player.ink > before + 30, inkBeforeItem, { timeout: 2000 });
+    await page.waitForTimeout(250);
+    st = await getState(page);
+    expect(st.sim.pickups.some((k: any) => k.kind === 'ink_soda')).toBe(false);
+    await expect(page.locator('#hud-ink-text')).toContainText(`MP ${Math.floor(st.sim.player.ink)} / 100`);
 
-    // Chroma Bomb goes into the item slot; next Attack throws it
-    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('chroma_bomb', x + 2, y); }, { x: p.x, y: p.y });
+    // Chroma Bomb: picked up with Attack, occupies the slot, next Attack throws it.
+    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('chroma_bomb', x + 20, y); }, { x: p.x, y: p.y });
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.pickupPrompt?.kind === 'chroma_bomb', null, { timeout: 2000 });
+    await expect(page.locator('#hud-hints')).toContainText('PICK UP');
+    await page.keyboard.press('j');
     await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.heldItem === 'chroma_bomb', null, { timeout: 2000 });
     await expect(page.locator('#hud-item')).toContainText('CHROMA BOMB');
     await expect(page.locator('#hud-hints')).toContainText('THROW BOMB');
+    await page.waitForTimeout(240);
     await page.keyboard.press('j');
     await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'item_throw', null, { timeout: 2000 });
     await expect(page.locator('#hud-item')).toContainText('ITEM SLOT');
-    await page.waitForTimeout(520);
+    await page.waitForTimeout(560);
     await page.waitForFunction(() => ['idle', 'move'].includes((window as any).__NEONINK__.getState().sim?.player.state), null, { timeout: 2500 });
 
     // Neutral Defend + Attack = Ink Burst (35 MP)
+    const inkBeforeBurst = (await getState(page)).sim.player.ink;
     await page.keyboard.down('l');
     await page.waitForTimeout(40);
     await page.keyboard.press('j');
     await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'burst', null, { timeout: 2000 });
     st = await getState(page);
-    expect(st.sim.player.ink).toBe(25);
+    expect(st.sim.player.ink).toBeGreaterThan(inkBeforeBurst - 36);
+    expect(st.sim.player.ink).toBeLessThan(inkBeforeBurst - 32.5);
     await page.keyboard.up('l');
     await page.waitForTimeout(600);
 
-    // Guard Badge shows as active, then toggles off once its shield is gone (validated in unit; HUD wiring here).
     await expect(page.locator('#hud-badge')).toHaveClass(/is-off/);
+    expect(errors).toEqual([]);
+    expect((await getState(page)).errors).toEqual([]);
+  });
+
+  test('Defend + direction is live-only in real time: release the arrow while holding Defend, next Attack is Ink Burst', async ({ page }) => {
+    const errors = await openGame(page);
+    await startDebugRun(page, { seed: 'E2E-STALE-1', skipIntro: true });
+    await enterFirstCombat(page);
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+
+    // Pick up a soda first so there is enough MP for two supers.
+    let p = (await getState(page)).sim.player;
+    const ink0 = p.ink;
+    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('ink_soda', x + 20, y); }, { x: p.x, y: p.y });
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.pickupPrompt?.kind === 'ink_soda', null, { timeout: 2000 });
+    await page.keyboard.press('j');
+    await page.waitForFunction((before: number) => (window as any).__NEONINK__.getState().sim?.player.ink > before + 30, ink0, { timeout: 2000 });
+    await page.waitForTimeout(260);
+
+    // Defend + Right + Attack => Chroma Wave. Keep Defend held, release Right.
+    await page.keyboard.down('ArrowRight');
+    await page.keyboard.down('l');
+    await page.waitForTimeout(50);
+    await page.keyboard.press('j');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'chroma_wave', null, { timeout: 2000 });
+    await page.keyboard.up('ArrowRight');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.state === 'guard', null, { timeout: 3000 });
+    const inkBeforeBurst = (await getState(page)).sim.player.ink;
+    // Defend is still down, no arrow is held: the old direction must NOT repeat.
+    await page.keyboard.press('j');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'burst', null, { timeout: 2000 });
+    const st = await getState(page);
+    expect(st.sim.player.ink).toBeGreaterThan(inkBeforeBurst - 36);
+    expect(st.sim.player.ink).toBeLessThan(inkBeforeBurst - 32.5);
+    await page.keyboard.up('l');
+    expect(errors).toEqual([]);
+  });
+
+  test('stage clear opens the exit gate; the room does not auto-finish and running right through the gate reaches the reward', async ({ page }) => {
+    const errors = await openGame(page);
+    await startDebugRun(page, { seed: 'E2E-EXIT-1', skipIntro: true });
+    await enterFirstCombat(page);
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    expect(await page.evaluate(() => (window as any).__NEONINK__.clearRoom())).toBe(true);
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.phase === 'victory', null, { timeout: 3000 });
+    let st = await getState(page);
+    expect(st.screen).toBe('combat');
+    expect(st.sim.exitOpen).toBe(true);
+    expect(st.sim.readyToFinish).toBe(false);
+    await expect(page.locator('#hud-banner')).toContainText('STAGE CLEAR');
+    await expect(page.locator('#hud-hints')).toContainText('RUN TO EXIT');
+    // Wait in place: no automatic reward screen. The gate stays open until we run to it.
+    await page.waitForTimeout(1500);
+    st = await getState(page);
+    expect(st.screen).toBe('combat');
+    expect(st.sim.readyToFinish).toBe(false);
+    // Run right: the run builds speed and crosses the exit threshold at the far right.
+    await page.keyboard.down('ArrowRight');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().screen === 'reward', null, { timeout: 7000 });
+    await page.keyboard.up('ArrowRight');
+    await expect(page.locator('.tag-card').first()).toBeVisible();
     expect(errors).toEqual([]);
     expect((await getState(page)).errors).toEqual([]);
   });
@@ -205,21 +288,113 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     expect(errors).toEqual([]);
   });
 
-  test('HUD bars mirror the sim: HP, 50 MP start, stage counter, item slot', async ({ page }) => {
+  test('Perfect Parry in real time: a fresh Defend negates the hit, shows CRIT SWEEP READY, and Attack performs Crit Sweep', async ({ page }) => {
+    const errors = await openGame(page);
+    await startDebugRun(page, { seed: 'E2E-PARRY-1', skipIntro: true });
+    await enterFirstCombat(page);
+    const hpBefore = (await getState(page)).sim.player.hp;
+    // Wait until a Dull's swing is about to connect (startup 440ms; press Defend ~100ms before impact).
+    const swing = await page.evaluate(() => new Promise<{ x: number; y: number; t: number } | null>((resolve) => {
+      const start = performance.now();
+      const check = () => {
+        const s = (window as any).__NEONINK__.getState();
+        const sim = s.sim;
+        if (!sim || s.screen !== 'combat') { resolve(null); return; }
+        const e = sim.enemies.find((n: any) => !n.dead && n.attack === 'dull_swing' && n.attackT >= 330 && n.attackT < 439);
+        if (e) { resolve({ x: e.x, y: e.y, t: e.attackT }); return; }
+        if (performance.now() - start > 20_000) { resolve(null); return; }
+        requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    }));
+    expect(swing).not.toBeNull();
+    await page.keyboard.down('l');
+    await page.waitForFunction(() => {
+      const sim = (window as any).__NEONINK__.getState().sim;
+      return sim && sim.player.parryCritMs > 0;
+    }, null, { timeout: 2000 });
+    let st = await getState(page);
+    expect(st.sim.player.state).toBe('guard');
+    expect(st.sim.player.parryCritMs).toBeGreaterThan(400);
+    expect(st.sim.player.guardStagger).toBe(0);
+    expect(st.sim.player.hp).toBe(hpBefore);
+    await expect(page.locator('#hud-hints')).toContainText('CRIT SWEEP READY');
+    // Attack during the crit window while still holding Defend = Crit Sweep (0 MP, not Ink Burst).
+    const inkBefore = st.sim.player.ink;
+    await page.keyboard.press('j');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'crit_sweep', null, { timeout: 2000 });
+    await page.keyboard.up('l');
+    st = await getState(page);
+    expect(st.sim.player.parryCritMs).toBe(0);
+    expect(st.sim.player.ink).toBeGreaterThanOrEqual(inkBefore);
+    expect(errors).toEqual([]);
+    expect(st.errors).toEqual([]);
+  });
+
+  test('blocked pickups: full MP shows MP FULL on the HUD, the soda stays on the floor, and Attack falls back to a jab', async ({ page }) => {
+    const errors = await openGame(page);
+    await startDebugRun(page, { seed: 'E2E-MPFULL-1', skipIntro: true });
+    await enterFirstCombat(page);
+    await page.waitForTimeout(900);
+    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+
+    // Pick up sodas with Attack until MP is full (no auto-collect on touch).
+    for (let i = 0; i < 3; i++) {
+      const cur = await getState(page);
+      if (cur.sim.player.ink >= 100) break;
+      const p = cur.sim.player;
+      await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('ink_soda', x + 20, y); }, { x: p.x, y: p.y });
+      await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.pickupPrompt?.kind === 'ink_soda', null, { timeout: 2000 });
+      const before = (await getState(page)).sim.player.ink;
+      await page.keyboard.press('j');
+      await page.waitForFunction((prev: number) => (window as any).__NEONINK__.getState().sim?.player.ink > prev, before, { timeout: 2000 });
+      await page.waitForFunction(() => ['idle', 'move', 'guard'].includes((window as any).__NEONINK__.getState().sim?.player.state), null, { timeout: 2000 });
+      await page.waitForTimeout(80);
+    }
+    let st = await getState(page);
+    expect(st.sim.player.ink).toBe(100);
+    const p = st.sim.player;
+    await page.evaluate(({ x, y }) => { (window as any).__NEONINK__.spawnPickup('ink_soda', x + 20, y); }, { x: p.x, y: p.y });
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.pickupPrompt?.kind === 'ink_soda', null, { timeout: 2000 });
+    st = await getState(page);
+    expect(st.sim.pickupPrompt).toMatchObject({ kind: 'ink_soda', usable: false, reason: 'MP FULL' });
+    await expect(page.locator('#hud-hints')).toContainText('MP FULL');
+    await expect(page.locator('#hud-hints')).toContainText('INK SODA');
+    // Blocked prompt: Attack is a normal jab, the soda stays on the floor and MP is unchanged.
+    await page.keyboard.press('j');
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.player.attack === 'jab', null, { timeout: 2000 });
+    st = await getState(page);
+    expect(st.sim.player.ink).toBe(100);
+    expect(st.sim.pickups.some((k: any) => k.kind === 'ink_soda')).toBe(true);
+    expect(errors).toEqual([]);
+    expect(st.errors).toEqual([]);
+  });
+
+  test('HUD bars mirror the sim: HP, MP start + gradual regen, stage counter, item slot', async ({ page }) => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-HUD-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(700);
     const st = await getState(page);
     await expect(page.locator('#hud-hp-text')).toContainText(`${st.sim.player.maxHp}`);
-    await expect(page.locator('#hud-ink-text')).toContainText('MP 50 / 100');
+    // MP starts at 50 and regenerates ~2/s while fighting, so by now it is slightly above 50.
+    await expect(page.locator('#hud-ink-text')).toContainText(/MP \d+ \/ 100/);
+    const mpText = await page.locator('#hud-ink-text').textContent();
+    const shown = Number(/MP (\d+)/.exec(mpText ?? '')?.[1] ?? -1);
+    expect(shown).toBeGreaterThanOrEqual(50);
+    expect(st.sim.player.ink).toBeGreaterThan(50);
+    expect(st.sim.player.ink).toBeLessThan(56);
     await expect(page.locator('#hud-room-type')).toContainText('SKIRMISH');
     await expect(page.locator('#hud-wave')).toContainText('WAVE 1/');
     await expect(page.locator('.hud-portrait img')).toBeVisible();
     await expect(page.locator('#hud-item')).toContainText('ITEM SLOT');
+    await expect(page.locator('#hud-stagger-bar')).toHaveClass(/is-idle/);
     const hpWidth = await page.locator('#hud-hp-fill').evaluate((el) => (el as HTMLElement).style.width);
     expect(hpWidth).toBe('100%');
-    expect(st.sim.player.ink).toBe(50);
+    const inkBefore = (await getState(page)).sim.player.ink;
+    await page.waitForTimeout(700);
+    const inkAfter = (await getState(page)).sim.player.ink;
+    expect(inkAfter).toBeGreaterThan(inkBefore + 0.8);
     expect(errors).toEqual([]);
     expect(st.errors).toEqual([]);
   });

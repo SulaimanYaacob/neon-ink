@@ -35,6 +35,13 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
   const frame = st.frames;
   const out: InputFrameLike = { moveX: 0, moveY: 0, attack: false, jump: false, defend: false };
   const p = snap.player;
+  // Cleared room: run right into the open exit gate (leftover items are optional).
+  if (snap.phase === 'victory') {
+    if (p.state === 'guardBroken' || p.state === 'pickup' || p.state === 'down' || p.state === 'getup') return out;
+    out.moveX = p.x < 1240 ? 1 : 0;
+    out.moveY = p.y < 580 ? 0.6 : p.y > 640 ? -0.6 : 0;
+    return out;
+  }
   if (snap.phase !== 'fighting' || p.hp <= 0) return out;
 
   const live = snap.enemies.filter((e) => !e.dead);
@@ -165,11 +172,13 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
           st.lastJumpFrame = frame;
           return out;
         }
-        // Panic super as a last resort: Defend + Attack (neutral) = Ink Burst with invulnerable startup.
+        // Panic super as a last resort: neutral Defend + Attack = Ink Burst with invulnerable startup.
         if (p.ink >= 35 && actionable && d.urgency <= 70) {
           out.defend = true;
           out.attack = true;
           out.jump = false;
+          out.moveX = 0;
+          out.moveY = 0;
           return out;
         }
       } else if (needMs > d.urgency - 70 || d.urgency <= 105 || (d.kind === 'blast' && needMs > d.urgency - 40)) {
@@ -181,6 +190,8 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
         if (p.ink >= 35 && actionable && d.urgency <= 80) {
           out.defend = true;
           out.attack = true;
+          out.moveX = 0;
+          out.moveY = 0;
           return out;
         }
       }
@@ -197,6 +208,8 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
       if (p.ink >= 35) {
         out.defend = true;
         out.attack = true;
+        out.moveX = 0;
+        out.moveY = 0;
         return out;
       }
     }
@@ -207,8 +220,8 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
   // ── 2. Non-actionable states ─────────────────────────────────────────────
   if (p.state === 'hurt' || p.state === 'launched' || p.state === 'down' || p.state === 'getup' || p.state === 'dead') return out;
   if (p.state === 'jump' || p.state === 'dash' || p.state === 'divekick' || p.state === 'landing') return out;
-  if (p.state === 'attack' && ['burst', 'chroma_wave', 'rising_ink', 'paint_slam', 'item_throw'].includes(p.attack ?? '')) return out;
-  if (p.state === 'roll' || p.state === 'guard' || p.state === 'spawn') return out;
+  if (p.state === 'attack' && ['burst', 'chroma_wave', 'rising_ink', 'paint_slam', 'item_throw', 'crit_sweep'].includes(p.attack ?? '')) return out;
+  if (p.state === 'roll' || p.state === 'guard' || p.state === 'guardBroken' || p.state === 'pickup' || p.state === 'spawn') return out;
 
   // ── 3. Target selection ──────────────────────────────────────────────────
   let target: CombatDebugSnapshot['enemies'][number] | null = null;

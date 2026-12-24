@@ -5,11 +5,11 @@
  */
 import Phaser from 'phaser';
 import type { CombatSim, EntityKind, Fighter, SimEvent, TimedBlast, PaintZone } from './combat';
-import { COMBAT_MOVES, ROLL_MS } from './combat';
-import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H } from './data';
+import { COMBAT_MOVES, ROLL_MS, PICKUP_MS, GUARD_BREAK_MS, CRIT_RADIUS, EXIT_TRIGGER_X, EXIT_OPEN_DELAY_MS } from './combat';
+import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H, ARENA_MAX_X } from './data';
 import { bgKey, ensureBackground, type District } from './backgrounds';
 import {
-  animsForVariant, baseKindOf, ensurePixelArt, pixelTextureKey, PIXEL_HEIGHT,
+  animsForVariant, baseKindOf, ensurePixelArt, pixelTextureKey, PIXEL_HEIGHT, PIXEL_ORIGIN_Y,
   type PixelAnim, type SpriteVariant,
 } from './pixelChars';
 import { ensureItemTextures, itemTextureKey } from './pixelItems';
@@ -43,9 +43,13 @@ export interface ViewEntity {
   isBoss: boolean;
   doubleJumped: boolean;
   isPlayer?: boolean;
+  poise?: number;
+  poiseMax?: number;
+  poiseFortifyMs?: number;
+  parryMs?: number;
 }
 
-export type LineupState = 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'roll' | 'hurt' | 'down' | 'getup';
+export type LineupState = 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'roll' | 'pickup' | 'parry' | 'crit' | 'guardBroken' | 'broken' | 'spawn' | 'hurt' | 'down' | 'getup';
 
 export interface LineupOptions {
   state?: LineupState;
@@ -78,6 +82,7 @@ export const BACKDROP_COLORS = {
 function sourceColor(src?: string): number {
   switch (src) {
     case 'finisher': case 'slam': case 'bomb': return COLORS.yellow;
+    case 'crit': return COLORS.yellow;
     case 'burst': return COLORS.magenta;
     case 'divekick': case 'wave': case 'streak': return COLORS.cyan;
     case 'rising': return COLORS.green;
@@ -120,6 +125,7 @@ function toView(f: Fighter, isPlayer: boolean): ViewEntity {
     attackT: f.attack?.t ?? 0, moving: f.moving, flashMs: f.flashMs, dead: f.dead, deathMs: f.deathMs,
     invulnMs: f.invulnMs, markedMs: f.markedMs, stainStacks: f.stainStacks, shield: f.shield,
     armor: f.armor, elite: f.elite, isBoss: f.isBoss, doubleJumped: f.doubleJumped, isPlayer,
+    poise: f.poise, poiseMax: f.poiseMax, poiseFortifyMs: f.poiseFortifyMs,
   };
 }
 
@@ -136,6 +142,7 @@ function attackAnim(id: string | null): PixelAnim {
     case 'rising_ink': return 'rising';
     case 'paint_slam': case 'boss_slam': return 'slam';
     case 'item_throw': return 'itemThrow';
+    case 'crit_sweep': return 'crit';
     case 'dull_swing': case 'gilded_slam': case 'boss_sweep': return 'swing';
     case 'spitter_throw': return 'throw';
     case 'boss_charge': return 'bossCharge';
@@ -151,10 +158,11 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: Sprit
   const off = Math.abs(e.id * 173 + 97);
   switch (e.state) {
     case 'dead':
-      return { anim: baseKindOf(variant) === 'curator' ? 'ko' : 'ko', frame: 0, rim: false };
+      return { anim: 'ko', frame: 0, rim: false };
     case 'spawn':
+      return { anim: 'spawn', frame: Math.floor((timeMs + off) / 110) % 3, rim: false };
     case 'idle': {
-      if (e.state === 'idle' && e.attackId) break;
+      if (e.attackId) break;
       return { anim: 'idle', frame: Math.floor((timeMs + off) / 230) % 4, rim: false };
     }
     case 'move':
@@ -179,7 +187,18 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: Sprit
       return { anim, frame: attackFrame(e), rim: false };
     }
     case 'guard':
+      if ((e.parryMs ?? 0) > 0) {
+        return { anim: 'parry', frame: (e.parryMs ?? 0) > 110 ? 0 : 1, rim: false };
+      }
       return { anim: 'guard', frame: Math.floor(timeMs / 190) % 2, rim: false };
+    case 'guardBroken': {
+      const p = 1 - Math.max(0, Math.min(1, e.stateMs / GUARD_BREAK_MS));
+      return { anim: 'guardBroken', frame: Math.min(2, Math.floor(p * 3)), rim: false };
+    }
+    case 'pickup': {
+      const p = 1 - Math.max(0, Math.min(1, e.stateMs / PICKUP_MS));
+      return { anim: 'pickup', frame: Math.min(3, Math.floor(p * 4)), rim: false };
+    }
     case 'roll': {
       const f = Math.min(3, Math.floor(e.stateMs / Math.max(1, ROLL_MS / 4)));
       return { anim: 'roll', frame: f, rim: false };
@@ -187,6 +206,10 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: Sprit
     case 'landing':
       return { anim: 'land', frame: 0, rim: false };
     case 'hurt':
+      // Strong enemies that have had their poise broken use a dedicated dazed kneel.
+      if ((e.poiseMax ?? 0) > 0 && (e.poise ?? 0) <= 0 && (e.parryMs ?? 0) <= 0) {
+        return { anim: 'broken', frame: Math.floor((timeMs + off) / 150) % 2, rim: false };
+      }
       return { anim: 'hurt', frame: 0, rim: false };
     case 'launched':
       return { anim: 'launched', frame: 0, rim: false };
@@ -213,6 +236,11 @@ function attackFrame(e: ViewEntity): number {
   const def = COMBAT_MOVES[id];
   if (!def) return 1;
   const anim = attackAnim(id);
+  if (anim === 'crit') {
+    const total = def.startup + def.active + def.recovery;
+    const k = Math.max(0, Math.min(0.999, e.attackT / total));
+    return Math.min(4, Math.floor(k * 5));
+  }
   if (anim === 'rising' || anim === 'itemThrow') return e.attackT < def.startup ? 0 : 1;
   if (e.attackT < def.startup) return 0;
   if (e.attackT < def.startup + def.active) return 1;
@@ -243,7 +271,7 @@ class ActorView {
     this.baseKind = baseKindOf(variant);
     this.tintSupported = scene.renderer.type === Phaser.WEBGL;
     this.shadow = scene.add.image(0, 0, 'px_shadow').setOrigin(0.5, 0.5).setAlpha(0.7);
-    this.sprite = scene.add.image(0, 0, pixelTextureKey(variant, 'idle', 0)).setOrigin(0.5, 0.95);
+    this.sprite = scene.add.image(0, 0, pixelTextureKey(variant, 'idle', 0)).setOrigin(0.5, PIXEL_ORIGIN_Y);
     this.glint = scene.add.image(0, 0, 'px_glint').setOrigin(0.5, 0.5).setVisible(false);
   }
 
@@ -363,6 +391,8 @@ export class BattleScene extends Phaser.Scene {
   private lineupFacing: 1 | -1 = 1;
   private shakeEnabled = true;
   private clockMs = 0;
+  private parryPoseMs = 0;
+  private exitLabel!: Phaser.GameObjects.Text;
 
   private sparks: Spark[] = [];
   private rings: RingFx[] = [];
@@ -391,6 +421,10 @@ export class BattleScene extends Phaser.Scene {
     this.bgLit = this.add.image(0, 0, bgKey(1, true)).setOrigin(0, 0).setDepth(1).setAlpha(1);
     this.groundFx = this.add.graphics().setDepth(100);
     this.airFx = this.add.graphics().setDepth(9000);
+    this.exitLabel = this.add.text(1242, 378, 'CLOSED', {
+      fontFamily: FONT, fontStyle: 'normal', fontSize: '12px', color: '#7d88a6',
+      stroke: '#080c17', strokeThickness: 4,
+    }).setOrigin(0.5, 0.5).setDepth(102).setVisible(false);
 
     for (let i = 0; i < 16; i++) {
       const t = this.add.text(0, 0, '', {
@@ -445,6 +479,7 @@ export class BattleScene extends Phaser.Scene {
     this.lineupBackdrop = opts.backdrop ?? 'ink';
     this.lineupScale = opts.scale ?? 1;
     this.lineupFacing = opts.facing ?? 1;
+    this.exitLabel.setVisible(false);
     if (this.showcaseActor) {
       this.showcaseActor.sprite.setVisible(false);
       this.showcaseActor.shadow.setVisible(false);
@@ -468,6 +503,7 @@ export class BattleScene extends Phaser.Scene {
     this.bgBase.setVisible(true);
     this.bgLit.setVisible(true);
     this.sim = null;
+    this.exitLabel.setVisible(false);
     this.clearActors();
     this.clearPickups();
     this.sparks = [];
@@ -504,8 +540,13 @@ export class BattleScene extends Phaser.Scene {
     this.slashes = [];
     this.floatsClear();
     this.flashes = [];
-    this.setBackground(sim.encounterDistrict, 0.3, true);
-    this.targetLit = 0.3;
+    this.parryPoseMs = 0;
+    this.exitLabel.setVisible(true);
+    this.exitLabel.setColor('#7d88a6');
+    // Fighting light: bright enough for dark enemy bodies to separate from the navy floor,
+    // leaving the full stage "color restored" pop for the cleared room.
+    this.setBackground(sim.encounterDistrict, 0.46, true);
+    this.targetLit = 0.46;
   }
 
   endCombatVisuals(): void {
@@ -590,6 +631,70 @@ export class BattleScene extends Phaser.Scene {
         this.shake(0.4, 45);
         break;
       }
+      case 'parry': {
+        this.parryPoseMs = 240;
+        this.sparkBurst(x, y - 58, 8, [COLORS.yellow, COLORS.paper, COLORS.cyan], 260, 2.0);
+        this.addRing(x, y - 52, 14, 74, 220, COLORS.yellow, 3, 0.75);
+        this.addRing(x, y - 52, 8, 44, 170, COLORS.paper, 2, 0.75);
+        this.addFloater('PARRY!', x, y - 132, '#f2d79a', 18);
+        this.flashes.push({ color: COLORS.yellow, alpha: 0.06, life: 90, maxLife: 90 });
+        this.shake(0.6, 80);
+        break;
+      }
+      case 'critStart': {
+        // Sits a clear row above PARRY! so both read separately during the follow-up.
+        this.addFloater('CRIT!', x, y - 172, '#f2d79a', 17);
+        break;
+      }
+      case 'crit': {
+        const r = ev.radius ?? CRIT_RADIUS;
+        this.addRing(x, y - 30, 22, r + 18, 300, COLORS.yellow, 4, 0.5);
+        this.addRing(x, y - 30, 14, r * 0.7, 240, COLORS.paper, 2.4, 0.5);
+        this.addRing(x, y - 30, 8, r * 0.4, 190, COLORS.magenta, 2.4, 0.5);
+        this.sparkBurst(x, y - 46, 14, [COLORS.yellow, COLORS.magenta, COLORS.paper], 380, 2.3);
+        this.flashes.push({ color: COLORS.yellow, alpha: 0.08, life: 110, maxLife: 110 });
+        this.shake(1.6, 150);
+        break;
+      }
+      case 'guardBreak': {
+        this.sparkBurst(x, y - 50, 10, [COLORS.cyan, COLORS.red, COLORS.paper], 250, 2.0);
+        this.addRing(x, y - 46, 16, 82, 240, COLORS.red, 3.2, 0.7);
+        this.addFloater('GUARD BREAK!', x, y - 130, '#e88a96', 16);
+        this.flashes.push({ color: COLORS.red, alpha: 0.06, life: 110, maxLife: 110 });
+        this.shake(1.1, 130);
+        break;
+      }
+      case 'guardRecover': {
+        this.sparkBurst(x, y - 46, 3, [COLORS.cyan, COLORS.paper], 90, 1.2, 0.1);
+        break;
+      }
+      case 'poiseBreak': {
+        const col = enemyInkColor(ev.kind);
+        this.addRing(x, y - 54, 12, 68, 230, col, 3, 0.62);
+        this.sparkBurst(x, y - 58, 8, [col, COLORS.yellow, COLORS.paper], 260, 2.0);
+        this.addFloater('BREAK!', x, y - 126, '#f2d79a', 17);
+        this.shake(1.0, 100);
+        break;
+      }
+      case 'poiseHit': {
+        // Hits absorbed by strong-enemy armour get a tiny square "clink" instead of a flinch spark.
+        this.sparkBurst(x, y - 58, 2, [COLORS.paper, COLORS.yellow], 90, 1.0, 0.2);
+        break;
+      }
+      case 'poiseRestore': {
+        const col = enemyInkColor(ev.kind);
+        this.addRing(x, y - 52, 10, 52, 190, col, 2.2, 0.62);
+        break;
+      }
+      case 'exitOpen': {
+        this.sparkBurst(x - 14, y - 100, 8, [COLORS.yellow, COLORS.cyan, COLORS.paper], 190, 1.8, 0.15);
+        this.addRing(x - 16, y - 96, 12, 66, 220, COLORS.yellow, 2.6, 0.8);
+        break;
+      }
+      case 'stageExit': {
+        this.flashes.push({ color: COLORS.paper, alpha: 0.12, life: 160, maxLife: 160 });
+        break;
+      }
       case 'ko': {
         const col = enemyInkColor(ev.kind);
         const big = ev.elite || ev.kind === 'curator';
@@ -607,6 +712,20 @@ export class BattleScene extends Phaser.Scene {
           x, y: y - 54, dir, radius, start: move === 'finisher' ? -1.15 : -0.75, end: move === 'finisher' ? 0.8 : 0.7,
           life: 110, maxLife: 110, color: col,
         });
+        break;
+      }
+      case 'enemySwing': {
+        const dir = ev.dir ?? 1;
+        const kind = ev.kind;
+        const col = enemyInkColor(kind);
+        const radius = ev.move === 'boss_sweep' ? 98 : ev.move === 'gilded_slam' ? 86 : ev.move === 'neon_dash' ? 82 : 72;
+        this.slashes.push({
+          x, y: y - 54, dir, radius, start: -0.95, end: 0.85,
+          life: 120, maxLife: 120, color: col,
+        });
+        if (ev.move === 'gilded_slam' || ev.move === 'boss_sweep' || ev.move === 'neon_dash') {
+          this.sparkBurst(x + dir * 46, y - 34, 4, [col, COLORS.paper], 170, 1.5, 0.4);
+        }
         break;
       }
       case 'specialStart': {
@@ -801,21 +920,63 @@ export class BattleScene extends Phaser.Scene {
 
   private addFloater(text: string, x: number, y: number, color: string, size: number): void {
     const now = this.clockMs;
-    // Numeric damage coalescing only (strings stay separate so command feedback never merges).
+    // Numeric damage coalesces over time, and simultaneous BLOCK hits sum into one readable number.
     const numeric = /^-?\d+$/.test(text);
-    if (numeric) {
+    const blockMatch = /^BLOCK (\d+)$/.exec(text);
+    if (numeric || blockMatch) {
       for (const f of this.floaters) {
-        if (now - f.bornMs > 150 || !/^-?\d+$/.test(f.text)) continue;
-        if (Math.abs(f.x - x) > 46 || Math.abs(f.y - y) > 60) continue;
+        if (now - f.bornMs > 170) continue;
+        if (blockMatch) {
+          const prev = /^BLOCK (\d+)$/.exec(f.text);
+          if (!prev || Math.abs(f.x - x) > 46 || Math.abs(f.y - y) > 60) continue;
+          f.text = `BLOCK ${Number(prev[1]) + Number(blockMatch[1])}`;
+          f.bornMs = now;
+          f.life = f.maxLife;
+          if (f.obj) { f.obj.setText(f.text); this.fitFloater(f.obj, f.text, f.size); }
+          return;
+        }
+        if (!/^-?\d+$/.test(f.text) || Math.abs(f.x - x) > 46 || Math.abs(f.y - y) > 60) continue;
         const sum = Number(f.text) + Number(text);
         f.text = String(sum);
         f.bornMs = now;
+        f.life = f.maxLife;
         f.size = Math.max(f.size, size);
-        if (f.obj) f.obj.setText(f.text);
+        if (f.obj) { f.obj.setText(f.text); this.fitFloater(f.obj, f.text, f.size); }
         return;
       }
     }
-    this.floaters.push({ text, x: this.snap2(x), y: this.snap2(y), vy: numeric ? -48 : -26, life: numeric ? 620 : 780, maxLife: numeric ? 620 : 780, color, size, bornMs: now });
+    // Non-numeric labels (command names, PARRY!, BREAK!, ...) never draw on top of each other:
+    // identical text within 350 ms refreshes the existing floater, and a new label that would collide
+    // with a recent one is pushed upward until it has its own row.
+    let fx = x;
+    let fy = y;
+    const margin = numeric ? 26 : 74;
+    if (!numeric) {
+      for (const f of this.floaters) {
+        if (now - f.bornMs > 350 || f.text !== text) continue;
+        if (Math.abs(f.x - x) > 64 || Math.abs(f.y - y) > 80) continue;
+        f.bornMs = now;
+        f.life = f.maxLife;
+        return;
+      }
+    }
+    fx = Math.max(margin, Math.min(1280 - margin, fx));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const clash = this.floaters.some((f) => now - f.bornMs < 260 && Math.abs(f.x - fx) < 58 && Math.abs(f.y - fy) < 26);
+      if (!clash) break;
+      fy -= 24;
+    }
+    this.floaters.push({
+      text, x: this.snap2(fx), y: this.snap2(Math.max(30, fy)), vy: numeric ? -48 : -26,
+      life: numeric ? 620 : 780, maxLife: numeric ? 620 : 780, color, size, bornMs: now,
+    });
+  }
+
+  /** Keep a floater inside the 1280×720 stage even near the arena edges. */
+  private fitFloater(obj: Phaser.GameObjects.Text, text: string, size: number): void {
+    const w = obj.width || text.length * size * 0.62;
+    const half = Math.max(26, w / 2 + 8);
+    obj.setX(Math.max(half, Math.min(VIEW_W - half, obj.x)));
   }
 
   // ── per-frame rendering ──────────────────────────────────────────────────
@@ -834,6 +995,7 @@ export class BattleScene extends Phaser.Scene {
         hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
         flashMs: 0, dead: false, deathMs: 0, invulnMs: 0, markedMs: 0, stainStacks: 0, shield: 0,
         armor: false, elite: kind === 'gilded' || kind === 'neon_rusher', isBoss: kind === 'curator', doubleJumped: false, isPlayer: kind === 'rin',
+        poise: 0, poiseMax: kind === 'gilded' ? 70 : kind === 'neon_rusher' ? 50 : kind === 'curator' ? 140 : 0, poiseFortifyMs: 0,
       };
       let time = 300 + i * 250;
       switch (this.lineupState) {
@@ -847,6 +1009,12 @@ export class BattleScene extends Phaser.Scene {
         case 'jump': view.state = 'jump'; view.vz = 1; view.z = 24; time = 0; break;
         case 'guard': view.state = 'guard'; time = 100; break;
         case 'roll': view.state = 'roll'; view.stateMs = 160; time = 0; break;
+        case 'pickup': view.state = 'pickup'; view.stateMs = PICKUP_MS * 0.45; time = 0; break;
+        case 'parry': view.state = 'guard'; view.parryMs = 200; time = 100; break;
+        case 'crit': view.state = 'attack'; view.attackId = 'crit_sweep'; view.attackT = 270; time = 0; break;
+        case 'guardBroken': view.state = 'guardBroken'; view.stateMs = GUARD_BREAK_MS * 0.55; time = 0; break;
+        case 'broken': view.state = 'hurt'; view.poise = 0; view.poiseMax = Math.max(1, view.poiseMax ?? 0); view.stateMs = 500; time = 0; break;
+        case 'spawn': view.state = 'spawn'; time = 160; break;
         case 'hurt': view.state = 'hurt'; view.stateMs = 0; time = 0; break;
         case 'down': view.state = 'down'; view.invulnMs = 300; time = 300; break;
         case 'getup': view.state = 'getup'; view.stateMs = 200; view.invulnMs = 180; time = 100; break;
@@ -858,7 +1026,9 @@ export class BattleScene extends Phaser.Scene {
 
   private renderVisuals(dt: number): void {
     const sim = this.sim;
+    if (this.parryPoseMs > 0) this.parryPoseMs = Math.max(0, this.parryPoseMs - dt);
     if (this.mode === 'lineup') {
+      this.exitLabel.setVisible(false);
       this.groundFx.clear();
       this.airFx.clear();
       this.bgBase.setVisible(false);
@@ -880,6 +1050,9 @@ export class BattleScene extends Phaser.Scene {
     this.updateFloaters(dt);
 
     if (this.mode === 'combat' && sim) {
+      this.exitLabel.setVisible(true);
+      this.exitLabel.setText(sim.exitOpen ? 'EXIT >>' : 'CLOSED');
+      this.exitLabel.setColor(sim.exitOpen ? (Math.floor(this.clockMs / 240) % 2 === 0 ? '#f2d79a' : '#ffffff') : '#68738f');
       this.syncCombatActors(sim, dt);
       this.syncPickups(sim);
       this.drawGroundLayer(sim);
@@ -887,6 +1060,7 @@ export class BattleScene extends Phaser.Scene {
       this.drawProjectiles(sim);
       this.drawFallingBlasts(sim);
     } else {
+      this.exitLabel.setVisible(false);
       if (this.showcaseActor) this.showcaseActor.hiddenShadow = false;
       this.drawShowcase();
     }
@@ -905,7 +1079,9 @@ export class BattleScene extends Phaser.Scene {
         view = new ActorView(this, variant, 'px_shadow');
         this.actors.set(f.id, view);
       }
-      view.update(toView(f, player), dt, this.clockMs);
+      const entityView = toView(f, player);
+      if (player && this.parryPoseMs > 0) entityView.parryMs = this.parryPoseMs;
+      view.update(entityView, dt, this.clockMs);
     }
     for (const [id, view] of this.actors) {
       if (!seen.has(id)) {
@@ -955,13 +1131,30 @@ export class BattleScene extends Phaser.Scene {
   private drawGroundLayer(sim: CombatSim): void {
     const g = this.groundFx;
 
-    // pickup shadows
+    // pickup shadows + reach highlight on the item Attack would pick up
+    const prompt = sim.pickupPrompt();
     for (const pk of sim.pickups) {
       g.fillStyle(COLORS.ink, 0.45);
       g.fillRect(this.snap2(pk.x) - 12, this.snap2(pk.y) - 2, 24, 6);
+      if (pk.landed) {
+        const pulse = Math.floor(this.clockMs / 220) % 2;
+        g.fillStyle(prompt && prompt.id === pk.id ? (prompt.usable ? COLORS.yellow : COLORS.red) : COLORS.paper, prompt && prompt.id === pk.id ? 0.85 : 0.35);
+        g.fillRect(this.snap2(pk.x) - 16, this.snap2(pk.y) - 46 - pulse * 2, 4, 4);
+        g.fillRect(this.snap2(pk.x) + 12, this.snap2(pk.y) - 46 - pulse * 2, 4, 4);
+      }
+    }
+    // Crit-ready window: pulsing gold diamond under Rin.
+    if (sim.parryCritMs > 0) {
+      const p = sim.player;
+      const k = sim.parryCritMs / 600;
+      const r = 28 + Math.round((1 - k) * 10);
+      const cx = this.snap2(p.x); const cy = this.snap2(p.y + 2);
+      g.fillStyle(COLORS.yellow, 0.25 + 0.35 * k);
+      g.fillRect(cx - 6, cy - r, 12, 4); g.fillRect(cx - 6, cy + r, 12, 4);
     }
     for (const z of sim.zones) this.drawZone(g, z);
     for (const b of sim.blasts) this.drawBlastMarker(g, b);
+    this.drawExitGate(g, sim);
     for (const e of sim.enemies) {
       if (e.dead) continue;
       if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
@@ -970,7 +1163,77 @@ export class BattleScene extends Phaser.Scene {
         g.lineStyle(4, COLORS.magenta, 0.35);
         g.strokeRect(this.snap2(e.x) - 86, this.snap2(e.y) - 22, 172, 44);
       }
+      // Spawn ink puddle while an enemy materialises.
+      if (e.state === 'spawn') {
+        const ex = this.snap2(e.x); const ey = this.snap2(e.y);
+        const pulse = Math.floor(this.clockMs / 120) % 2;
+        g.fillStyle(COLORS.ink, 0.62);
+        g.fillRect(ex - 22, ey - 4, 44, 8);
+        g.fillStyle(enemyInkColor(e.kind), 0.75);
+        g.fillRect(ex - 14 - pulse * 4, ey - 2, 28 + pulse * 8, 4);
+      }
+      // Phase-2 Curator aura: pulsing magenta braces under the boss so the phase change reads in Canvas too.
+      if (e.isBoss && e.ai.boss?.phase === 2 && e.state !== 'phase') {
+        const ex = this.snap2(e.x); const ey = this.snap2(e.y);
+        const beat = Math.floor(this.clockMs / 180) % 2;
+        const r = 62 + beat * 4;
+        g.fillStyle(COLORS.magenta, 0.55 + 0.25 * beat);
+        g.fillRect(ex - r, ey - 6, 16, 4); g.fillRect(ex + r - 16, ey - 6, 16, 4);
+        g.fillRect(ex - r, ey + 2, 16, 4); g.fillRect(ex + r - 16, ey + 2, 16, 4);
+        g.fillStyle(COLORS.yellow, 0.5);
+        g.fillRect(ex - 10, ey - 10 - beat * 2, 20, 4);
+      }
     }
+  }
+
+  /** Right-hand LF2-style exit gate: shut during the fight, lit and open once the room is cleared. */
+  private drawExitGate(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    const open = sim.exitOpen;
+    const ready = open && sim.exitOpenMs >= EXIT_OPEN_DELAY_MS;
+    const gx = ARENA_MAX_X + 10; // 1228
+    const gy = 404; const gh = 282; const gw = 44;
+    const pulse = Math.floor(this.clockMs / 220) % 2;
+    const frame = ready ? COLORS.yellow : open ? COLORS.cyan : COLORS.slate;
+    // threshold lane across the right floor + forward chevrons
+    g.fillStyle(ready ? COLORS.yellow : COLORS.ink, ready ? 0.12 + 0.06 * pulse : 0.28);
+    g.fillRect(EXIT_TRIGGER_X - 8, FLOOR_MIN_Y, 24, FLOOR_MAX_Y - FLOOR_MIN_Y + 24);
+    if (open) {
+      g.fillStyle(ready ? COLORS.yellow : COLORS.cyan, ready ? 0.55 + 0.3 * pulse : 0.35);
+      for (let i = 0; i < 3; i++) {
+        const cx = 1122 + i * 30 + (ready ? pulse * 2 : 0);
+        const cy = 678;
+        g.fillRect(cx, cy, 10, 4); g.fillRect(cx + 6, cy + 4, 10, 4); g.fillRect(cx, cy + 8, 10, 4);
+      }
+    }
+    // door frame
+    g.fillStyle(COLORS.ink, 0.96);
+    g.fillRect(gx, gy, gw, gh);
+    g.fillStyle(frame, 1);
+    g.fillRect(gx, gy, gw, 4); g.fillRect(gx, gy + gh - 4, gw, 4);
+    g.fillRect(gx, gy, 4, gh); g.fillRect(gx + gw - 4, gy, 4, gh);
+    if (!open) {
+      // locked shutter slats
+      g.fillStyle(COLORS.slate, 0.95);
+      for (let yy = gy + 10; yy < gy + gh - 8; yy += 14) g.fillRect(gx + 6, yy, gw - 12, 7);
+      g.fillStyle(COLORS.red, 0.9);
+      g.fillRect(gx + gw / 2 - 5, gy + gh / 2 - 8, 10, 12);
+      g.fillStyle(COLORS.ink, 1);
+      g.fillRect(gx + gw / 2 - 2, gy + gh / 2 - 3, 4, 6);
+    } else {
+      // open doorway: dark interior with rising scan bars
+      g.fillStyle(ready ? COLORS.yellow : COLORS.cyan, ready ? 0.14 + 0.08 * pulse : 0.1);
+      g.fillRect(gx + 6, gy + 8, gw - 12, gh - 14);
+      const barY = gy + gh - 12 - ((Math.floor(this.clockMs / 12) % (gh - 30)));
+      g.fillStyle(frame, 0.5);
+      g.fillRect(gx + 8, barY, gw - 16, 4);
+      g.fillStyle(frame, 0.75);
+      for (let yy = gy + 14; yy < gy + gh - 14; yy += 34) {
+        g.fillRect(gx + 10, yy, 4, 12); g.fillRect(gx + gw - 14, yy + 8, 4, 12);
+      }
+    }
+    // header lamp
+    g.fillStyle(frame, 1);
+    g.fillRect(gx + 4, gy - 12, gw - 8, 8);
   }
 
   private drawZone(g: Phaser.GameObjects.Graphics, z: PaintZone): void {
@@ -1055,13 +1318,23 @@ export class BattleScene extends Phaser.Scene {
       if (e.dead || e.state === 'spawn') continue;
       const height = PIXEL_HEIGHT[e.kind];
       const topY = this.snap2(e.y - e.z - height - 12);
-      const w = e.elite || e.isBoss ? 44 : 32;
-      if (!e.isBoss && e.hp < e.maxHp) {
+      const w = e.elite || e.isBoss ? 54 : 32;
+      if (!e.isBoss && (e.hp < e.maxHp || e.poiseMax > 0 || e.elite)) {
         const x = this.snap2(e.x - w / 2);
         g.fillStyle(COLORS.ink, 0.9);
-        g.fillRect(x - 2, topY - 2, w + 4, 8);
+        g.fillRect(x - 2, topY - 2, w + 4, e.poiseMax > 0 ? 13 : 8);
         g.fillStyle(e.elite ? COLORS.yellow : COLORS.magenta, 1);
         g.fillRect(x, topY, Math.max(0, Math.round((w * Math.max(0, e.hp / e.maxHp)) / 2) * 2), 4);
+        if (e.poiseMax > 0) {
+          // Poise bar: cyan while breakable, pulsing paper while fortified, red flash when broken (empty).
+          const fortified = e.poiseFortifyMs > 0;
+          const ratio = fortified ? 1 : Math.max(0, Math.min(1, e.poise / e.poiseMax));
+          g.fillStyle(COLORS.ink, 0.95);
+          g.fillRect(x, topY + 5, w, 4);
+          const col = fortified ? (Math.floor(this.clockMs / 170) % 2 === 0 ? COLORS.paper : COLORS.slate) : COLORS.cyan;
+          g.fillStyle(col, 1);
+          g.fillRect(x, topY + 5, Math.max(0, Math.round((w * ratio) / 2) * 2), 4);
+        }
       }
       if (e.markedMs > 0) {
         g.fillStyle(COLORS.magenta, 1);

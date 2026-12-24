@@ -71,9 +71,11 @@ describe('CombatSim core', () => {
   });
 
   it('3-hit combo chains, deals expected damage, awards Ink and launches on finisher', () => {
-    const sim = makeSim({ waves: [['gilded']] }); // gilded has 80 HP+ so it survives
+    // Regular enemies keep responsive hitstun; give this Dull extra HP so it survives the full combo.
+    const sim = makeSim({ waves: [['dull']] });
     waitForSpawns(sim);
     const enemy = sim.enemies[0]!;
+    enemy.maxHp = 200; enemy.hp = 200;
     // prevent enemy from acting / moving away
     enemy.ai.cooldownMs = 99999;
     enemy.x = sim.player.x + 58;
@@ -157,11 +159,12 @@ describe('CombatSim core', () => {
     const e = sim.enemies[0]!;
     e.x = sim.player.x + 52;
     e.y = sim.player.y;
-    // 5 jabs worth of damage via direct sim calls is not "real play"; use repeated real attacks
-    for (let i = 0; i < 450 && !sim.readyToFinish; i++) {
+    // 5 jabs worth of damage via direct sim calls is not "real play"; use repeated real attacks.
+    // After the room clears, run right through the opened exit gate to finish the stage.
+    for (let i = 0; i < 900 && !sim.readyToFinish; i++) {
       const snap = sim.debugSnapshot();
       if (sim.phase === 'victory') {
-        sim.stepFixed(emptyFrame());
+        sim.stepFixed({ ...emptyFrame(), moveX: 1, moveY: sim.player.y < 580 ? 0.6 : sim.player.y > 600 ? -0.6 : 0 });
         continue;
       }
       let atk = false;
@@ -219,7 +222,9 @@ describe('CombatSim core', () => {
     run(sim, 700);
     expect(g1!.hp).toBeLessThan(hp1);
     expect(g2!.hp).toBeLessThan(hp2);
-    expect(sim.debugSnapshot().player.ink).toBe(65);
+    // MP slowly regenerates after the 35 MP cost (no melee hit MP from a burst).
+    expect(sim.debugSnapshot().player.ink).toBeGreaterThan(65);
+    expect(sim.debugSnapshot().player.ink).toBeLessThan(70);
   });
 
   it('Second Wind survives one lethal hit and sets the used flag', () => {
@@ -378,6 +383,13 @@ describe('CombatSim core', () => {
     expect(sim.phase).toBe('victory');
     expect(sim.enemies.filter((e) => e.kind === 'dull' && !e.dead).length).toBe(0);
     run(sim, 1500);
+    expect(sim.phase).toBe('victory');
+    // Victory no longer auto-finishes: run through the right-hand exit gate.
+    expect(sim.readyToFinish).toBe(false);
+    for (let i = 0; i < 400 && !sim.readyToFinish; i++) {
+      sim.stepFixed({ ...emptyFrame(), moveX: 1, moveY: sim.player.y < 580 ? 0.6 : sim.player.y > 600 ? -0.6 : 0 });
+    }
+    expect(sim.exitReached).toBe(true);
     expect(sim.readyToFinish).toBe(true);
     const out = sim.getOutcome();
     expect(out.victory).toBe(true);

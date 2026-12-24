@@ -14,7 +14,7 @@ export interface ItemDef {
   short: string;
   description: string;
   color: string;
-  /** Max distance from the player for auto pickup after landing. */
+  /** Interaction reach: the pickup prompt appears inside this radius and Attack collects it. */
   pickupRadius: number;
 }
 

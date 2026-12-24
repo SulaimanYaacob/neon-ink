@@ -32,9 +32,9 @@ function ready(sim: CombatSim): void {
 }
 
 describe('Tag catalog integrity', () => {
-  it('all 24 tags have valid fields and all 4 unlockable tags are wired to Hideout unlocks', () => {
+  it('all 25 tags have valid fields and all 4 unlockable tags are wired to Hideout unlocks', () => {
     const ids = new Set(TAGS.map((t) => t.id));
-    expect(ids.size).toBe(24);
+    expect(ids.size).toBe(25);
     for (const t of TAGS) {
       expect(t.name.length).toBeGreaterThan(0);
       expect(t.description.length).toBeGreaterThan(8);
@@ -68,8 +68,8 @@ describe('Tag catalog integrity', () => {
     // Unlockable tags only enter the pool when unlocked
     const poolWithout = availableTagPool({}, []);
     const poolWith = availableTagPool({}, ['tag_double_step', 'tag_chromatic_echo']);
-    expect(poolWithout.length).toBe(20);
-    expect(poolWith.length).toBe(22);
+    expect(poolWithout.length).toBe(21);
+    expect(poolWith.length).toBe(23);
     expect(poolWith.map((t) => t.id)).toContain('double_step');
     expect(poolWith.map((t) => t.id)).toContain('chromatic_echo');
     // random tag respects unlocks

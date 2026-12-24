@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Rng, hashString } from '../../src/game/rng';
 import { generateMap, generateEncounter, mapChoices } from '../../src/game/map';
-import { TAGS, UNLOCKS, BASE_TAG_IDS, STYLES } from '../../src/game/data';
+import { TAGS, TAG_BY_ID, UNLOCKS, BASE_TAG_IDS, STYLES } from '../../src/game/data';
 import {
   startRun, createReward, rerollReward, chooseReward, applyCombatOutcome, makeShop, buyShopOffer,
   canBuyOffer, leaveShop, chooseRefuge, finalizeRun, saveRun, loadSavedRun, sanitizeRun, unlockWithMarks,
@@ -39,11 +39,12 @@ describe('Rng', () => {
 });
 
 describe('Data integrity', () => {
-  it('has 24 tags: 20 base + 4 unlockable', () => {
-    expect(TAGS.length).toBe(24);
-    expect(BASE_TAG_IDS.length).toBe(20);
+  it('has 25 tags: 21 base + 4 unlockable (includes Steady Drip regen perk)', () => {
+    expect(TAGS.length).toBe(25);
+    expect(BASE_TAG_IDS.length).toBe(21);
     expect(TAGS.filter((t) => t.unlockId !== null).length).toBe(4);
-    expect(new Set(TAGS.map((t) => t.id)).size).toBe(24);
+    expect(new Set(TAGS.map((t) => t.id)).size).toBe(25);
+    expect(TAG_BY_ID.steady_drip.description.toLowerCase()).toContain('regeneration');
   });
   it('has 3 styles, 8 unlocks, 6 ascensions', () => {
     expect(STYLES.length).toBe(3);

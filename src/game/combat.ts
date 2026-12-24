@@ -16,6 +16,8 @@ import { ITEM_DEFS, ITEM_KINDS } from './pixelItems';
 export const STEP_MS = 1000 / 60;
 export const MP_CAP = 100;
 export const MP_START = 50;
+/** Passive MP regeneration per second during a live fight (before gain multipliers). */
+export const MP_REGEN_BASE = 2;
 export const WAKE_GRACE_MS = 150;
 export const ENEMY_DOWN_MS = 430;
 export const ENEMY_GETUP_MS = 240;
@@ -23,16 +25,32 @@ export const PLAYER_DOWN_MS = 500;
 export const PLAYER_GETUP_MS = 250;
 export const ROLL_MS = 340;
 export const ROLL_COOLDOWN_MS = 420;
+/** Fresh Defend press window in which an incoming hit is a Perfect Parry. */
+export const PARRY_WINDOW_MS = 180;
+/** Time after a Perfect Parry in which Attack performs the Crit Sweep. */
+export const PARRY_CRIT_WINDOW_MS = 600;
+export const CRIT_RADIUS = 160;
+export const PICKUP_MS = 180;
+/** Blocked hits fill the guard stagger meter; at 100 the guard breaks. */
+export const GUARD_STAGGER_MAX = 100;
+export const GUARD_BREAK_MS = 1200;
+export const GUARD_REGUARD_LOCK_MS = 300;
+export const GUARD_STAGGER_DECAY_DELAY_MS = 1200;
+export const GUARD_STAGGER_DECAY_PER_S = 15;
+/** The right-hand exit gate becomes live once the room is cleared. */
+export const EXIT_TRIGGER_X = ARENA_MAX_X - 8;
+export const EXIT_OPEN_DELAY_MS = 450;
 
 export type EnemyKind = 'dull' | 'rusher' | 'spitter' | 'gilded' | 'neon_rusher' | 'curator';
 export type EntityKind = 'rin' | EnemyKind;
 export type FighterState =
   | 'idle' | 'move' | 'attack' | 'dash' | 'jump' | 'divekick' | 'landing' | 'run' | 'guard' | 'roll'
+  | 'guardBroken' | 'pickup'
   | 'hurt' | 'launched' | 'down' | 'getup' | 'phase' | 'dead' | 'spawn';
 export type SimPhase = 'fighting' | 'victory' | 'defeat';
 export type DamageSource =
   | 'jab' | 'cross' | 'finisher' | 'divekick' | 'burst' | 'wave' | 'bolt'
-  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns' | 'streak' | 'bomb' | 'rising' | 'slam';
+  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns' | 'streak' | 'bomb' | 'rising' | 'slam' | 'crit';
 
 export type SpecialMoveId = 'burst' | 'chroma_wave' | 'rising_ink' | 'paint_slam';
 export type SpecialDir = 'neutral' | 'left' | 'right' | 'up' | 'down';
@@ -87,7 +105,7 @@ export interface MoveDef {
   dmgMul: number;
   launch?: boolean;
   armor?: boolean;
-  special?: 'bossSlam' | 'bossRain' | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow';
+  special?: 'bossSlam' | 'bossRain' | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow' | 'critSweep';
   label?: string;
 }
 
@@ -102,6 +120,7 @@ const MOVES: Record<string, MoveDef> = {
   rising_ink: { id: 'rising_ink', startup: 100, active: 150, recovery: 330, offset: 34, width: 96, depth: 74, hitstop: 90, hitstun: 430, kbX: 170, dmgMul: 1, launch: true, special: 'rising', label: 'Rising Ink' },
   paint_slam: { id: 'paint_slam', startup: 150, active: 90, recovery: 380, offset: 0, width: 0, depth: 0, hitstop: 110, hitstun: 430, kbX: 330, dmgMul: 1, launch: true, special: 'slam', label: 'Paint Slam' },
   item_throw: { id: 'item_throw', startup: 110, active: 60, recovery: 240, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 1, special: 'itemThrow', label: 'Throw' },
+  crit_sweep: { id: 'crit_sweep', startup: 110, active: 130, recovery: 300, offset: 0, width: 0, depth: 0, hitstop: 140, hitstun: 520, kbX: 360, dmgMul: 1, launch: true, special: 'critSweep', label: 'Crit Sweep' },
 
   dull_swing: { id: 'dull_swing', startup: 440, active: 100, recovery: 520, offset: 64, width: 88, depth: 60, hitstop: 60, hitstun: 360, kbX: 230, dmgMul: 1 },
   rusher_dash: { id: 'rusher_dash', startup: 360, active: 170, recovery: 520, offset: 30, width: 68, depth: 60, moveSpeed: 640, hitstop: 75, hitstun: 380, kbX: 270, dmgMul: 1 },
@@ -135,6 +154,38 @@ const ENEMY_BASE: Record<EnemyKind, EnemyBase> = {
   gilded: { hp: 80, dmg: 13, speed: 82, radius: 28, scale: 1.14, chroma: 5, elite: true },
   neon_rusher: { hp: 40, dmg: 12, speed: 170, radius: 24, scale: 1.0, chroma: 5, elite: true },
   curator: { hp: 260, dmg: 15, speed: 94, radius: 46, scale: 1.56, chroma: 15, boss: true },
+};
+
+/** Poise (stagger armour) for strong enemies. Regular goons keep responsive hitstun. */
+export interface PoiseConfig {
+  max: number;
+  breakMs: number;
+  fortifyMs: number;
+  regenDelayMs: number;
+  regenPerS: number;
+}
+export const ENEMY_POISE: Partial<Record<EnemyKind, PoiseConfig>> = {
+  gilded: { max: 70, breakMs: 900, fortifyMs: 2000, regenDelayMs: 1500, regenPerS: 25 },
+  neon_rusher: { max: 50, breakMs: 700, fortifyMs: 1500, regenDelayMs: 1500, regenPerS: 20 },
+  curator: { max: 140, breakMs: 1100, fortifyMs: 3500, regenDelayMs: 2000, regenPerS: 30 },
+};
+
+/** Poise damage dealt by each player damage source. */
+export const POISE_DAMAGE: Partial<Record<DamageSource, number>> = {
+  jab: 4, cross: 5, finisher: 12, divekick: 10, streak: 8,
+  burst: 24, wave: 8, bolt: 4, rising: 16, slam: 24, bomb: 20, crit: 38,
+  shock: 8, puddle: 4, zone: 2, stain: 0, thorns: 0,
+};
+
+/** Guard stagger added by enemy attacks (used when hitPlayer isn't given an explicit value). */
+const ENEMY_ATTACK_STAGGER: Record<string, number> = {
+  dull_swing: 22,
+  rusher_dash: 24,
+  gilded_slam: 34,
+  neon_dash: 28,
+  boss_slam: 45,
+  boss_sweep: 32,
+  boss_charge: 38,
 };
 
 export function isEnemyKind(kind: EntityKind): kind is EnemyKind {
@@ -217,6 +268,12 @@ export interface Fighter {
   chromaValue: number;
   elite: boolean;
   isBoss: boolean;
+  /** Stagger armour for strong enemies (0 for regular goons and the player). */
+  poise: number;
+  poiseMax: number;
+  /** When > 0 poise is locked at full and cannot be broken again. */
+  poiseFortifyMs: number;
+  poiseRegenDelayMs: number;
   ai: FighterAI;
 }
 
@@ -280,8 +337,6 @@ export interface PlayerBuffers {
   jumpMs: number;
   /** Short window after pressing Defend so a same-beat Attack/Jump still counts as a command. */
   defendMs: number;
-  defendDirX: number;
-  defendDirY: number;
 }
 
 export interface CombatDebugSnapshot {
@@ -290,19 +345,26 @@ export interface CombatDebugSnapshot {
   hitstopMs: number;
   finishTimerMs: number;
   readyToFinish: boolean;
+  exitOpen: boolean;
+  exitOpenMs: number;
+  exitReached: boolean;
   player: {
     x: number; y: number; z: number; hp: number; maxHp: number; ink: number; state: FighterState;
     facing: number; invulnMs: number; comboCount: number; comboTimerMs: number;
     shield: number; dashCharges: number; maxDashCharges: number; attack: string | null; attackT: number;
     airJumpsLeft: number; doubleJumped: boolean; rollCooldownMs: number; heldItem: ItemKind | null;
     attackPhase: string | null;
+    guardStagger: number; guardFreshMs: number; parryCritMs: number; guardLockMs: number;
+    mpRegenPerS: number;
   };
   enemies: Array<{
     id: number; kind: EnemyKind; x: number; y: number; z: number; hp: number; maxHp: number; state: FighterState;
     facing: number; attack: string | null; attackT: number; token: boolean; dead: boolean; armor: boolean;
     markedMs: number; stainStacks: number; elite: boolean; isBoss: boolean; invulnMs: number;
+    poise: number; poiseMax: number; poiseFortifyMs: number;
   }>;
   heldItem: ItemKind | null;
+  pickupPrompt: { id: number; kind: ItemKind; usable: boolean; reason: string | null } | null;
   pickups: Array<{ id: number; kind: ItemKind; x: number; y: number; z: number; landed: boolean }>;
   waveIndex: number;
   waveCount: number;
@@ -347,8 +409,27 @@ export class CombatSim {
   private nextEffectId = 1;
   private accumulator = 0;
 
+  // exit / cleared state
+  exitOpen = false;
+  exitOpenMs = 0;
+  exitReached = false;
+
   // player mechanics
-  buffered: PlayerBuffers = { attackMs: 0, jumpMs: 0, defendMs: 0, defendDirX: 0, defendDirY: 0 };
+  buffered: PlayerBuffers = { attackMs: 0, jumpMs: 0, defendMs: 0 };
+  /** Time left in which a freshly started guard counts as a Perfect Parry. */
+  guardFreshMs = 0;
+  /** Time left in which Attack performs the Crit Sweep after a Perfect Parry. */
+  parryCritMs = 0;
+  /** 0..GUARD_STAGGER_MAX; filled by blocked hits. */
+  guardStagger = 0;
+  /** Counts down after a block; while positive the meter does not decay. */
+  private guardStaggerQuietMs = 0;
+  /** Lockout after a Guard Break recovery. */
+  guardLockMs = 0;
+  /** After a guard break, holding Defend through recovery will not auto-guard. */
+  private needDefendRelease = false;
+  private parryCount = 0;
+  private critCount = 0;
   dashCharges = 1;
   maxDashCharges = 1;
   dashRechargeMs = 0;
@@ -360,6 +441,8 @@ export class CombatSim {
   secondWindUsed = false;
   // run detection / input history
   private prevDefend = false;
+  /** True only on the fixed step where Defend transitions from up to down. */
+  private defendEdge = false;
   private prevMoveSign = 0;
   private runDir: 1 | -1 = 1;
   private runHoldMs = 0;
@@ -415,6 +498,7 @@ export class CombatSim {
       airJumpsLeft: 1, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: false, shield: 0, shieldMs: 0, chromaValue: 0, elite: false, isBoss: false,
+      poise: 0, poiseMax: 0, poiseFortifyMs: 0, poiseRegenDelayMs: 0,
       ai: { token: false, cooldownMs: 0, attackId: null, orbitDir: 1, orbitPhase: 0, spawnMs: 0 },
     };
   }
@@ -498,6 +582,19 @@ export class CombatSim {
     return (this.styleIs('ink') ? 25 : 0) + 20 * this.t('overflow');
   }
 
+  /** Passive MP regeneration per second. All MP-gain bonuses apply; Steady Drip boosts regen only. */
+  mpRegenRate(): number {
+    return MP_REGEN_BASE * this.inkGainMul() * (1 + 0.4 * this.t('steady_drip'));
+  }
+
+  getCritDamage(): number {
+    return 24 * this.outMul();
+  }
+
+  private guardLocked(): boolean {
+    return this.guardLockMs > 0 || this.needDefendRelease;
+  }
+
   private moveSpeed(): number {
     return 240 * (this.styleIs('flow') ? 1.1 : 1);
   }
@@ -551,7 +648,8 @@ export class CombatSim {
   // ── main stepping ────────────────────────────────────────────────────────
 
   get readyToFinish(): boolean {
-    return this.phase !== 'fighting' && this.finishTimerMs <= 0;
+    if (this.phase === 'defeat') return this.finishTimerMs <= 0;
+    return this.phase === 'victory' && this.exitReached;
   }
 
   /** Advance simulation with an accumulator (maxSteps prevents spiral-of-death). */
@@ -580,34 +678,31 @@ export class CombatSim {
   stepFixed(input: InputFrameLike): void {
     const dt = STEP_MS;
 
-    // Buffer input edges even during hitstop so combo/super commands stay responsive.
-    if (this.phase === 'fighting') {
+    // Buffer input edges even during hitstop so combo/super/pickup commands stay responsive.
+    if (this.phase === 'fighting' || this.phase === 'victory') {
       if (input.attack) this.buffered.attackMs = 200;
       if (input.jump) this.buffered.jumpMs = 140;
-      if (input.defend) {
-        if (!this.prevDefend) {
-          // A fresh Defend press starts a new command buffer with no lingering direction.
-          this.buffered.defendMs = 200;
-          this.buffered.defendDirX = 0;
-          this.buffered.defendDirY = 0;
-        }
-        const dx = Math.abs(input.moveX) > 0.35 ? Math.sign(input.moveX) : 0;
-        const dy = input.moveY < -0.5 ? -1 : input.moveY > 0.5 ? 1 : 0;
-        if (dx !== 0 || dy !== 0) {
-          this.buffered.defendDirX = dx;
-          this.buffered.defendDirY = dy;
-        }
+      const wasDefend = this.prevDefend;
+      if (input.defend && !wasDefend) {
+        // A fresh Defend press opens the same-beat command window. Only this edge can arm Perfect Parry.
+        this.buffered.defendMs = 200;
       }
+      this.defendEdge = input.defend && !wasDefend;
       this.prevDefend = input.defend;
     }
 
-    if (this.phase !== 'fighting') {
+    if (this.phase === 'defeat') {
       this.timeMs += dt;
       if (this.finishTimerMs > 0) this.finishTimerMs = Math.max(0, this.finishTimerMs - dt);
       for (const e of this.enemies) {
         if (e.dead) e.deathMs += dt;
       }
       if (this.player.dead) this.player.deathMs += dt;
+      return;
+    }
+
+    if (this.phase === 'victory') {
+      this.updateCleared(dt, input);
       return;
     }
 
@@ -632,6 +727,24 @@ export class CombatSim {
     this.updateWaveFlow(dt);
   }
 
+  /** Cleared-room simulation: no more combat; run, jump, roll and pick items up, then reach the exit. */
+  private updateCleared(dt: number, input: InputFrameLike): void {
+    this.timeMs += dt;
+    this.exitOpenMs = Math.min(EXIT_OPEN_DELAY_MS, this.exitOpenMs + dt);
+    this.tickGlobalTimers(dt);
+    this.updatePlayer(dt, input, true);
+    this.updatePlayerProjectiles(dt);
+    this.updateBlasts(dt);
+    this.updateZones(dt);
+    this.updatePickups(dt);
+    this.clampAll();
+    const p = this.player;
+    if (this.exitOpenMs >= EXIT_OPEN_DELAY_MS && p.x >= EXIT_TRIGGER_X && p.z <= 20 && !this.exitReached) {
+      this.exitReached = true;
+      this.emit({ type: 'stageExit', x: p.x, y: p.y });
+    }
+  }
+
   private decayBuffers(dt: number): void {
     this.buffered.attackMs = Math.max(0, this.buffered.attackMs - dt);
     this.buffered.jumpMs = Math.max(0, this.buffered.jumpMs - dt);
@@ -639,6 +752,7 @@ export class CombatSim {
   }
 
   private tickGlobalTimers(dt: number): void {
+    const p = this.player;
     this.decayBuffers(dt);
     if (this.tokenGrantCooldownMs > 0) this.tokenGrantCooldownMs = Math.max(0, this.tokenGrantCooldownMs - dt);
     if (this.comboTimerMs > 0) {
@@ -648,9 +762,20 @@ export class CombatSim {
         this.comboCount = 0;
       }
     }
-    if (this.player.rollCooldownMs > 0) this.player.rollCooldownMs = Math.max(0, this.player.rollCooldownMs - dt);
+    if (p.rollCooldownMs > 0) p.rollCooldownMs = Math.max(0, p.rollCooldownMs - dt);
+    if (this.guardLockMs > 0) this.guardLockMs = Math.max(0, this.guardLockMs - dt);
+    if (this.guardFreshMs > 0) this.guardFreshMs = Math.max(0, this.guardFreshMs - dt);
+    if (this.parryCritMs > 0) this.parryCritMs = Math.max(0, this.parryCritMs - dt);
+    if (this.guardStagger > 0 && this.phase === 'fighting') {
+      if (this.guardStaggerQuietMs > 0) this.guardStaggerQuietMs = Math.max(0, this.guardStaggerQuietMs - dt);
+      else this.guardStagger = Math.max(0, this.guardStagger - GUARD_STAGGER_DECAY_PER_S * (dt / 1000));
+    }
+    // Gradual MP regeneration only while a fight is live (no pause/hitstop/cleared/defeat farming).
+    if (this.phase === 'fighting' && !p.dead && p.ink < MP_CAP) {
+      this.addInk(this.mpRegenRate() * (dt / 1000));
+    }
     // common entity timers
-    for (const f of [this.player, ...this.enemies]) {
+    for (const f of [p, ...this.enemies]) {
       if (f.flashMs > 0) f.flashMs = Math.max(0, f.flashMs - dt);
       if (f.invulnMs > 0) f.invulnMs = Math.max(0, f.invulnMs - dt);
       if (f.markedMs > 0) {
@@ -665,6 +790,19 @@ export class CombatSim {
         f.ai.boss.attackCooldownMs = Math.max(0, f.ai.boss.attackCooldownMs - dt);
       }
     }
+    // Strong-enemy poise: fortify lock, then delayed regeneration after not being hit.
+    for (const e of this.enemies) {
+      if (e.dead || e.poiseMax <= 0) continue;
+      if (e.poiseFortifyMs > 0) {
+        e.poiseFortifyMs = Math.max(0, e.poiseFortifyMs - dt);
+      } else if (e.poise > 0 && e.poise < e.poiseMax) {
+        if (e.poiseRegenDelayMs > 0) e.poiseRegenDelayMs = Math.max(0, e.poiseRegenDelayMs - dt);
+        else {
+          const cfg = ENEMY_POISE[e.kind as EnemyKind];
+          if (cfg) e.poise = Math.min(e.poiseMax, e.poise + cfg.regenPerS * (dt / 1000));
+        }
+      }
+    }
     // dead cleanup
     for (const e of this.enemies) {
       if (e.dead) e.deathMs += dt;
@@ -674,16 +812,16 @@ export class CombatSim {
 
   // ── player ───────────────────────────────────────────────────────────────
 
+  /**
+   * Super direction is strictly the direction held when Attack executes.
+   * There is no remembered "last Defend direction", so Defend + Attack without an arrow
+   * is always Ink Burst, never a repeat of the previous super.
+   */
   private commandDir(input: InputFrameLike): SpecialDir {
+    // A firm 0.5 threshold keeps a half-released analog stick from counting as a held arrow.
     if (input.moveY < -0.5) return 'up';
     if (input.moveY > 0.5) return 'down';
-    if (Math.abs(input.moveX) > 0.35) return input.moveX > 0 ? 'right' : 'left';
-    if (this.buffered.defendMs > 0) {
-      if (this.buffered.defendDirY < 0) return 'up';
-      if (this.buffered.defendDirY > 0) return 'down';
-      if (this.buffered.defendDirX > 0) return 'right';
-      if (this.buffered.defendDirX < 0) return 'left';
-    }
+    if (Math.abs(input.moveX) > 0.5) return input.moveX > 0 ? 'right' : 'left';
     return 'neutral';
   }
 
@@ -707,9 +845,10 @@ export class CombatSim {
     if (best) p.facing = best.x >= p.x ? 1 : -1;
   }
 
-  private updatePlayer(dt: number, input: InputFrameLike): void {
+  private updatePlayer(dt: number, input: InputFrameLike, cleared = false): void {
     const p = this.player;
     if (p.dead) return;
+    if (!input.defend) this.needDefendRelease = false;
 
     // ── run detection: double-tap a direction, or hold it for 0.35s ──────────
     const mxSign = Math.abs(input.moveX) > 0.35 ? (input.moveX > 0 ? 1 : -1) : 0;
@@ -734,36 +873,48 @@ export class CombatSim {
       this.runHoldMs = 0;
     }
 
-    const specialHeld = input.defend || this.buffered.defendMs > 0;
+    const guardBlocked = this.guardLocked();
+    const specialHeld = !cleared && !guardBlocked && (input.defend || this.buffered.defendMs > 0);
 
     switch (p.state) {
       case 'idle':
       case 'move': {
         p.armor = false;
-        // command priority: super (Defend + Attack) > roll (Defend + Jump) > block > throw/attack > jump > run > walk
-        if (this.buffered.attackMs > 0 && specialHeld) {
+        // 1) Direct crit follow-up after a Perfect Parry. It beats supers, bomb throw and pickup.
+        if (!cleared && this.parryCritMs > 0 && this.buffered.attackMs > 0) {
+          this.buffered.attackMs = 0;
+          this.startCritSweep(input);
+          return;
+        }
+        // 2) super (Defend + currently-held direction + Attack) > pickup/attack > roll > block > jump > run > walk
+        if (!cleared && this.buffered.attackMs > 0 && specialHeld) {
           this.buffered.attackMs = 0;
           this.tryStartSpecial(this.commandDir(input), input);
           return;
         }
-        if (this.buffered.jumpMs > 0 && input.defend) {
+        if (this.buffered.attackMs > 0) {
+          // In combat, holding Defend (even while guard-locked) never grabs items; Defend + Attack is a command.
+          const allowPickup = cleared || (!input.defend && !this.buffered.defendMs);
+          if (allowPickup && this.tryPickup()) return;
+          this.buffered.attackMs = 0;
+          if (!cleared) {
+            if (Math.abs(input.moveX) > 0.3) p.facing = input.moveX > 0 ? 1 : -1;
+            else this.autoFace();
+            if (this.heldItem === 'chroma_bomb') {
+              this.startItemThrow();
+              return;
+            }
+            this.startPlayerAttack('jab', 0, input);
+            return;
+          }
+        }
+        if (this.buffered.jumpMs > 0 && input.defend && !guardBlocked) {
           this.buffered.jumpMs = 0;
           this.startRoll(input);
           return;
         }
-        if (input.defend) {
+        if (input.defend && !guardBlocked) {
           this.startGuard();
-          return;
-        }
-        if (this.buffered.attackMs > 0) {
-          this.buffered.attackMs = 0;
-          if (Math.abs(input.moveX) > 0.3) p.facing = input.moveX > 0 ? 1 : -1;
-          else this.autoFace();
-          if (this.heldItem === 'chroma_bomb') {
-            this.startItemThrow();
-            return;
-          }
-          this.startPlayerAttack('jab', 0, input);
           return;
         }
         if (this.buffered.jumpMs > 0) {
@@ -799,18 +950,34 @@ export class CombatSim {
 
       case 'run': {
         p.moving = true;
-        if (input.defend) {
-          this.startGuard();
+        if (!cleared && this.parryCritMs > 0 && this.buffered.attackMs > 0) {
+          this.buffered.attackMs = 0;
+          this.startCritSweep(input);
           return;
         }
         if (this.buffered.attackMs > 0) {
+          const allowPickup = cleared || (!input.defend && !this.buffered.defendMs);
+          if (allowPickup && this.tryPickup()) return;
           this.buffered.attackMs = 0;
-          p.facing = this.runDir;
-          if (this.heldItem === 'chroma_bomb') {
-            this.startItemThrow();
+          if (cleared) {
+            // No attacks after the room is cleared; Attack is reserved for manual pickups.
+          } else {
+            p.facing = this.runDir;
+            if (this.heldItem === 'chroma_bomb') {
+              this.startItemThrow();
+              return;
+            }
+            this.startPlayerAttack('streak', 0, input);
             return;
           }
-          this.startPlayerAttack('streak', 0, input);
+        }
+        if (this.buffered.jumpMs > 0 && input.defend && !guardBlocked) {
+          this.buffered.jumpMs = 0;
+          this.startRoll(input);
+          return;
+        }
+        if (input.defend && !guardBlocked) {
+          this.startGuard();
           return;
         }
         if (this.buffered.jumpMs > 0) {
@@ -841,18 +1008,58 @@ export class CombatSim {
         p.moving = false;
         p.vx = 0;
         p.vy = 0;
-        if (this.buffered.attackMs > 0) {
+        if (!cleared && this.parryCritMs > 0 && this.buffered.attackMs > 0) {
           this.buffered.attackMs = 0;
-          this.tryStartSpecial(this.commandDir(input), input);
+          this.startCritSweep(input);
           return;
+        }
+        if (this.buffered.attackMs > 0) {
+          const picked = cleared && this.tryPickup();
+          if (picked) return;
+          if (!cleared) {
+            this.buffered.attackMs = 0;
+            this.tryStartSpecial(this.commandDir(input), input);
+            return;
+          }
+          // Cleared + Defend held + Attack: if no pickup was taken, do nothing (no wasted MP).
+          this.buffered.attackMs = 0;
         }
         if (this.buffered.jumpMs > 0) {
           this.buffered.jumpMs = 0;
           this.startRoll(input);
           return;
         }
-        // Releasing Defend drops the guard immediately (the 200 ms buffer only bridges tap commands).
+        // Releasing Defend drops the guard immediately.
         if (!input.defend) {
+          p.state = 'idle';
+          p.stateMs = 0;
+        }
+        break;
+      }
+
+      case 'guardBroken': {
+        p.moving = false;
+        p.vx = 0;
+        p.vy = 0;
+        p.stateMs -= dt;
+        if (p.stateMs <= 0) {
+          p.state = 'idle';
+          p.stateMs = 0;
+          this.guardLockMs = Math.max(this.guardLockMs, GUARD_REGUARD_LOCK_MS);
+          // Holding Defend through the break does not auto-guard: it must be pressed fresh.
+          this.needDefendRelease = input.defend;
+          p.invulnMs = Math.max(p.invulnMs, 80);
+          this.emit({ type: 'guardRecover', x: p.x, y: p.y });
+        }
+        break;
+      }
+
+      case 'pickup': {
+        p.moving = false;
+        p.vx = 0;
+        p.vy = 0;
+        p.stateMs -= dt;
+        if (p.stateMs <= 0) {
           p.state = 'idle';
           p.stateMs = 0;
         }
@@ -911,8 +1118,8 @@ export class CombatSim {
           this.emit({ type: 'land', x: p.x, y: p.y });
           return;
         }
-        // Air Paint Slam: Defend + Attack while airborne
-        if (this.buffered.attackMs > 0 && specialHeld) {
+        // Air Paint Slam: Defend + Attack while airborne (disabled once the room is cleared)
+        if (!cleared && this.buffered.attackMs > 0 && specialHeld) {
           this.buffered.attackMs = 0;
           const cost = this.specialCost('paint_slam');
           if (p.ink + 0.001 >= cost) {
@@ -939,9 +1146,11 @@ export class CombatSim {
           p.vy = input.moveY * this.moveSpeed() * 0.42;
           this.emit({ type: 'doubleJump', x: p.x, y: p.y });
         }
-        if (this.buffered.attackMs > 0 && !p.airAttackUsed && p.z > 10) {
+        if (!cleared && this.buffered.attackMs > 0 && !p.airAttackUsed && p.z > 10) {
           this.buffered.attackMs = 0;
           this.startDiveKick();
+        } else if (cleared && this.buffered.attackMs > 0) {
+          this.buffered.attackMs = 0;
         }
         break;
       }
@@ -961,6 +1170,7 @@ export class CombatSim {
         if (p.stateMs <= 0) {
           p.state = 'idle';
           p.stateMs = 0;
+          if (input.defend && !guardBlocked) this.startGuard();
         }
         break;
       }
@@ -1042,7 +1252,12 @@ export class CombatSim {
 
   private startGuard(): void {
     const p = this.player;
-    if (p.state !== 'guard') this.emit({ type: 'guardStart', x: p.x, y: p.y });
+    if (p.state !== 'guard') {
+      // Only a fresh Defend press opens the Perfect Parry window. Holding Defend while landing,
+      // recovering, or already guarding starts/keeps guard but never arms a parry.
+      this.guardFreshMs = this.defendEdge ? PARRY_WINDOW_MS : 0;
+      this.emit({ type: 'guardStart', x: p.x, y: p.y });
+    }
     p.state = 'guard';
     p.stateMs = 0;
     p.attack = null;
@@ -1050,6 +1265,84 @@ export class CombatSim {
     p.vx = 0;
     p.vy = 0;
     p.armor = false;
+  }
+
+  private startCritSweep(input: InputFrameLike): void {
+    const p = this.player;
+    this.parryCritMs = 0;
+    this.critCount += 1;
+    p.state = 'attack';
+    p.stateMs = 0;
+    p.attack = null;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    p.z = 0;
+    p.vz = 0;
+    if (Math.abs(input.moveX) > 0.3) p.facing = input.moveX > 0 ? 1 : -1;
+    else this.autoFace();
+    p.invulnMs = Math.max(p.invulnMs, 120);
+    const def = MOVES.crit_sweep!;
+    p.attack = { id: 'crit_sweep', def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
+    this.lastSpecial = null;
+    this.emit({ type: 'critStart', x: p.x, y: p.y, dir: p.facing });
+  }
+
+  /** Fill the guard stagger meter; returns true when the guard breaks. */
+  private addGuardStagger(amount: number): boolean {
+    if (amount <= 0) return false;
+    this.guardStagger = Math.min(GUARD_STAGGER_MAX, this.guardStagger + amount);
+    this.guardStaggerQuietMs = GUARD_STAGGER_DECAY_DELAY_MS;
+    return this.guardStagger >= GUARD_STAGGER_MAX - 0.001;
+  }
+
+  private breakGuard(dir: number): void {
+    const p = this.player;
+    p.state = 'guardBroken';
+    p.stateMs = GUARD_BREAK_MS;
+    p.attack = null;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    p.z = 0;
+    p.vz = 0;
+    this.guardFreshMs = 0;
+    this.parryCritMs = 0;
+    this.guardStagger = 0;
+    this.guardStaggerQuietMs = 0;
+    this.needDefendRelease = false;
+    this.buffered.attackMs = 0;
+    this.buffered.jumpMs = 0;
+    this.emit({ type: 'guardBreak', x: p.x, y: p.y, dir });
+  }
+
+  /** Perfect Parry: negate a hit inside the fresh-guard window, recoil the attacker, open the crit window. */
+  private resolveParry(rawDamage: number, attacker: Fighter | null, dirIn: 1 | -1, hitstop?: number): void {
+    const p = this.player;
+    this.guardFreshMs = 0;
+    this.parryCritMs = PARRY_CRIT_WINDOW_MS;
+    this.parryCount += 1;
+    p.invulnMs = Math.max(p.invulnMs, 250);
+    this.hitstopMs = Math.max(this.hitstopMs, Math.min(70, Math.max(50, hitstop ?? 55)));
+    this.emit({ type: 'parry', x: p.x, y: p.y, amount: Math.round(rawDamage), dir: dirIn });
+    if (attacker && !attacker.dead) {
+      const recoilMs = attacker.isBoss ? 200 : attacker.elite ? 250 : 450;
+      attacker.attack = null;
+      attacker.state = 'hurt';
+      attacker.stateMs = recoilMs;
+      attacker.armor = false;
+      attacker.moving = false;
+      attacker.vx = -dirIn * (attacker.isBoss ? 40 : attacker.elite ? 90 : 140);
+      attacker.vy = 0;
+      attacker.ai.token = false;
+      attacker.ai.cooldownMs = Math.max(attacker.ai.cooldownMs, 320);
+      if (attacker.ai.boss) attacker.ai.boss.attackCooldownMs = Math.max(attacker.ai.boss.attackCooldownMs, 420);
+      // Parry chips a little poise on strong enemies but never breaks it by itself.
+      if (attacker.poiseMax > 0 && attacker.poiseFortifyMs <= 0 && attacker.poise > 1) {
+        attacker.poise = Math.max(1, attacker.poise - 6);
+        attacker.poiseRegenDelayMs = ENEMY_POISE[attacker.kind as EnemyKind]?.regenDelayMs ?? 1500;
+      }
+    }
   }
 
   private tryStartSpecial(dir: SpecialDir, input: InputFrameLike): boolean {
@@ -1318,6 +1611,16 @@ export class CombatSim {
       return;
     }
 
+    // ── Perfect Parry follow-up: Crit Sweep (free radial crit) ───────────────
+    if (a.id === 'crit_sweep') {
+      if (a.t >= activeStart && !a.effectDone) {
+        a.effectDone = true;
+        this.executeCritSweep(a);
+      }
+      if (a.t >= total) this.finishPlayerAttack();
+      return;
+    }
+
     // ── super: Paint Slam (ground AoE, also a dive slam from the air) ────────
     if (a.id === 'paint_slam') {
       if (p.z > 0) {
@@ -1449,6 +1752,29 @@ export class CombatSim {
     }
     a.connected = hits > 0;
     if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 90);
+  }
+
+  private executeCritSweep(a: AttackRuntime): void {
+    const p = this.player;
+    const radius = CRIT_RADIUS;
+    const dmg = this.getCritDamage();
+    let hits = 0;
+    this.emit({ type: 'crit', x: p.x, y: p.y, radius, dir: p.facing });
+    for (const e of this.enemies) {
+      if (!this.hittable(e) || a.hit.has(e.id)) continue;
+      if (e.z > 90) continue;
+      const dist = Math.hypot(e.x - p.x, (e.y - p.y) * 1.12);
+      if (dist <= radius + e.radius * 0.45) {
+        a.hit.add(e.id);
+        this.hitEnemy(e, dmg, {
+          sourceKind: 'crit', hitstop: 140, hitstun: 520, kbX: 360, launch: true, launchVz: 480,
+          dir: e.x >= p.x ? 1 : -1, poiseDamage: 38,
+        });
+        hits++;
+      }
+    }
+    a.connected = hits > 0;
+    if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 140);
   }
 
   private executeSlam(a: AttackRuntime): void {
@@ -1638,6 +1964,7 @@ export class CombatSim {
     noCombo?: boolean;
     noInk?: boolean;
     noStain?: boolean;
+    poiseDamage?: number;
   }): number {
     // Knockdown immunity: no damage, hitstop, status, sparks or knockback while down / getting up / in wake grace.
     if (!this.hittable(target)) return 0;
@@ -1692,18 +2019,43 @@ export class CombatSim {
       const bossAi = target.ai.boss;
       if (bossAi && bossAi.phase === 1 && !bossAi.phase2Triggered && target.hp <= target.maxHp * 0.5) {
         this.triggerBossPhase(target);
+        return finalDmg;
       }
     }
 
-    if (target.armor || opts.noFlinch) {
+    // ── Strong-enemy poise: absorb hits until poise breaks, then fortify after recovery ──
+    const poiseCfg = ENEMY_POISE[target.kind as EnemyKind];
+    let poiseBroke = false;
+    if (poiseCfg && target.poiseMax > 0) {
+      target.poiseRegenDelayMs = poiseCfg.regenDelayMs;
+      if (target.poiseFortifyMs > 0) {
+        this.emit({ type: 'poiseHit', x: target.x, y: target.y, amount: Math.round(target.poise), kind: target.kind });
+        return finalDmg;
+      }
+      if (target.poise <= 0) {
+        // Already broken: further hits deal damage but never extend or refresh the stagger.
+        this.emit({ type: 'poiseHit', x: target.x, y: target.y, amount: 0, kind: target.kind });
+        return finalDmg;
+      }
+      const pd = opts.poiseDamage ?? POISE_DAMAGE[src] ?? 0;
+      target.poise = Math.max(0, target.poise - pd);
+      if (target.poise > 0) {
+        this.emit({ type: 'poiseHit', x: target.x, y: target.y, amount: Math.round(target.poise), kind: target.kind });
+        return finalDmg;
+      }
+      poiseBroke = true;
+      this.emit({ type: 'poiseBreak', x: target.x, y: target.y, kind: target.kind });
+    }
+
+    if (!poiseBroke && (target.armor || opts.noFlinch)) {
       return finalDmg;
     }
 
-    // Flinch / launch
+    // Flinch / launch (a poise break overrides attack armour and uses the longer break window)
     const kb = opts.kbX ?? 140;
     const dir = opts.dir ?? (target.x >= this.player.x ? 1 : -1);
     const stunned = opts.launch ? 'launched' : 'hurt';
-    const hitstun = opts.hitstun ?? 300;
+    const hitstun = poiseBroke && poiseCfg ? poiseCfg.breakMs : (opts.hitstun ?? 300);
     target.attack = null;
     target.ai.token = false;
     target.armor = false;
@@ -1731,6 +2083,8 @@ export class CombatSim {
     launch?: boolean;
     dir?: 1 | -1;
     noThorns?: boolean;
+    /** Guard stagger added by this hit when blocked. Defaults to a damage/weight estimate. */
+    stagger?: number;
   }): boolean {
     const p = this.player;
     if (this.phase !== 'fighting' || p.dead) return false;
@@ -1739,7 +2093,13 @@ export class CombatSim {
 
     const dirIn: 1 | -1 = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
 
-    // ── Block: holding Defend absorbs most of a hit as chip damage, no launch ──
+    // ── Perfect Parry: a hit inside the fresh-guard window is negated and opens the crit window ──
+    if (p.state === 'guard' && this.guardFreshMs > 0) {
+      this.resolveParry(rawDamage, attacker, dirIn, opts.hitstop);
+      return true;
+    }
+
+    // ── Block: holding Defend absorbs most of a hit as chip damage, no launch; blocked hits fill stagger ──
     if (p.state === 'guard') {
       let chip = rawDamage * 0.2;
       const tough = this.t('tough_hide');
@@ -1749,7 +2109,9 @@ export class CombatSim {
       p.flashMs = Math.max(p.flashMs, 90);
       if (attacker && !attacker.dead) p.facing = attacker.x >= p.x ? 1 : -1;
       if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, Math.min(50, opts.hitstop));
-      this.emit({ type: 'guardHit', x: p.x, y: p.y, amount: chip, dir: dirIn });
+      const stagger = opts.stagger ?? Math.max(10, Math.round(rawDamage * 1.1 + (opts.launch ? 6 : 0)));
+      const broke = this.addGuardStagger(stagger);
+      this.emit({ type: 'guardHit', x: p.x, y: p.y, amount: chip, dir: dirIn, radius: stagger });
       if (p.hp <= 0) {
         if (this.t('second_wind') > 0 && !this.secondWindUsed) {
           this.secondWindUsed = true;
@@ -1759,11 +2121,14 @@ export class CombatSim {
           p.state = 'idle';
           p.stateMs = 0;
           p.vx = 0; p.vy = 0; p.z = 0; p.vz = 0;
+          this.guardFreshMs = 0;
           this.emit({ type: 'secondWind', x: p.x, y: p.y });
-        } else {
-          this.killPlayer();
+          return true;
         }
+        this.killPlayer();
+        return true;
       }
+      if (broke) this.breakGuard(dirIn);
       return true;
     }
 
@@ -1897,12 +2262,27 @@ export class CombatSim {
   private onVictory(bonusChroma: number): void {
     if (this.phase !== 'fighting') return;
     this.phase = 'victory';
-    this.finishTimerMs = 1100;
     this.addCombatVictory(bonusChroma);
-    // Room clear: +20 MP and collect any pickup still lying on the floor.
+    // Room clear: +20 MP. Leftover items stay on the floor; nothing is vacuumed up.
     this.addInk(20);
-    this.collectAllPickups();
+    this.finishTimerMs = 0;
+    this.hitstopMs = 0;
+    this.exitOpen = true;
+    this.exitOpenMs = 0;
+    this.exitReached = false;
+    // No post-victory hits from delayed enemy blasts.
+    this.blasts = this.blasts.filter((b) => b.source !== 'enemy');
+    // Guard/parry state is irrelevant once the fight is over; reset so the exit run is clean.
+    this.guardFreshMs = 0;
+    this.parryCritMs = 0;
+    this.guardStagger = 0;
+    this.guardStaggerQuietMs = 0;
+    this.guardLockMs = 0;
+    this.needDefendRelease = false;
+    this.buffered.attackMs = 0;
+    if (this.player.state === 'guard' || this.player.state === 'guardBroken') this.player.state = 'idle';
     this.emit({ type: 'roomClear', x: 640, y: 360 });
+    this.emit({ type: 'exitOpen', x: EXIT_TRIGGER_X, y: 590 });
   }
 
   // ── enemies ──────────────────────────────────────────────────────────────
@@ -1953,7 +2333,10 @@ export class CombatSim {
       airJumpsLeft: 0, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: isBoss, shield: 0, shieldMs: 0, chromaValue: base.chroma,
-      elite: !!base.elite, isBoss, ai,
+      elite: !!base.elite, isBoss,
+      poise: ENEMY_POISE[kind]?.max ?? 0, poiseMax: ENEMY_POISE[kind]?.max ?? 0,
+      poiseFortifyMs: 0, poiseRegenDelayMs: ENEMY_POISE[kind]?.regenDelayMs ?? 0,
+      ai,
     };
     this.enemies.push(f);
     return f;
@@ -2006,6 +2389,11 @@ export class CombatSim {
             e.stateMs = 0;
             e.vx = 0;
             e.armor = e.isBoss;
+            if (e.poiseMax > 0) {
+              // Was this a poise break (not a parry recoil)? Refill and fortify.
+              if (e.poise <= 0) this.restorePoiseAfterBreak(e);
+              else e.poiseRegenDelayMs = ENEMY_POISE[e.kind as EnemyKind]?.regenDelayMs ?? 1500;
+            }
           }
           break;
         }
@@ -2031,6 +2419,7 @@ export class CombatSim {
             e.state = 'idle';
             e.stateMs = 0;
             e.armor = e.isBoss;
+            this.restorePoiseAfterBreak(e);
             // Wake-up grace: stays invulnerable for 150 ms after fully standing.
             e.invulnMs = Math.max(e.invulnMs, WAKE_GRACE_MS);
             e.ai.cooldownMs = Math.max(e.ai.cooldownMs, 220);
@@ -2057,6 +2446,8 @@ export class CombatSim {
             e.state = 'idle';
             break;
           }
+          // Safety: a strong enemy that somehow reaches neutral with zero poise always recovers fortified.
+          if (e.poiseMax > 0 && e.poise <= 0 && e.poiseFortifyMs <= 0) this.restorePoiseAfterBreak(e);
           if (e.isBoss) {
             this.updateBossAI(e, dt);
           } else {
@@ -2282,6 +2673,10 @@ export class CombatSim {
     // Active start effects
     if (a.t >= activeStart && !a.effectDone) {
       a.effectDone = true;
+      if (!def.special && (def.id === 'dull_swing' || def.id === 'gilded_slam' || def.id === 'boss_sweep' || def.id === 'rusher_dash' || def.id === 'neon_dash')) {
+        // Role-coloured swing arc so enemy melee releases read at a glance (distinct from player arcs).
+        this.emit({ type: 'enemySwing', x: e.x, y: e.y, dir: e.facing, kind: e.kind, move: def.id });
+      }
       if (def.moveSpeed) {
         a.moveDir = e.facing;
       }
@@ -2294,6 +2689,7 @@ export class CombatSim {
           const dir: 1 | -1 = p.x >= cx ? 1 : -1;
           const hit = this.hitPlayer(e.damage * def.dmgMul, e, {
             hitstop: def.hitstop, hitstun: def.hitstun, kbX: def.kbX, launch: true, dir,
+            stagger: ENEMY_ATTACK_STAGGER[def.id] ?? 40,
           });
           if (hit) a.hit.add(0);
         }
@@ -2316,6 +2712,7 @@ export class CombatSim {
           const hitDir: 1 | -1 = p.x >= e.x ? 1 : -1;
           const hit = this.hitPlayer(e.damage * def.dmgMul, e, {
             hitstop: def.hitstop, hitstun: def.hitstun, kbX: def.kbX, launch: !!def.launch, dir: hitDir,
+            stagger: ENEMY_ATTACK_STAGGER[def.id] ?? Math.max(12, Math.round(e.damage * 1.4 + (def.launch ? 6 : 0))),
           });
           if (hit) a.hit.add(0);
         }
@@ -2346,6 +2743,17 @@ export class CombatSim {
       }
       this.tokenGrantCooldownMs = Math.max(this.tokenGrantCooldownMs, 260);
     }
+  }
+
+  /** Called whenever a broken strong enemy finishes its stagger/knockdown and is ready to act again. */
+  private restorePoiseAfterBreak(e: Fighter): void {
+    if (e.poiseMax <= 0 || e.poise > 0) return;
+    const cfg = ENEMY_POISE[e.kind as EnemyKind];
+    if (!cfg) return;
+    e.poise = e.poiseMax;
+    e.poiseFortifyMs = cfg.fortifyMs;
+    e.poiseRegenDelayMs = cfg.regenDelayMs;
+    this.emit({ type: 'poiseRestore', x: e.x, y: e.y, kind: e.kind });
   }
 
   private enemyRecoverCooldown(e: Fighter): number {
@@ -2447,6 +2855,10 @@ export class CombatSim {
     e.invulnMs = Math.max(e.invulnMs, 950);
     e.vx = 0;
     e.vy = 0;
+    // Phase 2 resets the poise bar and briefly fortifies it; the transition itself cannot be broken.
+    e.poise = e.poiseMax;
+    e.poiseFortifyMs = ENEMY_POISE.curator?.fortifyMs ?? 3000;
+    e.poiseRegenDelayMs = ENEMY_POISE.curator?.regenDelayMs ?? 2000;
     this.emit({ type: 'bossPhase', x: e.x, y: e.y });
     if (!boss.summonDone) {
       boss.summonDone = true;
@@ -2507,6 +2919,62 @@ export class CombatSim {
     this.spawnPickup(kind, e.x, e.y);
   }
 
+  /** Returns why an item cannot be picked up right now, or null when it can. */
+  private pickupBlockReason(kind: ItemKind): string | null {
+    const p = this.player;
+    if (kind === 'ink_soda' && p.ink >= MP_CAP - 0.5) return 'MP FULL';
+    if (kind === 'paint_carton' && p.hp >= p.maxHp - 0.5) return 'HP FULL';
+    if (kind === 'guard_badge' && p.shield > 0) return 'BADGE READY';
+    if (kind === 'chroma_bomb' && this.heldItem === 'chroma_bomb') return 'SLOT FULL';
+    return null;
+  }
+
+  /** The nearest landed pickup in reach, with usability, for prompts and manual pickup. */
+  pickupPrompt(): { id: number; kind: ItemKind; usable: boolean; reason: string | null } | null {
+    const p = this.player;
+    if (p.dead || p.z > 20) return null;
+    let best: Pickup | null = null;
+    let bestDist = Infinity;
+    for (const pk of this.pickups) {
+      if (!pk.landed) continue;
+      const dist = Math.hypot(p.x - pk.x, (p.y - pk.y) * 1.3);
+      if (dist <= ITEM_DEFS[pk.kind].pickupRadius && dist < bestDist) {
+        bestDist = dist;
+        best = pk;
+      }
+    }
+    if (!best) return null;
+    const reason = this.pickupBlockReason(best.kind);
+    return { id: best.id, kind: best.kind, usable: reason === null, reason };
+  }
+
+  /** Attack near a usable item: pick it up/use it instead of attacking. */
+  private tryPickup(): boolean {
+    const prompt = this.pickupPrompt();
+    if (!prompt || !prompt.usable) return false;
+    const pk = this.pickups.find((k) => k.id === prompt.id);
+    if (!pk) return false;
+    this.startPickup(pk);
+    return true;
+  }
+
+  private startPickup(pk: Pickup): void {
+    const p = this.player;
+    this.buffered.attackMs = 0;
+    p.state = 'pickup';
+    p.stateMs = PICKUP_MS;
+    p.attack = null;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    p.z = 0;
+    p.vz = 0;
+    if (Math.abs(pk.x - p.x) > 3) p.facing = pk.x > p.x ? 1 : -1;
+    this.pickups = this.pickups.filter((k) => k.id !== pk.id);
+    this.emit({ type: 'pickupStart', x: pk.x, y: pk.y, kind: pk.kind });
+    this.applyPickup(pk);
+  }
+
   private applyPickup(pk: Pickup): void {
     const p = this.player;
     const def = ITEM_DEFS[pk.kind];
@@ -2528,10 +2996,9 @@ export class CombatSim {
     this.emit({ type: 'pickup', kind: pk.kind, x: p.x, y: p.y - 40, amount, text: def.name });
   }
 
+  /** Pickups only fall and settle. Nothing is collected on contact; Attack near an item picks it up. */
   private updatePickups(dt: number): void {
     if (this.pickups.length === 0) return;
-    const p = this.player;
-    const keep: Pickup[] = [];
     for (const pk of this.pickups) {
       pk.ageMs += dt;
       if (!pk.landed) {
@@ -2543,30 +3010,6 @@ export class CombatSim {
           pk.landed = true;
         }
       }
-      let taken = false;
-      if (pk.landed && !p.dead && p.z <= 20) {
-        const dist = Math.hypot(p.x - pk.x, (p.y - pk.y) * 1.3);
-        if (dist <= ITEM_DEFS[pk.kind].pickupRadius) {
-          if (pk.kind === 'chroma_bomb' && this.heldItem === 'chroma_bomb') {
-            // slot is full: leave the bomb on the floor
-          } else {
-            taken = true;
-            this.applyPickup(pk);
-          }
-        }
-      }
-      if (!taken) keep.push(pk);
-    }
-    this.pickups = keep;
-  }
-
-  /** Room clear: leftover pickups are auto-collected so nothing useful is lost to the fade-out. */
-  private collectAllPickups(): void {
-    const left = this.pickups;
-    this.pickups = [];
-    for (const pk of left) {
-      if (pk.kind === 'chroma_bomb' && this.heldItem === 'chroma_bomb') continue;
-      this.applyPickup(pk);
     }
   }
 
@@ -2629,6 +3072,7 @@ export class CombatSim {
             const dir: 1 | -1 = p.x >= b.x ? 1 : -1;
             this.hitPlayer(b.damage, null, {
               hitstop: 70, hitstun: 340, kbX: 240, launch: false, dir, noThorns: true,
+              stagger: b.kind === 'glob' ? 14 : 10,
             });
           }
         }
@@ -2814,6 +3258,9 @@ export class CombatSim {
       hitstopMs: Math.round(this.hitstopMs),
       finishTimerMs: Math.round(this.finishTimerMs),
       readyToFinish: this.readyToFinish,
+      exitOpen: this.exitOpen,
+      exitOpenMs: Math.round(this.exitOpenMs),
+      exitReached: this.exitReached,
       player: {
         x: Math.round(this.player.x), y: Math.round(this.player.y), z: Math.round(this.player.z),
         hp: Math.round(this.player.hp), maxHp: this.player.maxHp, ink: Math.round(this.player.ink),
@@ -2824,6 +3271,9 @@ export class CombatSim {
         airJumpsLeft: this.player.airJumpsLeft, doubleJumped: this.player.doubleJumped,
         rollCooldownMs: Math.round(this.player.rollCooldownMs), heldItem: this.heldItem,
         attackPhase: this.attackPhaseOf(this.player),
+        guardStagger: Math.round(this.guardStagger), guardFreshMs: Math.round(this.guardFreshMs),
+        parryCritMs: Math.round(this.parryCritMs), guardLockMs: Math.round(this.guardLockMs),
+        mpRegenPerS: Number(this.mpRegenRate().toFixed(2)),
       },
       enemies: this.enemies.map((e) => ({
         id: e.id, kind: e.kind as EnemyKind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z),
@@ -2831,8 +3281,11 @@ export class CombatSim {
         attack: e.attack?.id ?? null, attackT: Math.round(e.attack?.t ?? 0), token: e.ai.token,
         dead: e.dead, armor: e.armor, markedMs: Math.round(e.markedMs), stainStacks: e.stainStacks,
         elite: e.elite, isBoss: e.isBoss, invulnMs: Math.round(e.invulnMs),
+        poise: Math.round(e.poise * 10) / 10, poiseMax: e.poiseMax,
+        poiseFortifyMs: Math.round(e.poiseFortifyMs),
       })),
       heldItem: this.heldItem,
+      pickupPrompt: this.pickupPrompt(),
       pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, x: Math.round(pk.x), y: Math.round(pk.y), z: Math.round(pk.z), landed: pk.landed })),
       waveIndex: this.waveIndex,
       waveCount: this.waves.length,
