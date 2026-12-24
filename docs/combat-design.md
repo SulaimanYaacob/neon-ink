@@ -1,8 +1,50 @@
-# NEON INK — Combat & Systems Design (LF2-simple, dark-fantasy rework passes)
+# NEON INK ? Combat & Systems Design (LF2-simple, dark-fantasy rework + Endless Depths passes)
 
-> **Current pass: dark-fantasy rework, Slice A.** The section *"Dark-fantasy pass (Slice A) — current rules"* below wins wherever older paragraphs conflict (RED is now Perfect-Parryable; every enemy has two basics + a special; Wardens, Shrine/Forge, 9 rooms / 4 districts, save v2, curses/tempers, accessibility). Older sections are kept for the full numeric move tables and earlier rationale. Source of truth remains `src/game/combat.ts`.
+> **Current passes:** **Slice B ? Endless Depths** (first section below: depth structure, affix rotation, scaling, Cash Out, Ember Ward / Cinder Pact / Grave Tithe) and **Slice A ? dark-fantasy rework** (second section: RED Perfect-Parry, second basics, Wardens, Shrine/Forge, 9 rooms / 4 districts, save v2, curses/tempers, accessibility). Where either conflicts with older paragraphs, the newer section wins. Source of truth remains `src/game/combat.ts` / `run.ts` / `endless.ts`.
 
 Source of truth: `src/game/combat.ts`, `src/game/data.ts`, `src/game/pixelItems.ts`, `src/game/pixelTags.ts`, `src/game/run.ts`, `src/game/bot.ts`, `src/core/types.ts`, `src/core/input.ts`, `src/game/GameScene.ts`, `src/app.ts`. Update this file when tuning changes. All numbers below are from the current code; constants live at the top of `src/game/combat.ts` unless noted.
+
+## Endless Depths pass (Slice B) — current rules
+
+This pass adds **Endless Depths**.
+
+### Entry & run lifecycle
+
+- **Unlock:** Endless is available once `meta.wins > 0` (first Curator kill in the story run). The Title screen shows an **Endless Depths** button only when unlocked (`endlessUnlocked(meta)`).
+- **Fresh start:** Title → Endless → style select (same 3 styles + seed + Ascension 0–5) → `startEndlessRun(seed, style, ascension, meta)`: Depth 1; **Ascension applies and stacks** with depth scaling; a **starter draft** of 3 Ink Tags (pick 1; `run.reward.nodeId === 'endless-draft'`); **Cinder Pact** boon active when `boon_cinder_pact` is unlocked and `meta.cinderPact` is on; Fresh Can / Extra Reroll perks apply as in story runs.
+- **Descend:** after any story Curator win the Results screen offers **Descend** (`descendIntoEndless(run, meta)`): keeps HP/MP/Chroma/tags/curses/tempers/rerolls and converts the run into Endless Depth 1 (path, stats, result, marks and reward reset; no second draft; Cinder Pact re-evaluated from meta). Story marks were already banked by the victory finalize.
+- **Depth advance:** each cleared room at Depth `d` records the room, pushes `endless.depth` to `d + 1`, regenerates `endless.choices` for the new depth and rolls a tag reward (elite odds for Elite / Warden / Ascendant boss floors). Boss floors do **not** end an Endless run. `run.nextStep` stays 0 in Endless; `run.endless = { depth, choices, maxDepth }`.
+- **Cash Out:** offered on every Endless Next screen once at least one depth is cleared (never during the opening draft). Confirming sets `run.flags.cashedOut` and finalizes the run as a cash-out. `cashOutBonus(depthCleared, asc) = round((2 × depth + 25 × floor(depth / 10)) × (100 + 5 × asc) / 100)`; `depthCleared = run.path.length`. Death banks `floor(cashOutBonus(depthCleared, asc) / 2)`.
+- **Marks:** `calculateMarks` = `2 × roomsCleared + 4 × elitesCleared` (+15 story-win bonus only for story victories). Endless cash-out adds the full bonus; Endless death adds half. Endless `finalizeRun` never increments `meta.wins` or `bestTimeMs`; it increments `meta.runs`, updates `meta.bestCombo`, `meta.bestEndlessDepth = max(meta.bestEndlessDepth, run.endless.maxDepth)` and `meta.bestEndlessCashOut = max(meta.bestEndlessCashOut, marksAwarded)`.
+
+### Depth structure (`src/game/endless.ts`, `src/game/map.ts`)
+
+- **Forced floors:** Warden at depths 5, 15, 25, … (`depth % 10 === 5`, single `warden` node); **Ascendant Curator** at depths 10, 20, 30, … (`depth % 10 === 0`, single `boss` node labelled `Ascendant Curator`, encounter `ascendant: true` → `curator_ascendant` art + `ASCENDANT CURATOR` nameplate).
+- **Regular floors:** 2–3 distinct room choices from Skirmish (34), Elite (22), Shrine (11), Forge (11), Supply (11), Refuge (11), always including at least one combat room. Deterministic per `(seed, depth)`.
+- **District/backdrop:** `depthDistrict(d)` cycles 1–4 (`((d - 1) % 4) + 1`); Warden floors use Rooftop Marquee (3), Ascendant floors The Reliquary (4).
+- **Affix rotation:** band = `floor((depth - 1) / 5)`. Order: `blood_moon → frenzy → iron_hide → swift → grasp → sunder`. Band 0 = `[affix0 I]`; band 1 = `[affix0 I, affix1 I]`; band 2+ = `[previous affix II, current affix I]` (max 2 active; rank II from depth 11; rank I again when an affix cycles back).
+  - **Blood Moon** (I/II): enemy special cooldowns ×0.85 / ×0.75.
+  - **Frenzy** (I/II): enemy recovery between attacks ×0.8 / ×0.65 (regular recovery + boss attack cooldown).
+  - **Iron Hide** (I/II): strong enemies and Wardens gain +40% / +80% poise (max poise ×1.4 / ×1.8).
+  - **Swift** (I/II): enemy movement speed ×1.12 / ×1.24 (regular AI, Warden AI, boss AI).
+  - **Grasp** (I/II): Evade Roll cooldown ×1.25 / ×1.5 (stacks with curses/tags; Double Step still zeroes it).
+  - **Sunder** (I/II): RED specials surface as **PURPLE** 50% / 100% of the time at cast (effective class is stored on the attack and drives telegraph/badge/hitPlayer — roll fails, parry/block work).
+- **Depth scaling:** linear per depth beyond 1: **HP ×(1 + 0.07 × (depth − 1))**, **enemy damage ×(1 + 0.04 × (depth − 1))**; story district multipliers are not applied in Endless (the district only picks the backdrop). Ascension multipliers stack on top. Regular-enemy **token limit** rises with depth: `2 + min(2, floor(depth / 10))` (2 → 3 at Depth 10 → 4 at Depth 20); boss adds remain capped at 1.
+- **Endless encounters** (`generateEndlessEncounter`): waves grow with depth. Wave 1 = `min(7, 2 + floor(depth / 5) [+1 elite room])` enemies, wave 2 = `min(10, 3 + floor(depth / 3) [+1 elite room])`; heavy budget (Gilded / Neon Rusher bodyguards) = `min(12, depth ≥ 5 ? floor((depth + [2 if elite room]) / 3) : [1 if elite room else 0])`, split ~45% into wave 1 and the rest into wave 2 (+1 heavy in elite rooms); heavies are 42% Gilded / 58% Neon Rusher (55% Gilded at depth ≥ 14); each wave holds at most 2 Spitters. Ascension ≥ 2 adds one extra goon to wave 2, ≥ 4 adds a Dull. Wardens bring a retainer from Depth 15+ and a second from Depth 25+.
+
+### Ember Ward, Cinder Pact, Grave Tithe, Cinder Hoard (`src/game/combat.ts`, `src/game/run.ts`)
+
+- **Ember Ward** (tag, rare, stack ×2, 2 Embers shown as orbiting motes + HUD pips): each **blocked hit** (a normal/PURPLE hit resolved through the block branch with Rin surviving) stores **+1 Ember** up to the cap = `3 + (stacks − 1) + (Cinder Hoard ? 1 : 0)` (stack 1 → 3, stack 2 → 4, +1 with Cinder Hoard). Events: `emberGain { embers }`. The **next Crit Sweep spent Embers** releases an ink nova: radius `150 + 22 × (embers − 1)`, damage `14 × embers`, poise `16 × embers` to every hittable enemy in radius (source `'ember'`, counts as a crit kill for Grave Tithe); all Embers are consumed (`ember = 0`), event `emberNova { radius, amount, embers }`. No Embers → plain Crit Sweep.
+- **Cinder Pact** (boon, Hideout unlock `boon_cinder_pact`, 30 marks, requires Depth 5, meta toggle `cinderPact`): at run start `run.cinderPact` snapshots unlock ∧ toggle; `CombatSim` rooms start with **+1 Ember** when Ember Ward is held; the **first blocked hit each room** triggers an ember burst (`cinderBurst { radius: 132, amount: 18 }`, 18 fire damage + 14 poise to enemies in radius, once per room) and also stores that hit's Ember; visual ember pigment on Rin's gauntlet in `GameScene`. `cinderPactUsed` resets every room (new sim).
+- **Grave Tithe** (tag, rare, stack ×2): Finisher and Crit kills (including Ember-nova kills released by a Crit Sweep) heal `2 HP × stacks`, clamped to `maxHp`; event `titheHeal { amount }`.
+- **Cinder Hoard** (Forge temper, base price 30): +1 Ember cap. Only stocked by `makeForgeOffers` once the run holds Ember Ward.
+- **Hideout unlocks:** `boon_cinder_pact` (Depth 5, 30 marks), `tag_ember_ward` (Depth 5, 40 marks), `tag_grave_tithe` (Depth 10, 50 marks). `unlockWithMarks` rejects a purchase while `meta.bestEndlessDepth < minDepth`. Once unlocked, Ember Ward and Grave Tithe enter the reward pool of **both** modes (and shop/shrine/refuge rolls).
+
+### Persistence, debug & UI
+
+- **Schema v2 extended (no version bump):** `RunState` gains `endless?`, `cinderPact?`, `flags.cashedOut?`; `MetaState` gains `bestEndlessDepth`, `bestEndlessCashOut`, `cinderPact`. `sanitizeRun` validates Endless saves (depth 1–9999, maxDepth ≥ 1, 1–3 valid choice nodes, `nextStep === 0`, no pending reward/shop/result); story saves are validated as before; v1 saves are still discarded. `canSaveRun` in Endless saves whenever no reward/shop is pending and the run has not ended (after draft/tag picks, support/event leaves, descend). Continue on an Endless save opens the Next hub.
+- **Snapshot additions:** `depth`, `affixes`, `ascendantEncounter`, `ember`, `emberCap`, `cinderPact`, `cinderPactUsed`; enemy `attackClass` reports the effective class (Sunder). New events `emberGain`, `emberNova`, `cinderBurst`, `titheHeal`; new damage source `'ember'` (ember-orange hit sparks). `GameScene` renders Ember motes, the Cinder Pact gauntlet pigment/ready sigil, the cinder burst and ember nova rings, and `+N` tithe heal floaters; all respect `reducedFx`.
+- **UI:** Title Endless button (unlocked only), Endless style select, Next hub with depth header, affix pills, forced room buttons, Cash Out (two-step arm → confirm) with preview, opening-draft heading, results (cash-out / death) with bonus breakdown + depth history + records, story victory results Descend button, Hideout records + depth-locked unlock buttons + Cinder Pact toggle, HUD depth/affix/ember/pact chips.
 
 ## Dark-fantasy pass (Slice A) — current rules
 

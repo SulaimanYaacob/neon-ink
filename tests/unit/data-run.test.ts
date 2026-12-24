@@ -40,17 +40,20 @@ describe('Rng', () => {
 });
 
 describe('Data integrity', () => {
-  it('has 25 tags: 21 base + 4 unlockable (includes Steady Drip regen perk)', () => {
-    expect(TAGS.length).toBe(25);
+  it('has 27 tags: 21 base + 6 unlockable (includes Steady Drip regen perk, Ember Ward and Grave Tithe)', () => {
+    expect(TAGS.length).toBe(27);
     expect(BASE_TAG_IDS.length).toBe(21);
-    expect(TAGS.filter((t) => t.unlockId !== null).length).toBe(4);
-    expect(new Set(TAGS.map((t) => t.id)).size).toBe(25);
+    expect(TAGS.filter((t) => t.unlockId !== null).length).toBe(6);
+    expect(new Set(TAGS.map((t) => t.id)).size).toBe(27);
     expect(TAG_BY_ID.steady_drip.description.toLowerCase()).toContain('regeneration');
   });
-  it('has 3 styles, 8 unlocks, 6 ascensions', () => {
+  it('has 3 styles, 11 unlocks (incl. 3 depth-gated Endless unlocks), 6 ascensions', () => {
     expect(STYLES.length).toBe(3);
-    expect(UNLOCKS.length).toBe(8);
-    expect(new Set(UNLOCKS.map((u) => u.id)).size).toBe(8);
+    expect(UNLOCKS.length).toBe(11);
+    expect(new Set(UNLOCKS.map((u) => u.id)).size).toBe(11);
+    expect(UNLOCKS.filter((u) => (u.minDepth ?? 0) > 0).map((u) => [u.id, u.minDepth])).toEqual([
+      ['boon_cinder_pact', 5], ['tag_ember_ward', 5], ['tag_grave_tithe', 10],
+    ]);
     for (const s of STYLES) {
       if (s.unlockId) expect(UNLOCKS.some((u) => u.id === s.unlockId)).toBe(true);
     }
@@ -209,7 +212,7 @@ describe('Run flow', () => {
     let seen = new Set<string>();
     const rng2 = new Rng(99);
     for (let i = 0; i < 200; i++) {
-      for (const id of rollTagChoices(rng2, {}, ['tag_ricochet_ink', 'tag_double_step', 'tag_chromatic_echo', 'tag_tough_hide'], 'elite', 3)) seen.add(id);
+      for (const id of rollTagChoices(rng2, {}, TAGS.filter((t) => t.unlockId).map((t) => t.unlockId as string), 'elite', 3)) seen.add(id);
     }
     for (const id of unlockable) expect(seen.has(id)).toBe(true);
     // run snapshot includes unlocks for its rewards

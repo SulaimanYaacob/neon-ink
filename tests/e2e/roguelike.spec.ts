@@ -34,7 +34,7 @@ test.describe('Roguelike systems & meta', () => {
     await page.evaluate(() => (window as any).__NEONINK__.setMarks(30));
     await page.evaluate(() => (window as any).__NEONINK__.setSeenIntro(true));
     await page.locator('[data-act="open-hideout"]').click();
-    await expect(page.locator('.unlock-card')).toHaveCount(8);
+    await expect(page.locator('.unlock-card')).toHaveCount(11);
     await expect(page.locator('[data-act="buy-unlock"][data-unlock="style_flow"]')).toBeEnabled();
     await expect(page.locator('[data-act="buy-unlock"][data-unlock="style_ink"]')).toBeEnabled();
     await page.locator('[data-act="buy-unlock"][data-unlock="style_flow"]').click();
@@ -73,7 +73,7 @@ test.describe('Roguelike systems & meta', () => {
     await expect(page.locator('.style-side')).toContainText('Ink Pressure III');
     // Unlockable tag appears in tag card when unlocked
     st = await getState(page);
-    expect(st.meta.unlocks.length).toBe(8);
+    expect(st.meta.unlocks.length).toBe(11);
     expect(errors).toEqual([]);
   });
 

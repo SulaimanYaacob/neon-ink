@@ -1,5 +1,5 @@
 /**
- * 25 hand-built Ink Tag pictograms as dark-fantasy reliquary seals (24×24 logical pixels).
+ * 27 hand-built Ink Tag pictograms as dark-fantasy reliquary seals (24×24 logical pixels).
  * Design system:
  *  - Every tag is a forged "reliquary plate": 1 px ink outline, a 1–2 px bevelled rarity frame
  *    (common = cool steel-cyan, rare = aged gold, epic = blood-violet/rose), a dark archetype
@@ -200,7 +200,7 @@ function footprint(b: PixBuf, x: number, y: number, c: RGB, hi?: RGB): void {
   }
 }
 
-// ── the 25 pictograms ─────────────────────────────────────────────────────
+// ── the 27 pictograms ─────────────────────────────────────────────────────
 
 function drawSymbol(b: PixBuf, id: string): void {
   const P = C.paper; const D = C.paperDim;
@@ -477,6 +477,29 @@ function drawSymbol(b: PixBuf, id: string): void {
       b.rect(8, 9, 2, 2, C.ink); b.rect(14, 9, 2, 2, C.ink);
       b.rect(8, 12, 2, 2, C.ink); b.rect(14, 12, 2, 2, C.ink);
       b.rect(6, 6, 12, 1, D); b.set(18, 12, P);
+      break;
+    }
+    case 'ember_ward': {
+      // ember flame held inside a warded ring with rising sparks
+      const c = C.orange; const h = C.goldHi;
+      b.rect(5, 8, 2, 2, C.gold); b.rect(4, 10, 1, 4, C.gold); b.rect(5, 15, 2, 2, C.gold);
+      b.rect(17, 8, 2, 2, C.gold); b.rect(19, 10, 1, 4, C.gold); b.rect(17, 15, 2, 2, C.gold);
+      b.rect(11, 6, 2, 3, c); b.rect(10, 8, 4, 4, c); b.rect(9, 11, 6, 5, c); b.rect(10, 16, 4, 2, c);
+      b.rect(8, 13, 8, 3, c); b.rect(9, 11, 2, 3, h); b.rect(11, 9, 1, 3, h);
+      b.rect(11, 13, 2, 3, P); b.rect(12, 12, 1, 1, P);
+      b.rect(13, 16, 2, 1, C.orangeDark);
+      sparkle(b, 16, 6, h, 1); b.set(7, 7, C.goldHi); b.set(18, 16, C.gold);
+      break;
+    }
+    case 'grave_tithe': {
+      // arched tombstone with an engraved cross beneath a blood-rose tithe drop
+      const c = C.paper; const h = C.goldHi;
+      b.rect(8, 8, 8, 2, c); b.rect(7, 10, 10, 8, c); b.rect(6, 16, 12, 2, C.paperDim);
+      b.rect(7, 10, 1, 6, P); b.rect(15, 10, 2, 8, C.paperDim);
+      b.rect(11, 10, 2, 6, C.ink); b.rect(9, 12, 6, 2, C.ink);
+      b.rect(11, 4, 2, 2, C.rose); b.rect(10, 6, 4, 2, C.roseHi); b.set(11, 5, C.roseHi);
+      b.rect(4, 18, 4, 1, h); b.rect(16, 18, 4, 1, h); b.rect(5, 17, 2, 1, C.gold);
+      b.set(18, 17, C.gold);
       break;
     }
     default:

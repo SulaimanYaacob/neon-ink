@@ -8,12 +8,14 @@ export type WardenKind = 'iron' | 'sparks';
 
 export interface MapNode {
   id: string;
-  step: number; // 0..7 regular rooms, 8 = boss
+  step: number; // story: 0..7 regular rooms, 8 = boss; endless: depth - 1
   type: NodeType;
   district: DistrictId;
   label: string;
   subtitle: string;
   seed: number;
+  /** Endless Depths rooms only: the 1-based depth this room belongs to. */
+  depth?: number;
 }
 
 export interface RunMap {
@@ -30,6 +32,8 @@ export interface Encounter {
   waves: EnemyType[][];
   /** Present on warden nodes: which champion guards the room. */
   warden?: WardenKind;
+  /** Endless Depths boss floors: the Curator appears as the Ascendant Curator. */
+  ascendant?: boolean;
 }
 
 /** Room count and indices for the 9-room story run (8 steps + boss at step 8, done at 9). */
@@ -133,11 +137,13 @@ export function mapChoices(map: RunMap, nextStep: number): MapNode[] {
 
 /** Generate a deterministic encounter for a node. */
 export function generateEncounter(node: MapNode, ascension = 0): Encounter {
+  // Endless Depths rooms use depth-driven hordes instead of story district layouts.
+  if (node.depth) return generateEndlessEncounter(node, ascension);
   const rng = new Rng(hashString(`${node.seed}:encounter:${ascension}`));
   const d = node.district;
 
   if (node.type === 'boss') {
-    return { nodeId: node.id, type: node.type, district: 4, waves: [['curator']] };
+    return { nodeId: node.id, type: node.type, district: d, waves: [['curator']], ascendant: !!node.depth };
   }
 
   if (node.type === 'warden') {
@@ -174,6 +180,64 @@ export function generateEncounter(node: MapNode, ascension = 0): Encounter {
   const wave1 = generateSkirmishWave(d, rng, 0);
   const wave2 = generateSkirmishWave(d, rng, 1);
   return { nodeId: node.id, type: node.type, district: d, waves: [wave1, wave2] };
+}
+
+/**
+ * Endless Depths encounter. Depth drives the horde: waves grow every few depths and elite heavies
+ * (Gilded / Neon Rusher) join from Depth 8 on. Wardens and the Ascendant Curator stay singular
+ * champions (deeper Wardens bring a retainer). Ascension adds the same backups as story runs.
+ */
+function generateEndlessEncounter(node: MapNode, ascension: number): Encounter {
+  const depth = Math.max(1, node.depth ?? 1);
+  const rng = new Rng(hashString(`${node.seed}:encounter:endless:${ascension}:${depth}`));
+  const d = node.district;
+
+  if (node.type === 'boss') {
+    return { nodeId: node.id, type: node.type, district: 4, waves: [['curator']], ascendant: true };
+  }
+  if (node.type === 'warden') {
+    const warden: WardenKind = rng.chance(0.5) ? 'iron' : 'sparks';
+    const enemy: EnemyType = warden === 'iron' ? 'gilded' : 'neon_rusher';
+    const wave: EnemyType[] = [enemy];
+    // Retainers arrive on the deeper Warden floors (15+, 25+).
+    if (depth >= 15) wave.push(rng.pick(['dull', 'rusher'] as const));
+    if (depth >= 25) wave.push(rng.pick(['dull', 'rusher', 'spitter'] as const));
+    return { nodeId: node.id, type: node.type, district: d, waves: [wave], warden };
+  }
+  if (node.type === 'shrine' || node.type === 'forge') {
+    return { nodeId: node.id, type: node.type, district: d, waves: [] };
+  }
+
+  const isEliteRoom = node.type === 'elite';
+  const goonPool: EnemyType[] = ['dull', 'rusher', 'spitter'];
+  const w1Count = Math.min(7, 2 + Math.floor(depth / 5) + (isEliteRoom ? 1 : 0));
+  const w2Count = Math.min(10, 3 + Math.floor(depth / 3) + (isEliteRoom ? 1 : 0));
+  // Heavy budget: how many Gilded / Neon Rusher bodyguards appear across the two waves.
+  // Depths 1-4 stay light (elite rooms only); from Depth 6 on the horde grows with depth.
+  const heavyBudget = Math.min(12, depth >= 5 ? Math.floor((depth + (isEliteRoom ? 2 : 0)) / 3) : isEliteRoom ? 1 : 0);
+  const w1Heavy = Math.min(w1Count - 1, Math.floor(heavyBudget * 0.45));
+  const w2Heavy = Math.min(w2Count - 1, heavyBudget - w1Heavy + (isEliteRoom ? 1 : 0));
+  const heavy = (): EnemyType => (rng.chance(depth >= 14 ? 0.55 : 0.42) ? 'gilded' : 'neon_rusher');
+
+  const wave1: EnemyType[] = [];
+  for (let i = 0; i < w1Heavy; i++) wave1.push(heavy());
+  for (let i = w1Heavy; i < w1Count; i++) wave1.push(rng.pick(goonPool));
+  const wave2: EnemyType[] = [];
+  for (let i = 0; i < w2Heavy; i++) wave2.push(heavy());
+  for (let i = w2Heavy; i < w2Count; i++) wave2.push(rng.pick(goonPool));
+  // Ascension stacks on top of depth scaling, same backup rules as story rooms.
+  if (ascension >= 2) wave2.push(rng.pick(['dull', 'rusher', 'spitter'] as const));
+  if (ascension >= 4) wave2.push('dull');
+  // Cap each wave at two Spitters: three staggered hose-zoners can lock a guard-only response forever.
+  const capSpitters = (w: EnemyType[]): EnemyType[] => {
+    let n = 0;
+    return w.map((k) => {
+      if (k !== 'spitter') return k;
+      n += 1;
+      return n <= 2 ? k : rng.chance(0.5) ? 'dull' : 'rusher';
+    });
+  };
+  return { nodeId: node.id, type: node.type, district: d, waves: [capSpitters(rng.shuffle(wave1)), capSpitters(rng.shuffle(wave2))] };
 }
 
 function generateSkirmishWave(district: DistrictId, rng: Rng, waveIndex: number): EnemyType[] {

@@ -14,7 +14,7 @@ const PREFERRED = [
   'thick_skin', 'second_wind', 'fresh_coat', 'vampiric_ink', 'heavy_line', 'one_two', 'quick_dry', 'echo_jab',
   'aftershock', 'big_burst', 'stain', 'phantom_mark', 'splat_dash', 'skyline', 'slick_steps', 'ghost_step',
   'lingering_color', 'paint_blood', 'last_stroke', 'tough_hide', 'chromatic_echo', 'ricochet_ink', 'double_step', 'overflow',
-  'steady_drip',
+  'grave_tithe', 'ember_ward', 'steady_drip',
 ];
 
 function pickTag(choices: string[], hpRatio: number): string {
@@ -59,7 +59,14 @@ function playNode(run: RunState, node: MapNode): { sim: CombatSim; frames: numbe
 interface RoomLog { node: string; victory: boolean; hp: number; timeS: number; victoryAtS: number }
 
 function runSeed(seed: string, style: 'street' | 'flow' | 'ink' = 'street', asc = 0) {
-  const meta = { ...defaultMeta(), unlocks: UNLOCKS.map((u) => u.id), wins: 1 };
+  // Baseline story soak: the depth-gated Endless unlocks are excluded, so the tag pool matches the
+  // pre-Endless catalog (the Endless soak below exercises them).
+  const meta = {
+    ...defaultMeta(),
+    unlocks: UNLOCKS.filter((u) => !(u.minDepth && u.minDepth > 0)).map((u) => u.id),
+    wins: 1,
+    bestEndlessDepth: 10,
+  };
   const run = startRun(seed, style, asc, meta);
   const specials: Record<string, number> = {};
   const rooms: RoomLog[] = [];

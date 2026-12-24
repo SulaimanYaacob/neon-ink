@@ -11,7 +11,7 @@ test.describe('Smoke & UI shell', () => {
     // Hideout
     await page.locator('[data-act="open-hideout"]').click();
     await expect(page.locator('.screen-title')).toContainText('INK MARKS');
-    await expect(page.locator('.unlock-card')).toHaveCount(8);
+    await expect(page.locator('.unlock-card')).toHaveCount(11);
     await page.locator('[data-act="go-title"]').click();
     await expect(page.locator('.logo')).toBeVisible();
 

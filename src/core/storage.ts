@@ -94,6 +94,9 @@ export function defaultMeta(): MetaState {
     bestTimeMs: null,
     bestCombo: 0,
     seenIntro: false,
+    bestEndlessDepth: 0,
+    bestEndlessCashOut: 0,
+    cinderPact: false,
   };
 }
 
@@ -188,6 +191,9 @@ export function sanitizeMeta(raw: unknown): MetaState {
     bestTimeMs: typeof best === 'number' && Number.isFinite(best) && best > 0 ? best : null,
     bestCombo: Math.max(0, Math.floor(asNumber(obj.bestCombo, 0))),
     seenIntro: asBool(obj.seenIntro, false),
+    bestEndlessDepth: Math.max(0, Math.floor(asNumber(obj.bestEndlessDepth, 0))),
+    bestEndlessCashOut: Math.max(0, Math.floor(asNumber(obj.bestEndlessCashOut, 0))),
+    cinderPact: asBool(obj.cinderPact, false),
   };
 }
 

@@ -4,6 +4,7 @@
  * Fixed 60 Hz steps; renderer reads public state and consumes events.
  */
 import type { CurseId, StyleId, TagId, TemperId } from './data';
+import type { AffixId, AffixState } from './endless';
 import {
   ARENA_MAX_X, ARENA_MIN_X, BASE_INK_CAP, FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W,
 } from './data';
@@ -88,7 +89,8 @@ export type FighterState =
 export type SimPhase = 'fighting' | 'victory' | 'defeat';
 export type DamageSource =
   | 'jab' | 'cross' | 'finisher' | 'divekick' | 'burst' | 'wave' | 'bolt'
-  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns' | 'streak' | 'bomb' | 'rising' | 'slam' | 'crit';
+  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns' | 'streak' | 'bomb' | 'rising' | 'slam' | 'crit'
+  | 'ember';
 
 export type SpecialMoveId = 'burst' | 'chroma_wave' | 'rising_ink' | 'paint_slam';
 export type SpecialDir = 'neutral' | 'left' | 'right' | 'up' | 'down';
@@ -110,6 +112,8 @@ export interface SimEvent {
   attackClass?: AttackClass;
   side?: 'left' | 'right';
   deathMs?: number;
+  /** Ember Ward / Cinder Pact / Grave Tithe payloads. */
+  embers?: number;
 }
 
 export interface CombatLoadout {
@@ -124,6 +128,8 @@ export interface CombatLoadout {
   curses?: CurseId[];
   /** Forge gauntlet tempers bought for this run. */
   tempers?: TemperId[];
+  /** Cinder Pact boon active for this run (first blocked hit each room bursts with ember fire). */
+  cinderPact?: boolean;
 }
 
 export interface CombatInit {
@@ -136,6 +142,10 @@ export interface CombatInit {
   warden?: WardenKind;
   /** Ascendant Curator encounter (Endless boss floors). */
   ascendant?: boolean;
+  /** Endless Depths: 1-based depth (0/undefined = story). Drives linear +7% HP / +4% damage per depth. */
+  depth?: number;
+  /** Endless Depths: active rotating affixes for this depth (max 2). */
+  affixes?: AffixState[];
 }
 
 export interface MoveDef {
@@ -255,7 +265,7 @@ export const WARDEN_POISE: Record<WardenKind, PoiseConfig> = {
 export const POISE_DAMAGE: Partial<Record<DamageSource, number>> = {
   jab: 4, cross: 5, finisher: 12, divekick: 10, streak: 8,
   burst: 24, wave: 8, bolt: 4, rising: 16, slam: 24, bomb: 20, crit: 38,
-  shock: 8, puddle: 4, zone: 2, stain: 0, thorns: 0,
+  shock: 8, puddle: 4, zone: 2, stain: 0, thorns: 0, ember: 16,
 };
 
 /** Guard stagger added by enemy attacks (used when hitPlayer isn't given an explicit value). */
@@ -313,6 +323,8 @@ export interface AttackRuntime {
   targetX?: number;
   targetY?: number;
   moveDir?: 1 | -1;
+  /** Effective defense class for this cast (Sunder can surface a RED cast as PURPLE). */
+  attackClass?: AttackClass;
 }
 
 /** Side-lane staging info for an enemy that warns then runs into the arena. */
@@ -497,6 +509,15 @@ export interface CombatDebugSnapshot {
   exitOpen: boolean;
   exitOpenMs: number;
   exitReached: boolean;
+  /** Endless Depths readouts (0 / empty / false in story runs). */
+  depth: number;
+  affixes: AffixState[];
+  ascendantEncounter: boolean;
+  /** Ember Ward / Cinder Pact state. */
+  ember: number;
+  emberCap: number;
+  cinderPact: boolean;
+  cinderPactUsed: boolean;
   player: {
     x: number; y: number; z: number; hp: number; maxHp: number; ink: number; state: FighterState;
     facing: number; invulnMs: number; comboCount: number; comboTimerMs: number;
@@ -582,6 +603,16 @@ export class CombatSim {
   parryCritMs = 0;
   /** 0..GUARD_STAGGER_MAX; filled by blocked hits. */
   guardStagger = 0;
+  /** Endless Depths: 1-based depth (0 = story run). Drives linear HP/damage scaling. */
+  endlessDepth = 0;
+  /** Active Endless affixes for this room (max 2, empty in story runs). */
+  affixes: AffixState[] = [];
+  /** Cinder Pact boon active for this run. */
+  cinderPact = false;
+  /** Ember Ward: Embers stored from blocked hits (cap = emberCap()). */
+  ember = 0;
+  /** Cinder Pact: true once the once-per-room ember burst has fired. */
+  cinderPactUsed = false;
   /** Counts down after a block; while positive the meter does not decay. */
   private guardStaggerQuietMs = 0;
   /** Lockout after a Guard Break recovery. */
@@ -629,6 +660,9 @@ export class CombatSim {
     this.secondWindUsed = !!init.loadout.secondWindUsed;
     this.wardenKind = init.warden ?? null;
     this.ascendantEncounter = !!init.ascendant;
+    this.endlessDepth = Math.max(0, Math.floor(init.depth ?? 0));
+    this.affixes = (init.affixes ?? []).slice(0, 2).map((a) => ({ id: a.id, rank: a.rank }));
+    this.cinderPact = !!init.loadout.cinderPact;
 
     this.maxDashCharges = 1;
     this.dashCharges = 1;
@@ -636,6 +670,8 @@ export class CombatSim {
 
     this.player = this.makePlayer();
     this.player.ink = Math.max(0, Math.min(MP_CAP, this.loadout.ink + this.roomStartInk()));
+    // Cinder Pact: rooms start with +1 Ember when Ember Ward is held.
+    this.ember = this.cinderPact && this.t('ember_ward') > 0 ? Math.min(1, this.emberCap()) : 0;
     this.spawnWave(0);
   }
 
@@ -653,6 +689,65 @@ export class CombatSim {
   /** True when a Forge gauntlet temper has been bought for this run. */
   hasTemper(id: TemperId): boolean {
     return this.loadout.tempers?.includes(id) ?? false;
+  }
+
+  /** Endless affix rank (0 = not active, 1 = rank I, 2 = rank II). */
+  affixRank(id: AffixId): 0 | 1 | 2 {
+    const a = this.affixes.find((x) => x.id === id);
+    return a ? a.rank : 0;
+  }
+
+  /** Ember Ward storage cap: 3 (+1 per extra stack) + 1 with Cinder Hoard; 0 without Ember Ward. */
+  emberCap(): number {
+    const stacks = this.t('ember_ward');
+    if (stacks <= 0) return 0;
+    return 3 + Math.max(0, stacks - 1) + (this.hasTemper('cinder_hoard') ? 1 : 0);
+  }
+
+  /** Linear Endless depth scaling: +7% HP per depth beyond 1 (story/story = 1). */
+  private depthHpMul(): number {
+    return this.endlessDepth > 0 ? 1 + 0.07 * (this.endlessDepth - 1) : 1;
+  }
+
+  /** Linear Endless depth scaling: +4% enemy damage per depth beyond 1. */
+  private depthDmgMul(): number {
+    return this.endlessDepth > 0 ? 1 + 0.04 * (this.endlessDepth - 1) : 1;
+  }
+
+  /** Blood Moon: enemy specials recover 15% / 25% faster. */
+  private specialCooldownMul(): number {
+    const r = this.affixRank('blood_moon');
+    return r === 2 ? 0.75 : r === 1 ? 0.85 : 1;
+  }
+
+  /** Frenzy: enemies wait 20% / 35% less between attacks. */
+  private attackCooldownMul(): number {
+    const r = this.affixRank('frenzy');
+    return r === 2 ? 0.65 : r === 1 ? 0.8 : 1;
+  }
+
+  /** Iron Hide: strong enemies and Wardens gain +40% / +80% poise. */
+  private poiseAffixMul(): number {
+    const r = this.affixRank('iron_hide');
+    return r === 2 ? 1.8 : r === 1 ? 1.4 : 1;
+  }
+
+  /** Swift: enemies move 12% / 24% faster. */
+  private speedMul(): number {
+    const r = this.affixRank('swift');
+    return r === 2 ? 1.24 : r === 1 ? 1.12 : 1;
+  }
+
+  /** Grasp: Evade Roll cooldown +25% / +50%. */
+  private graspRollMul(): number {
+    const r = this.affixRank('grasp');
+    return r === 2 ? 1.5 : r === 1 ? 1.25 : 1;
+  }
+
+  /** Sunder: chance for a RED special to surface as PURPLE (50% / 100%). */
+  private sunderChance(): number {
+    const r = this.affixRank('sunder');
+    return r === 2 ? 1 : r === 1 ? 0.5 : 0;
   }
 
   get maxHp(): number {
@@ -786,7 +881,8 @@ export class CombatSim {
     if (this.t('double_step') > 0) return 0;
     const stackMul = Math.max(0.4, 1 - 0.2 * this.t('slick_steps'));
     const curseMul = this.hasCurse('leaden_arms') ? 1.2 : 1;
-    return Math.round(ROLL_COOLDOWN_MS * (this.styleIs('flow') ? 0.75 : 1) * stackMul * curseMul);
+    const graspMul = this.graspRollMul();
+    return Math.round(ROLL_COOLDOWN_MS * (this.styleIs('flow') ? 0.75 : 1) * stackMul * curseMul * graspMul);
   }
 
   private rollIFrames(): number {
@@ -1979,8 +2075,90 @@ export class CombatSim {
         hits++;
       }
     }
+    // Ember Ward: the next Crit Sweep spends every stored Ember on an ink nova.
+    if (this.ember > 0) {
+      const embers = this.ember;
+      this.ember = 0;
+      hits += this.releaseEmberNova(embers);
+    }
     a.connected = hits > 0;
     if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 140);
+  }
+
+  /** Ember Ward ink nova: 14 damage and 16 poise per Ember, radius grows with the payload. */
+  private releaseEmberNova(embers: number): number {
+    const p = this.player;
+    const n = Math.max(1, embers);
+    const radius = 150 + 22 * (n - 1);
+    const dmg = 14 * n;
+    const poise = 16 * n;
+    this.emit({ type: 'emberNova', x: p.x, y: p.y, radius, amount: dmg, embers: n });
+    let hits = 0;
+    for (const e of [...this.enemies]) {
+      if (!this.hittable(e) || e.z > 80) continue;
+      const dist = Math.hypot(e.x - p.x, (e.y - p.y) * 1.12);
+      if (dist <= radius + e.radius * 0.5) {
+        this.hitEnemy(e, dmg, {
+          sourceKind: 'ember', hitstop: 70, hitstun: 380, kbX: 300, launch: false,
+          dir: e.x >= p.x ? 1 : -1, poiseDamage: poise, noInk: true, fromCrit: true,
+        });
+        hits++;
+      }
+    }
+    return hits;
+  }
+
+  /**
+   * Ember / Cinder hook fired right after a guard-block is resolved (player survived the hit):
+   *  - Ember Ward: store +1 Ember up to the cap.
+   *  - Cinder Pact: once per room, the first blocked hit bursts for 18 fire damage around Rin.
+   */
+  private onBlockedHit(): void {
+    const cap = this.emberCap();
+    if (cap > 0 && this.ember < cap) {
+      this.ember += 1;
+      this.emit({ type: 'emberGain', x: this.player.x, y: this.player.y, embers: this.ember });
+    }
+    if (this.cinderPact && !this.cinderPactUsed) {
+      this.cinderPactUsed = true;
+      this.cinderBurst();
+    }
+  }
+
+  private cinderBurst(): void {
+    const p = this.player;
+    if (this.phase !== 'fighting') return;
+    const radius = 132;
+    const dmg = 18;
+    this.emit({ type: 'cinderBurst', x: p.x, y: p.y, radius, amount: dmg });
+    let hits = 0;
+    for (const e of [...this.enemies]) {
+      if (!this.hittable(e) || e.z > 80) continue;
+      const dist = Math.hypot(e.x - p.x, (e.y - p.y) * 1.12);
+      if (dist <= radius + e.radius * 0.5) {
+        this.hitEnemy(e, dmg, {
+          sourceKind: 'ember', hitstop: 60, hitstun: 320, kbX: 220, launch: false,
+          dir: e.x >= p.x ? 1 : -1, poiseDamage: 14, noInk: true,
+        });
+        hits++;
+      }
+    }
+    if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 60);
+  }
+
+  /** Grave Tithe: Finisher / Crit kills heal 2 HP per stack. */
+  private onKillBySource(src: DamageSource, fromCrit?: boolean): void {
+    const tithe = this.t('grave_tithe');
+    if (tithe <= 0) return;
+    const counts = src === 'finisher' || src === 'crit' || (src === 'ember' && !!fromCrit);
+    if (!counts) return;
+    const p = this.player;
+    if (p.dead) return;
+    const heal = 2 * tithe;
+    const before = p.hp;
+    p.hp = Math.min(p.maxHp, p.hp + heal);
+    const gained = Math.round((p.hp - before) * 10) / 10;
+    if (gained > 0) this.emit({ type: 'titheHeal', x: p.x, y: p.y, amount: gained });
   }
 
   private executeSlam(a: AttackRuntime): void {
@@ -2171,6 +2349,8 @@ export class CombatSim {
     noInk?: boolean;
     noStain?: boolean;
     poiseDamage?: number;
+    /** Ember nova kills count as Crit kills for Grave Tithe. */
+    fromCrit?: boolean;
   }): number {
     // Knockdown immunity: no damage, hitstop, status, sparks or knockback while down / getting up / in wake grace.
     if (!this.hittable(target)) return 0;
@@ -2217,6 +2397,7 @@ export class CombatSim {
     }
 
     if (target.hp <= 0) {
+      this.onKillBySource(src, opts.fromCrit);
       this.killEnemy(target);
       return finalDmg;
     }
@@ -2350,6 +2531,8 @@ export class CombatSim {
           this.killPlayer(dirIn);
           return true;
         }
+        // Blocked hit survived: Ember Ward stores an Ember / Cinder Pact may burst, then stagger check.
+        this.onBlockedHit();
         if (broke) this.breakGuard(dirIn);
         return true;
       }
@@ -2569,9 +2752,14 @@ export class CombatSim {
     const ascendant = isBoss && this.ascendantEncounter;
     // Shrine curse: Hunted makes Wardens and elites tougher.
     const huntedMul = this.hasCurse('hunted') && (warden !== null || !!base.elite) ? 1.15 : 1;
-    const hp = Math.max(1, Math.round(base.hp * this.districtHpMul(this.encounterDistrict) * hpMul * (wStats?.hpMul ?? 1) * huntedMul));
-    const dmg = base.dmg * this.districtDmgMul(this.encounterDistrict) * dmgMul * (wStats?.dmgMul ?? 1);
-    const poiseCfg = warden ? WARDEN_POISE[warden] : ENEMY_POISE[kind];
+    const hp = Math.max(1, Math.round(
+      base.hp
+      * (this.endlessDepth > 0 ? 1 : this.districtHpMul(this.encounterDistrict))
+      * this.depthHpMul() * hpMul * (wStats?.hpMul ?? 1) * huntedMul,
+    ));
+    const dmg = base.dmg * (this.endlessDepth > 0 ? 1 : this.districtDmgMul(this.encounterDistrict)) * this.depthDmgMul() * dmgMul * (wStats?.dmgMul ?? 1);
+    const poiseBase = warden ? WARDEN_POISE[warden] : ENEMY_POISE[kind];
+    const poiseCfg = poiseBase ? { ...poiseBase, max: Math.round(poiseBase.max * this.poiseAffixMul()) } : undefined;
     const order = opts.entryOrder ?? 0;
     const side: 'left' | 'right' = opts.side ?? (order % 2 === 0 ? 'left' : 'right');
     const tx = Math.max(ARENA_MIN_X + 60, Math.min(ARENA_MAX_X - 60, targetX));
@@ -2652,9 +2840,10 @@ export class CombatSim {
 
   private updateEnemies(dt: number): void {
     const p = this.player;
-    // token budget: boss separate, adds limited to 1 while boss alive
+    // Token budget: boss separate, adds limited to 1 while boss alive. Endless Depths raises the regular
+    // token cap with depth (2 -> 3 at Depth 10 -> 4 at Depth 20) so deep hordes attack together.
     const bossAlive = this.enemies.some((e) => e.kind === 'curator' && !e.dead);
-    const tokenLimit = bossAlive ? 1 : 2;
+    const tokenLimit = bossAlive ? 1 : 2 + Math.min(2, Math.floor(this.endlessDepth / 10));
 
     for (const e of this.enemies) {
       if (e.dead) continue;
@@ -2801,7 +2990,7 @@ export class CombatSim {
     const adx = Math.abs(dx);
     const ady = Math.abs(dy);
     const dist = Math.hypot(dx, dy);
-    const speed = ENEMY_BASE[e.kind as EnemyKind].speed;
+    const speed = ENEMY_BASE[e.kind as EnemyKind].speed * this.speedMul();
     e.facing = dx >= 0 ? 1 : -1;
 
     const wantToken = e.ai.cooldownMs <= 0 && !e.ai.token;
@@ -2987,12 +3176,17 @@ export class CombatSim {
     e.vy = 0;
     e.facing = p.x >= e.x ? 1 : -1;
     e.armor = !!def.armor || e.isBoss;
-    const cls = def.attackClass ?? 'normal';
+    let cls: AttackClass = def.attackClass ?? 'normal';
+    // Sunder affix: some/all RED casts surface as PURPLE (Roll-Breaker).
+    if (cls === 'red' && this.sunderChance() > 0 && this.rng.next() < this.sunderChance()) {
+      cls = 'purple';
+    }
     if (cls !== 'normal' && !e.isBoss) {
-      e.ai.specialCooldownMs = SPECIAL_COOLDOWN_MS[e.kind as EnemyKind] ?? 3000;
+      e.ai.specialCooldownMs = Math.round((SPECIAL_COOLDOWN_MS[e.kind as EnemyKind] ?? 3000) * this.specialCooldownMul());
     }
     const a: AttackRuntime = {
       id: moveId, def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false,
+      attackClass: cls,
     };
     const clampX = (x: number): number => Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, x));
     const clampY = (y: number): number => Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 18, y));
@@ -3077,7 +3271,7 @@ export class CombatSim {
     }
     const def = a.def;
     const p = this.player;
-    const cls = def.attackClass ?? 'normal';
+    const cls = a.attackClass ?? def.attackClass ?? 'normal';
     a.t += dt;
     const activeStart = def.startup;
     const activeEnd = def.startup + def.active;
@@ -3146,7 +3340,7 @@ export class CombatSim {
       e.ai.cooldownMs = this.enemyRecoverCooldown(e);
       if (isBossAttack && e.ai.boss) {
         e.armor = true;
-        e.ai.boss.attackCooldownMs = e.ai.boss.phase === 2 ? 380 : 560;
+        e.ai.boss.attackCooldownMs = Math.round((e.ai.boss.phase === 2 ? 380 : 560) * this.attackCooldownMul());
         e.ai.boss.patternIndex += 1;
         e.ai.boss.pattern = e.ai.boss.phase === 2
           ? BOSS_PHASE2_PATTERN
@@ -3172,14 +3366,18 @@ export class CombatSim {
   }
 
   private enemyRecoverCooldown(e: Fighter): number {
-    switch (e.kind) {
-      case 'dull': return 620;
-      case 'rusher': return 520;
-      case 'spitter': return 850;
-      case 'gilded': return 800;
-      case 'neon_rusher': return 480;
-      default: return 500;
-    }
+    // Frenzy: enemies wait less between attacks.
+    const baseRecover = (() => {
+      switch (e.kind) {
+        case 'dull': return 620;
+        case 'rusher': return 520;
+        case 'spitter': return 850;
+        case 'gilded': return 800;
+        case 'neon_rusher': return 480;
+        default: return 500;
+      }
+    })();
+    return Math.round(baseRecover * this.attackCooldownMul());
   }
 
   /** Warden champion AI: approach into range of the next pattern move, then execute it. */
@@ -3190,7 +3388,7 @@ export class CombatSim {
     const step = (e.ai.wardenStep ?? 0) % pattern.length;
     const moveId = pattern[step]!;
     const kind = e.kind as EnemyKind;
-    const speed = ENEMY_BASE[kind].speed * 1.08;
+    const speed = ENEMY_BASE[kind].speed * 1.08 * this.speedMul();
     const dx = p.x - e.x;
     const dy = p.y - e.y;
     const adx = Math.abs(dx);
@@ -3269,7 +3467,7 @@ export class CombatSim {
       const ddy = p.y - e.y;
       const d = Math.hypot(ddx, ddy);
       if (d > 8) {
-        const step = Math.min(d, 92 * (dt / 1000));
+        const step = Math.min(d, 92 * this.speedMul() * (dt / 1000));
         e.x += (ddx / d) * step;
         e.y += (ddy / d) * step;
         e.moving = true;
@@ -3290,10 +3488,10 @@ export class CombatSim {
       // close distance until the move's useful range is actually reached (e.g. Backhand wants a hug,
       // Sweep/Verdict want mid range); the old fixed standoff could stall outside wantRange
       if (adx > wantRange) {
-        const step = Math.min(adx - wantRange + 2, 118 * (dt / 1000));
+        const step = Math.min(adx - wantRange + 2, 118 * this.speedMul() * (dt / 1000));
         e.x = Math.max(ARENA_MIN_X + 90, Math.min(ARENA_MAX_X - 90, e.x + Math.sign(dx || 1) * step));
         const ddy2 = p.y - e.y;
-        if (Math.abs(ddy2) > 2) e.y += Math.sign(ddy2) * Math.min(Math.abs(ddy2), 100 * (dt / 1000));
+        if (Math.abs(ddy2) > 2) e.y += Math.sign(ddy2) * Math.min(Math.abs(ddy2), 100 * this.speedMul() * (dt / 1000));
         e.moving = true;
         e.state = 'move';
         return;
@@ -3304,9 +3502,9 @@ export class CombatSim {
     if (moveId === 'boss_charge') {
       if (ady > 26) {
         const ddy = p.y - e.y;
-        const step = Math.sign(ddy) * Math.min(Math.abs(ddy), 105 * (dt / 1000));
+        const step = Math.sign(ddy) * Math.min(Math.abs(ddy), 105 * this.speedMul() * (dt / 1000));
         e.y += step;
-        e.x += Math.sign(dx || 1) * 30 * (dt / 1000);
+        e.x += Math.sign(dx || 1) * 30 * this.speedMul() * (dt / 1000);
         e.moving = true;
         e.state = 'move';
         return;
@@ -3326,7 +3524,7 @@ export class CombatSim {
     boss.phase2Triggered = true;
     boss.patternIndex = 0;
     boss.pattern = [...BOSS_PHASE2_PATTERN];
-    boss.attackCooldownMs = 320;
+    boss.attackCooldownMs = Math.round(320 * this.attackCooldownMul());
     e.state = 'phase';
     e.stateMs = 900;
     e.attack = null;
@@ -3746,6 +3944,13 @@ export class CombatSim {
       exitOpen: this.exitOpen,
       exitOpenMs: Math.round(this.exitOpenMs),
       exitReached: this.exitReached,
+      depth: this.endlessDepth,
+      affixes: this.affixes.map((a) => ({ id: a.id, rank: a.rank })),
+      ascendantEncounter: this.ascendantEncounter,
+      ember: this.ember,
+      emberCap: this.emberCap(),
+      cinderPact: this.cinderPact,
+      cinderPactUsed: this.cinderPactUsed,
       player: {
         x: Math.round(this.player.x), y: Math.round(this.player.y), z: Math.round(this.player.z),
         hp: Math.round(this.player.hp), maxHp: this.player.maxHp, ink: Math.round(this.player.ink),
@@ -3773,7 +3978,7 @@ export class CombatSim {
         id: e.id, kind: e.kind as EnemyKind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z),
         hp: Math.round(e.hp), maxHp: e.maxHp, state: e.state, facing: e.facing,
         attack: e.attack?.id ?? null, attackT: Math.round(e.attack?.t ?? 0),
-        attackClass: e.attack ? (e.attack.def.attackClass ?? 'normal') : null,
+        attackClass: e.attack ? (e.attack.attackClass ?? e.attack.def.attackClass ?? 'normal') : null,
         token: e.ai.token,
         dead: e.dead, armor: e.armor, markedMs: Math.round(e.markedMs), stainStacks: e.stainStacks,
         elite: e.elite, isBoss: e.isBoss, invulnMs: Math.round(e.invulnMs),

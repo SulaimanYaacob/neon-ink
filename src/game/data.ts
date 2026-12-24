@@ -71,6 +71,8 @@ export interface UnlockDef {
   cost: number;
   kind: 'style' | 'tag' | 'perk';
   glyph: string;
+  /** Endless Depths gate: requires `meta.bestEndlessDepth >= minDepth` before it can be bought. */
+  minDepth?: number;
 }
 
 export interface AscensionDef {
@@ -246,6 +248,18 @@ export const TAGS: TagDef[] = [
     description: 'Damage taken -10% per stack.', stackable: true, maxStacks: 2,
     unlockId: 'tag_tough_hide', glyph: 'TH',
   },
+
+  // ── ENDLESS DEPTHS (depth-gated Hideout unlocks) ─────────────────────────
+  {
+    id: 'ember_ward', name: 'Ember Ward', archetype: 'grit', rarity: 'rare',
+    description: 'Blocked hits store an Ember (cap 3, +1 per extra stack). Your next Crit Sweep spends every Ember in an ink nova: 14 damage and 16 poise per Ember.',
+    stackable: true, maxStacks: 2, unlockId: 'tag_ember_ward', glyph: 'EW',
+  },
+  {
+    id: 'grave_tithe', name: 'Grave Tithe', archetype: 'grit', rarity: 'rare',
+    description: 'Finisher and Crit kills heal 2 HP per stack.', stackable: true, maxStacks: 2,
+    unlockId: 'tag_grave_tithe', glyph: 'GT',
+  },
 ];
 
 export const TAG_BY_ID: Record<TagId, TagDef> = Object.fromEntries(TAGS.map((t) => [t.id, t]));
@@ -324,6 +338,21 @@ export const UNLOCKS: UnlockDef[] = [
     description: 'Start every run with 25 Ink.',
     cost: 20, glyph: 'FC',
   },
+  {
+    id: 'boon_cinder_pact', name: 'Cinder Pact', kind: 'perk',
+    description: 'Boon: ember-lit gauntlet; the first blocked hit each room bursts for 18 fire damage around you; rooms start with +1 Ember when Ember Ward is held. Toggle in Hideout.',
+    cost: 30, glyph: 'CP', minDepth: 5,
+  },
+  {
+    id: 'tag_ember_ward', name: 'Ink Tag: Ember Ward', kind: 'tag',
+    description: 'Adds Ember Ward to the reward pool: blocked hits store Embers; your next Crit Sweep spends them in an ink nova.',
+    cost: 40, glyph: 'EW', minDepth: 5,
+  },
+  {
+    id: 'tag_grave_tithe', name: 'Ink Tag: Grave Tithe', kind: 'tag',
+    description: 'Adds Grave Tithe to the reward pool: Finisher and Crit kills heal 2 HP per stack.',
+    cost: 50, glyph: 'GT', minDepth: 10,
+  },
 ];
 
 export const UNLOCK_BY_ID: Record<string, UnlockDef> = Object.fromEntries(UNLOCKS.map((u) => [u.id, u]));
@@ -385,11 +414,15 @@ export interface TemperDef {
   basePrice: number;
 }
 
-/** Gauntlet tempers sold at a Forge for Chroma. `cinder_hoard` is added with Ember Ward in the Endless pass. */
+/**
+ * Gauntlet tempers sold at a Forge for Chroma. `cinder_hoard` raises the Ember cap and is only
+ * stocked once the run holds Ember Ward (Slice B — Endless Depths).
+ */
 export const TEMPERS: TemperDef[] = [
   { id: 'whet_ink', name: 'Whet Ink', description: 'Gauntlet strikes deal +12% damage for the run.', glyph: 'WI', basePrice: 28 },
   { id: 'deep_breath', name: 'Deep Breath', description: 'Perfect Parry window +30 ms for the run.', glyph: 'DB', basePrice: 26 },
   { id: 'wide_arc', name: 'Wide Arc', description: 'Crit Sweep radius +15% for the run.', glyph: 'WA', basePrice: 26 },
+  { id: 'cinder_hoard', name: 'Cinder Hoard', description: 'Ember cap +1 (needs Ember Ward).', glyph: 'CH', basePrice: 30 },
 ];
 
 export const TEMPER_BY_ID: Record<string, TemperDef> = Object.fromEntries(TEMPERS.map((t) => [t.id, t]));

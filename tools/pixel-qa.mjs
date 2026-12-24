@@ -165,7 +165,7 @@ try {
       };
     });
     console.log('tag sheet', JSON.stringify({ cards: tagSheet.cards, clientH: tagSheet.clientH, scrollH: tagSheet.scrollH, first: tagSheet.names.slice(0, 4) }));
-    check(tagSheet.cards === 25, `tag sheet cards expected 25, got ${tagSheet.cards}`);
+    check(tagSheet.cards === 27, `tag sheet cards expected 27, got ${tagSheet.cards}`);
     check(!!tagSheet.scrollH && tagSheet.scrollH > (tagSheet.clientH ?? 0), 'tag sheet is not scrollable at 720p');
     await shot('03b-tag-sheet');
     await page.evaluate(() => { const s = document.querySelector('.tag-sheet'); if (s) s.scrollTop = Math.round(s.scrollHeight * 0.45); });

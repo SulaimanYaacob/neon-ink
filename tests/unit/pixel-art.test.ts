@@ -113,10 +113,10 @@ describe('LF2-style 80×80 sprite cells', () => {
 });
 
 describe('Ink Tag pictograms', () => {
-  it('one 24×24 icon exists per tag (25) and every design is unique', () => {
+  it('one 24×24 icon exists per tag (27) and every design is unique', () => {
     expect(TAG_ICON_SIZE).toBe(24);
     expect(allTagIconIds().sort()).toEqual(TAGS.map((t) => t.id).sort());
-    expect(TAGS.length).toBe(25);
+    expect(TAGS.length).toBe(27);
     const hashes = TAGS.map((t) => {
       const buf = drawTagIcon(t.id);
       expect(buf.w).toBe(24);

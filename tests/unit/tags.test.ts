@@ -35,9 +35,9 @@ function ready(sim: CombatSim): void {
 }
 
 describe('Tag catalog integrity', () => {
-  it('all 25 tags have valid fields and all 4 unlockable tags are wired to Hideout unlocks', () => {
+  it('all 27 tags have valid fields and all 6 unlockable tags are wired to Hideout unlocks', () => {
     const ids = new Set(TAGS.map((t) => t.id));
-    expect(ids.size).toBe(25);
+    expect(ids.size).toBe(27);
     for (const t of TAGS) {
       expect(t.name.length).toBeGreaterThan(0);
       expect(t.description.length).toBeGreaterThan(8);
@@ -46,8 +46,8 @@ describe('Tag catalog integrity', () => {
       if (t.unlockId) expect(UNLOCKS.some((u) => u.id === t.unlockId)).toBe(true);
     }
     const unlockable = TAGS.filter((t) => t.unlockId);
-    expect(unlockable.length).toBe(4);
-    expect(unlockable.map((t) => t.archetype).sort()).toEqual(['fists', 'flow', 'grit', 'ink']);
+    expect(unlockable.length).toBe(6);
+    expect(unlockable.map((t) => t.archetype).sort()).toEqual(['fists', 'flow', 'grit', 'grit', 'grit', 'ink']);
   });
 
   it('reward pool honors ownership, max stacks, uniqueness and unlocks', () => {

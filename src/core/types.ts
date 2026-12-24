@@ -75,6 +75,12 @@ export interface MetaState {
   bestTimeMs: number | null;
   bestCombo: number;
   seenIntro: boolean;
+  /** Endless Depths: deepest depth reached (0 = never entered). Gates the depth-locked Hideout unlocks. */
+  bestEndlessDepth: number;
+  /** Endless Depths: highest marks banked from an Endless run (cash-out or death). */
+  bestEndlessCashOut: number;
+  /** Cinder Pact boon toggle (only effective once `boon_cinder_pact` is unlocked). */
+  cinderPact: boolean;
 }
 
 export interface InputFrame {

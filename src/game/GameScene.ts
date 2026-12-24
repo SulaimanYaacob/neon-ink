@@ -143,6 +143,8 @@ const COLORS = {
   // Attack-class palette: purple = Roll-Breaker, red = Guard-Breaker, yellow = Jump-Only.
   classViolet: 0xb06cff, classVioletLight: 0xeb9cb5, classRed: 0xff5468, classGold: 0xf2d79a, classGoldLight: 0xfff3c8,
   amber: 0xffc24d,
+  // Ember Ward / Cinder Pact palette: ember-orange core, hot gold, deep ember for rims/tints.
+  ember: 0xf0a35e, emberGold: 0xffb35c, emberHot: 0xffe7b0, emberDeep: 0xc9613a, emberRose: 0xeb9cb5, roseDeep: 0x9c5674,
 };
 
 /** Shared colour + text treatment per enemy attack class. */
@@ -309,6 +311,7 @@ function sourceColor(src?: string): number {
     case 'zone': return COLORS.magenta;
     case 'stain': return COLORS.green;
     case 'thorns': return COLORS.magenta;
+    case 'ember': return COLORS.ember;
     default: return COLORS.cyan;
   }
 }
@@ -359,7 +362,7 @@ function toView(f: Fighter, isPlayer: boolean): ViewEntity {
     armor: f.armor, elite: f.elite, isBoss: f.isBoss, doubleJumped: f.doubleJumped, isPlayer,
     warden: isPlayer ? null : f.warden, ascendant: isPlayer ? false : f.ascendant,
     poise: f.poise, poiseMax: f.poiseMax, poiseFortifyMs: f.poiseFortifyMs,
-    attackClass: f.attack ? (f.attack.def.attackClass ?? 'normal') : null,
+    attackClass: f.attack ? (f.attack.attackClass ?? f.attack.def.attackClass ?? 'normal') : null,
     entrySide: f.entry?.side ?? null,
     entryWarnMs: f.entry?.warnMs ?? 0,
     entryWarnTotalMs: f.entry?.warnTotalMs ?? 0,
@@ -699,6 +702,8 @@ interface CrossFx { x: number; y: number; radius: number; life: number; maxLife:
 interface ArcFx { x: number; y: number; dir: 1 | -1; halfH: number; bow: number; life: number; maxLife: number; color: number; light: number; }
 interface Floater { text: string; x: number; y: number; vy: number; life: number; maxLife: number; color: string; size: number; bornMs: number; obj?: Phaser.GameObjects.Text; }
 interface FlashFx { color: number; alpha: number; life: number; maxLife: number; }
+/** Flat pixel-strip ground flash disc (Cinder Pact burst / Ember Nova / Tithe): expands, fades, never allocates sprites. */
+interface DiscFx { x: number; y: number; radius: number; life: number; maxLife: number; color: number; alpha: number; }
 
 const FONT = '"Silkscreen", "Courier New", monospace';
 
@@ -749,6 +754,9 @@ export class BattleScene extends Phaser.Scene {
   private floaterUsed = new Set<Phaser.GameObjects.Text>();
   private floaters: Floater[] = [];
   private flashes: FlashFx[] = [];
+  private discs: DiscFx[] = [];
+  /** Ember Ward gain-pop timer (ms, scene clock): newest Ember pops and shows the gain ring; reset at combat start. */
+  private emberGainMs = 0;
 
   constructor(tickHandler?: (deltaMs: number) => void) {
     super('Battle');
@@ -856,6 +864,7 @@ export class BattleScene extends Phaser.Scene {
     this.arcWaves = [];
     this.crossMarks = [];
     this.flashes = [];
+    this.discs = [];
     this.floatsClear();
     const variantList = opts.variants && opts.variants.length ? [...opts.variants] : null;
     this.lineupVariants = variantList;
@@ -901,6 +910,7 @@ export class BattleScene extends Phaser.Scene {
     this.arcWaves = [];
     this.crossMarks = [];
     this.flashes = [];
+    this.discs = [];
     this.floatsClear();
     this.setBackground(district, lit ? 1 : 0.35, true);
     if (!this.showcaseActor) {
@@ -934,7 +944,9 @@ export class BattleScene extends Phaser.Scene {
     this.crossMarks = [];
     this.floatsClear();
     this.flashes = [];
+    this.discs = [];
     this.parryPoseMs = 0;
+    this.emberGainMs = 0;
     this.exitLabel.setVisible(true);
     this.exitLabel.setColor('#7d88a6');
     // Fighting light: bright enough for dark enemy bodies to separate from the navy floor,
@@ -979,6 +991,7 @@ export class BattleScene extends Phaser.Scene {
     this.hideWarningHeads();
     for (const t of this.wardenPlates.values()) t.setVisible(false);
     this.guardFlashMs = 0;
+    this.emberGainMs = 0;
     this.poiseFlash.clear();
     this.poiseBreakAt.clear();
   }
@@ -1012,15 +1025,20 @@ export class BattleScene extends Phaser.Scene {
         const zy = y - (ev.z ?? 70);
         const col = sourceColor(ev.kind);
         const heavy = !!ev.heavy;
-        this.sparkBurst(x, zy, heavy ? 7 : 4, [col, COLORS.paper, col], heavy ? 290 : 190, heavy ? 2.2 : 1.6);
+        const emberHit = ev.kind === 'ember';
+        // Ember-paid hits read as fire/ink; Cinder Pact adds warm ember sparks to Rin's melee & burst hits.
+        const sparkCols = emberHit
+          ? [COLORS.ember, COLORS.emberGold, COLORS.paper, COLORS.magenta]
+          : this.pactTint([col, COLORS.paper, col]);
+        this.sparkBurst(x, zy, heavy ? 7 : emberHit ? 5 : 4, sparkCols, heavy ? 290 : 190, heavy ? 2.2 : 1.6);
         if (heavy) {
-          this.addRing(x, y - 34, 16, 74, 170, COLORS.paper, 2.4, 0.55);
+          this.addRing(x, y - 34, 16, 74, 170, emberHit ? COLORS.emberGold : COLORS.paper, 2.4, 0.55);
           this.shake(ev.amount && ev.amount >= 14 ? 1.2 : 0.7, 75);
           this.flashes.push({ color: COLORS.white, alpha: 0.035, life: 45, maxLife: 45 });
         } else {
           this.shake(0.25, 30);
         }
-        this.addFloater(String(ev.amount ?? ''), x, zy - 16, heavy ? '#f2d79a' : '#f1ece2', heavy ? 18 : 14);
+        this.addFloater(String(ev.amount ?? ''), x, zy - 16, emberHit ? '#ffb35c' : heavy ? '#f2d79a' : '#f1ece2', heavy ? 18 : 14);
         break;
       }
       case 'playerHit': {
@@ -1084,7 +1102,7 @@ export class BattleScene extends Phaser.Scene {
         this.addRing(x, y - 30, 22, r + 18, 300, COLORS.yellow, 4, 0.5);
         this.addRing(x, y - 30, 14, r * 0.7, 240, COLORS.paper, 2.4, 0.5);
         this.addRing(x, y - 30, 8, r * 0.4, 190, COLORS.magenta, 2.4, 0.5);
-        this.sparkBurst(x, y - 46, 14, [COLORS.yellow, COLORS.magenta, COLORS.paper], 380, 2.3);
+        this.sparkBurst(x, y - 46, 14, this.pactTint([COLORS.yellow, COLORS.magenta, COLORS.paper]), 380, 2.3);
         this.flashes.push({ color: COLORS.yellow, alpha: 0.08, life: 110, maxLife: 110 });
         this.shake(1.6, 150);
         break;
@@ -1273,7 +1291,7 @@ export class BattleScene extends Phaser.Scene {
         const r = ev.radius ?? 150;
         this.addRing(x, y - 28, 22, r + 14, 280, COLORS.magenta, 3.4, 0.52);
         this.addRing(x, y - 28, 16, r * 0.68, 230, COLORS.cyan, 2.2, 0.52);
-        this.sparkBurst(x, y - 44, 12, [COLORS.magenta, COLORS.cyan, COLORS.paper], 340, 2.1);
+        this.sparkBurst(x, y - 44, 12, this.pactTint([COLORS.magenta, COLORS.cyan, COLORS.paper]), 340, 2.1);
         this.flashes.push({ color: COLORS.magenta, alpha: 0.05, life: 80, maxLife: 80 });
         this.shake(1.3, 120);
         break;
@@ -1281,7 +1299,7 @@ export class BattleScene extends Phaser.Scene {
       case 'slam': {
         const r = ev.radius ?? 128;
         this.addRing(x, y - 18, 26, r + 10, 260, COLORS.yellow, 3.4, 0.42);
-        this.sparkBurst(x, y - 14, 10, [COLORS.yellow, COLORS.orange, COLORS.paper], 280, 2.0, 0.8);
+        this.sparkBurst(x, y - 14, 10, this.pactTint([COLORS.yellow, COLORS.orange, COLORS.paper]), 280, 2.0, 0.8);
         this.flashes.push({ color: COLORS.yellow, alpha: 0.05, life: 80, maxLife: 80 });
         this.shake(1.2, 110);
         break;
@@ -1429,6 +1447,65 @@ export class BattleScene extends Phaser.Scene {
         this.shake(1.1, 130);
         break;
       }
+      case 'emberGain': {
+        // Ember Ward: a stored Ember pops into place beside Rin's gauntlet (small puff + ring, no floater).
+        this.emberGainMs = 220;
+        const sim = this.sim;
+        const idx = Math.max(0, (ev.embers ?? (sim ? sim.ember : 1)) - 1);
+        const slot = sim ? this.emberSlotPos(sim, idx) : { x, y: y - 64 };
+        const ex = this.snap2(slot.x);
+        const ey = this.snap2(slot.y);
+        this.sparkBurst(ex, ey, 5, [COLORS.ember, COLORS.emberGold, COLORS.classGoldLight, COLORS.paper], 130, 1.5, -0.35);
+        this.addRing(ex, ey, 6, 26, 190, COLORS.ember, 2, 0.9);
+        this.addRing(ex, ey, 4, 16, 150, COLORS.classGoldLight, 2, 0.9);
+        break;
+      }
+      case 'cinderBurst': {
+        // Cinder Pact once-per-room burst: ember/gold rings expand to the true radius over a warm ground flash.
+        const r = ev.radius ?? 132;
+        const gy = y - 14;
+        this.addDisc(x, gy, r * 0.98, 210, COLORS.emberGold, 0.15);
+        this.addDisc(x, gy, r * 0.62, 180, COLORS.ember, 0.17);
+        this.addRing(x, gy, 22, r, 300, COLORS.ember, 3.6, 0.46);
+        this.addRing(x, gy, 16, Math.round(r * 0.8), 250, COLORS.emberGold, 3, 0.46);
+        this.addRing(x, y - 40, 14, Math.round(r * 0.55), 220, COLORS.classGoldLight, 2.2, 0.7);
+        this.sparkBurst(x, y - 34, 12, [COLORS.ember, COLORS.emberGold, COLORS.amber, COLORS.paper], 340, 2.1, 0.35);
+        this.sparkBurst(x, y - 52, 5, [COLORS.classGoldLight, COLORS.emberGold, COLORS.paper], 220, 1.6, 0.2);
+        this.risingEmbers(x, y - 18, 5, 78, 150, [COLORS.ember, COLORS.emberGold, COLORS.classGoldLight]);
+        this.addFloater('CINDER PACT', x, y - 136, '#ffb35c', 17);
+        this.shake(1.2, 160);
+        break;
+      }
+      case 'emberNova': {
+        // Ember Ward Crit Sweep payoff: ink-rose nova with an ember-gold outline out to the exact ev.radius.
+        const r = ev.radius ?? 150;
+        const n = Math.max(1, Math.min(5, ev.embers ?? 1));
+        const gy = y - 14;
+        this.addDisc(x, gy, r * 0.96, 260, COLORS.magenta, 0.10);
+        this.addDisc(x, gy, r * 0.62, 230, COLORS.ember, 0.12);
+        this.addDisc(x, gy, r * 0.3, 190, COLORS.emberGold, 0.14);
+        this.addRing(x, gy, 26, r, 340, COLORS.magenta, 4.4, 0.5);
+        this.addRing(x, gy, 22, r, 430, COLORS.emberGold, 3.4, 0.5);
+        this.addRing(x, gy, 14, Math.round(r * 0.62), 270, COLORS.ember, 3, 0.5);
+        this.addRing(x, gy, 8, Math.round(r * 0.34), 220, COLORS.classGoldLight, 2.4, 0.5);
+        // slow trailing ink-rose shockwave so the nova stays readable out near its full radius
+        this.addRing(x, gy, 40, r, 520, COLORS.emberRose, 3, 0.5);
+        this.sparkBurst(x, y - 36, 8 + 5 * n, [COLORS.ember, COLORS.emberGold, COLORS.amber, COLORS.paper, COLORS.magenta], 380, 2.4, 0.3);
+        this.sparkBurst(x, y - 48, 4 + 2 * n, [COLORS.magenta, COLORS.emberGold, COLORS.classGoldLight], 230, 1.8, 0.2);
+        this.risingEmbers(x, y - 20, 2 + n, 92, 165, [COLORS.ember, COLORS.emberGold, COLORS.magenta, COLORS.classGoldLight]);
+        this.flashes.push({ color: COLORS.emberGold, alpha: 0.04 + 0.01 * n, life: 120, maxLife: 120 });
+        this.addFloater(`EMBER NOVA x${n}`, x, y - 148, '#ffc24d', 18);
+        this.shake(1.8, 190);
+        break;
+      }
+      case 'titheHeal': {
+        // Grave Tithe: dark-rose/bone wisps rise off Rin + rose heal number (amount can be fractional).
+        const amt = ev.amount ?? 2;
+        this.addRing(x, y - 8, 12, 54, 260, COLORS.emberRose, 2, 0.42);
+        this.risingEmbers(x, y - 6, 9, 42, 150, [COLORS.emberRose, COLORS.emberRose, COLORS.paper, COLORS.roseDeep], 560, true);
+        this.addFloater(`+${amt}`, x, y - 118, '#eb9cb5', 16);
+        break;
+      }
       case 'bossSlam': {
         const r = ev.radius ?? 165;
         this.addRing(x, y - 24, 26, r + 14, 280, COLORS.magenta, 3.4, 0.5);
@@ -1477,8 +1554,15 @@ export class BattleScene extends Phaser.Scene {
       }
       case 'telegraph': {
         // Enemy windup started: small class-coloured snap at their feet.
-        const style = CLASS_STYLE[ev.attackClass ?? 'normal'];
+        const cls = ev.attackClass ?? 'normal';
+        const style = CLASS_STYLE[cls];
         this.addRing(x, y - 10, 10, 44, 200, style.main, 2, 0.42);
+        // Sunder affix cue: a RED cast that surfaced as PURPLE (Roll-Breaker) snaps with a violet spark + ring.
+        const baseCls = COMBAT_MOVES[ev.move ?? '']?.attackClass ?? 'normal';
+        if (cls === 'purple' && baseCls === 'red') {
+          this.addRing(x, y - 44, 10, 46, 220, COLORS.classViolet, 2.4, 0.62);
+          this.sparkBurst(x, y - 46, 6, [COLORS.classViolet, COLORS.classVioletLight, COLORS.paper], 170, 1.5, 0.25);
+        }
         break;
       }
       case 'gallerySweep': {
@@ -1535,6 +1619,67 @@ export class BattleScene extends Phaser.Scene {
 
   private snap2(v: number): number {
     return Math.round(v / 2) * 2;
+  }
+
+  /** Cinder Pact: warm ember sparks mixed into Rin's melee/special hit palettes while the pact is active. */
+  private pactTint(colors: number[]): number[] {
+    return this.sim?.cinderPact ? [...colors, COLORS.ember, COLORS.emberGold] : colors;
+  }
+
+  /** Queue a flat pixel-strip ground flash disc (ember nova / cinder burst / tithe). */
+  private addDisc(x: number, y: number, radius: number, lifeMs: number, color: number, alpha: number): void {
+    this.discs.push({ x: this.snap2(x), y: this.snap2(y), radius: this.snap2(radius), life: lifeMs, maxLife: lifeMs, color, alpha });
+  }
+
+  /** Low-count rising pixel motes (ember breath / tithe wisps); reduced-FX trims the count to ~40%. */
+  private risingEmbers(x: number, y: number, count: number, spread: number, speed: number, colors: number[], lifeMs = 480, big = false): void {
+    const want = this.a11yReducedFx ? Math.max(1, Math.round(count * 0.4)) : count;
+    for (let i = 0; i < want; i++) {
+      const sx = this.snap2(x + (Math.random() * 2 - 1) * spread);
+      const sy = this.snap2(y - Math.random() * 46);
+      const life = lifeMs * (0.75 + Math.random() * 0.5);
+      this.sparks.push({
+        x: sx, y: sy,
+        vx: (Math.random() * 2 - 1) * 22,
+        vy: -speed * (0.55 + Math.random() * 0.65),
+        gravity: -70,
+        life, maxLife: life,
+        size: (big ? 6 : 4) + Math.round(Math.random()) * 2,
+        color: colors[Math.floor(Math.random() * colors.length)]!,
+        streak: false,
+      });
+    }
+    const cap = this.a11yReducedFx ? 48 : 110;
+    if (this.sparks.length > cap) this.sparks.splice(0, this.sparks.length - cap);
+  }
+
+  /** Rin's lead (cursed ink) gauntlet anchor in screen space: facing side, chest height (raised while guarding). */
+  private gauntletPos(sim: CombatSim): { x: number; y: number; facing: 1 | -1 } {
+    const p = sim.player;
+    const facing: 1 | -1 = p.facing >= 0 ? 1 : -1;
+    const drawX = this.snap2(p.x);
+    const drawY = this.snap2(p.y - p.z);
+    const raised = p.state === 'guard' || p.state === 'guardBroken';
+    return {
+      x: this.snap2(drawX + facing * (raised ? 24 : 20)),
+      y: this.snap2(drawY - (raised ? 84 : 70)),
+      facing,
+    };
+  }
+
+  /**
+   * Base hover slot for Ember #index (0-based): a loose two-column arc fanning out beside the gauntlet
+   * on Rin's facing side (even indices inner column at chest height, odd indices a touch further out/up).
+   */
+  private emberSlotPos(sim: CombatSim, index: number): { x: number; y: number; facing: 1 | -1 } {
+    const ga = this.gauntletPos(sim);
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    return {
+      x: ga.x + ga.facing * (22 + col * 20 + row * 4),
+      y: ga.y - 14 - col * 10 + row * 18,
+      facing: ga.facing,
+    };
   }
 
   private sparkBurst(x: number, y: number, count: number, colors: number[], speed: number, size: number, gravity = 1): void {
@@ -1700,6 +1845,7 @@ export class BattleScene extends Phaser.Scene {
     const sim = this.sim;
     if (this.parryPoseMs > 0) this.parryPoseMs = Math.max(0, this.parryPoseMs - dt);
     if (this.guardFlashMs > 0) this.guardFlashMs = Math.max(0, this.guardFlashMs - dt);
+    if (this.emberGainMs > 0) this.emberGainMs = Math.max(0, this.emberGainMs - dt);
     if (this.mode === 'lineup') {
       this.exitLabel.setVisible(false);
       this.hideWarningHeads();
@@ -1841,6 +1987,8 @@ export class BattleScene extends Phaser.Scene {
       if (e.warden) this.drawWardenAura(g, e);
       else if (e.ascendant) this.drawAscendantAura(g, e);
     }
+    // Cinder Pact: warm ember back-glow behind Rin's lead gauntlet (under the sprite, never hides it).
+    if (sim.cinderPact && !sim.player.dead) this.drawGauntletBackglow(g, sim);
     this.drawExitGate(g, sim);
     for (const e of sim.enemies) {
       if (e.dead) continue;
@@ -1926,6 +2074,30 @@ export class BattleScene extends Phaser.Scene {
       g.fillStyle(ember, 0.9);
       g.fillRect(px - 2, py - 2, 4, 4);
     }
+  }
+
+  /** Cinder Pact gauntlet back-glow: hard-pixel ember diamond halo behind Rin's lead fist (drawn under the sprite). */
+  private drawGauntletBackglow(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    const ga = this.gauntletPos(sim);
+    const pulse = Math.floor(this.clockMs / 240) % 2;
+    const r = 26 + pulse * 2;
+    fillDiamond(g, ga.x, ga.y, r, COLORS.emberDeep, 0.07);
+    fillDiamond(g, ga.x, ga.y, r - 8, COLORS.ember, 0.08);
+    fillDiamond(g, ga.x, ga.y, r - 16, COLORS.emberGold, pulse ? 0.12 : 0.08);
+  }
+
+  /** Cinder Pact gauntlet pigment: a flickering pixel flame tongue rising from behind/above the lead fist. */
+  private drawEmberTongue(g: Phaser.GameObjects.Graphics, cx: number, baseY: number, h: number, sway: number): void {
+    const x = this.snap2(cx);
+    const y = this.snap2(baseY);
+    g.fillStyle(COLORS.ink, 0.92);
+    g.fillRect(x - 6, y - h - 2, 12, h + 4);
+    g.fillStyle(COLORS.ember, 0.98);
+    g.fillRect(x - 4, y - h, 8, h + 2);
+    g.fillStyle(COLORS.emberGold, 1);
+    g.fillRect(x - 2 + sway, y - h + 2, 4, Math.max(2, h - 4));
+    g.fillStyle(COLORS.classGoldLight, 0.95);
+    g.fillRect(x - 2 + (sway >= 0 ? 2 : 0), y - h + 4, 2, Math.max(2, Math.round((h - 6) / 2)));
   }
 
   /** Endless Ascendant Curator ground aura: ember/bone crown ring at the feet (behind the sprite). */
@@ -2188,7 +2360,8 @@ export class BattleScene extends Phaser.Scene {
   private drawTelegraph(g: Phaser.GameObjects.Graphics, e: Fighter, moveId: string, def: MoveDef, t: number, sim: CombatSim): void {
     const k = Math.max(0, Math.min(1, t / Math.max(1, def.startup)));
     const dir: 1 | -1 = e.facing;
-    const cls: AttackClass = def.attackClass ?? 'normal';
+    // Effective class from the live attack runtime so Sunder-converted RED → PURPLE casts draw in violet.
+    const cls: AttackClass = e.attack?.attackClass ?? def.attackClass ?? 'normal';
     const style = CLASS_STYLE[cls];
     const hc = this.a11yHighContrast;
     const pulse = k > 0.68 && Math.floor(this.clockMs / 90) % 2 === 0 ? 0.72 : 1;
@@ -2264,12 +2437,12 @@ export class BattleScene extends Phaser.Scene {
         drawRectWarn(e.x + dir * def.offset, e.y, def.width, 52, COLORS.orange, { light: COLORS.yellow });
         break;
       case 'can_crusher':
-        // RED guard-breaker: wide hot-red front cone/rect.
-        drawRectWarn(e.x + dir * def.offset, e.y, def.width + 12, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        // RED guard-breaker (violet when Sunder surfaces it as a Roll-Breaker): wide hot front cone/rect.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width + 12, def.depth, style.main, { light: style.light, chevrons: true, big: true });
         break;
       case 'fault_line': {
-        // RED guard-breaker: long fault lane with a gold crack running down the middle.
-        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        // RED guard-breaker: long fault lane with a bright crack running down the middle.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, style.main, { light: style.light, chevrons: true, big: true });
         const x0 = this.snap2(e.x + dir * 18);
         const x1 = this.snap2(e.x + dir * (def.offset + def.width / 2 - 10));
         const segs = 9;
@@ -2279,15 +2452,15 @@ export class BattleScene extends Phaser.Scene {
           const py = this.snap2(e.y + (i % 2 === 0 ? -8 : 8));
           g.fillStyle(COLORS.ink, 0.7);
           g.fillRect(px - 6, py - 6, 12, 12);
-          g.fillStyle(COLORS.classGold, 0.9 * pulse);
+          g.fillStyle(style.light, 0.9 * pulse);
           g.fillRect(px - 4, py - 4, 8, 8);
         }
         break;
       }
       case 'verdict':
-        // RED guard-breaker: huge front slam zone with a gold inner core.
-        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
-        line(3, COLORS.classGold, (0.5 + 0.35 * k) * pulse);
+        // RED guard-breaker: huge front slam zone with a bright inner core.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, style.main, { light: style.light, chevrons: true, big: true });
+        line(3, style.light, (0.5 + 0.35 * k) * pulse);
         g.strokeRect(this.snap2(e.x + dir * def.offset - 64), this.snap2(e.y - 46), 128, 92);
         break;
       case 'slide_sweep': {
@@ -2435,9 +2608,9 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'spark_flurry': {
-        // RED guard-breaker: fast forward lane with slash ticks — clear red read, block fails.
+        // RED guard-breaker (violet under Sunder): fast forward lane with slash ticks — clear class read.
         const len = Math.max(def.width, (def.moveSpeed ?? 720) * (def.active / 1000) + def.width);
-        drawRectWarn(e.x + dir * (14 + len / 2), e.y, len, 58, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        drawRectWarn(e.x + dir * (14 + len / 2), e.y, len, 58, style.main, { light: style.light, chevrons: true, big: true });
         const ticks = 5;
         for (let i = 0; i < ticks; i++) {
           const frac = (i + 0.5) / ticks;
@@ -2446,7 +2619,7 @@ export class BattleScene extends Phaser.Scene {
           const py = this.snap2(e.y + (i % 2 === 0 ? -10 : 10));
           g.fillStyle(COLORS.ink, 0.8);
           g.fillRect(px - 3, py - 12, 6, 24);
-          g.fillStyle(i % 2 === 0 ? COLORS.classRed : COLORS.classGoldLight, (0.7 + 0.3 * k) * pulse);
+          g.fillStyle(i % 2 === 0 ? style.main : style.light, (0.7 + 0.3 * k) * pulse);
           g.fillRect(px - 1, py - 10, 2, 20);
         }
         break;
@@ -2526,6 +2699,7 @@ export class BattleScene extends Phaser.Scene {
   private drawActorsOverlay(sim: CombatSim): void {
     const g = this.airFx;
     this.drawPlayerGuard(g, sim);
+    this.drawPlayerEmberFx(g, sim);
     const platesUsed = new Set<number>();
     for (const e of sim.enemies) {
       if (e.dead || e.state === 'spawn') continue;
@@ -2545,7 +2719,8 @@ export class BattleScene extends Phaser.Scene {
       if (e.poiseMax > 0) this.drawEnemyPoise(g, e);
       // Windup class badge above the strip: normal / roll-breaker (X) / guard-breaker (!) / jump-only (^).
       if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
-        const cls: AttackClass = e.attack.def.attackClass ?? 'normal';
+        // Badge follows the live attack's effective class (Sunder can flip RED → PURPLE).
+        const cls: AttackClass = e.attack.attackClass ?? e.attack.def.attackClass ?? 'normal';
         this.drawClassBadge(g, this.snap2(e.x), this.snap2(topY - 24), cls, e.attack.t / Math.max(1, e.attack.def.startup));
       }
       // Champion nameplate (Warden of Iron / Warden of Sparks / Ascendant Curator) sits one row above the class badge.
@@ -2617,6 +2792,91 @@ export class BattleScene extends Phaser.Scene {
     fillDiamond(g, ex, cy, 7, COLORS.ink, 0.95);
     fillDiamond(g, ex, cy, 5, accent, 1);
     fillDiamond(g, ex, cy, 2, COLORS.paper, 1);
+  }
+
+  /**
+   * Ember Ward + Cinder Pact gauntlet layer (drawn over actors in airFx):
+   *  - Ember Ward: one hovering pixel ember per stored Ember (live sim.ember), beside Rin's lead gauntlet.
+   *  - Cinder Pact: flickering ember pigment tongues on the gauntlet, rising ember motes, and a pulsing
+   *    "ready" sigil ring that disappears once the once-per-room burst is spent (pigment/motes persist).
+   */
+  private drawPlayerEmberFx(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    const p = sim.player;
+    if (p.dead) return;
+    const t = this.clockMs;
+    const ga = this.gauntletPos(sim);
+
+    // ── Cinder Pact gauntlet pigment ───────────────────────────────────────
+    if (sim.cinderPact) {
+      const beat = Math.floor(t / 130) % 4;
+      // flame tongues licking up from the gauntlet (minor / tall / minor + slight lateral sway)
+      this.drawEmberTongue(g, ga.x - ga.facing * 8, ga.y - 4, [10, 14, 12, 8][beat]!, beat % 2 === 0 ? 0 : -2 * ga.facing);
+      this.drawEmberTongue(g, ga.x + ga.facing * 2, ga.y - 6, [16, 12, 18, 14][beat]!, beat % 2 === 0 ? 2 * ga.facing : 0);
+      this.drawEmberTongue(g, ga.x + ga.facing * 10, ga.y - 2, [8, 12, 10, 14][(beat + 1) % 4]!, (beat + 1) % 2 === 0 ? 2 * ga.facing : 0);
+      // ember rim ticks hugging the fist edges so the pigment stays legible in freeze frames
+      const rimPulse = Math.floor(t / 170) % 2 === 0;
+      g.fillStyle(COLORS.ink, 0.9);
+      g.fillRect(ga.x - ga.facing * 14 - 2, ga.y + 2, 8, 8);
+      g.fillRect(ga.x + ga.facing * 10 - 2, ga.y - 4, 8, 8);
+      g.fillStyle(rimPulse ? COLORS.emberGold : COLORS.ember, 0.95);
+      g.fillRect(ga.x - ga.facing * 14, ga.y + 4, 4, 4);
+      g.fillRect(ga.x + ga.facing * 10, ga.y - 2, 4, 4);
+      // rising ember motes: deterministic from frame time (~230 ms cycle per lane; reduced-FX keeps one lane)
+      const moteCount = this.a11yReducedFx ? 1 : 2;
+      const period = 230;
+      for (let i = 0; i < moteCount; i++) {
+        const u = ((t + (i * period) / moteCount) % period) / period;
+        const wobble = Math.round(Math.sin(t / 190 + i * 2.1) * 3);
+        const mx = this.snap2(ga.x + (i === 0 ? -1 : 1) * (6 + u * 10) + wobble);
+        const my = this.snap2(ga.y - 8 - u * 38);
+        const a = Math.max(0, 1 - u) * (1 - u * 0.25);
+        const sz = u < 0.3 ? 6 : u < 0.68 ? 4 : 2;
+        g.fillStyle(COLORS.ink, 0.8 * a);
+        g.fillRect(mx - sz / 2 - 2, my - sz / 2 - 2, sz + 4, sz + 4);
+        g.fillStyle(u < 0.45 ? COLORS.emberGold : COLORS.ember, a);
+        g.fillRect(mx - sz / 2, my - sz / 2, sz, sz);
+        if (u < 0.3) { g.fillStyle(COLORS.classGoldLight, a); g.fillRect(mx - 1, my - 1, 2, 2); }
+      }
+      // "Ready" sigil: pulsing ember-gold ring around the gauntlet, gone once the room's burst is spent.
+      if (!sim.cinderPactUsed) {
+        const pulse = Math.floor(t / 280) % 2;
+        const rr = 22 + pulse * 2;
+        const spin = t / 1300;
+        strokeEllipseBlocks(g, ga.x, ga.y, rr, rr, 8, 8, COLORS.ink, 0.85, spin);
+        strokeEllipseBlocks(g, ga.x, ga.y, rr, rr, 8, 4, pulse ? COLORS.emberGold : COLORS.amber, 0.96, spin);
+        strokeEllipseBlocks(g, ga.x, ga.y, rr - 8, rr - 8, 4, 4, COLORS.classGoldLight, 0.9, -spin * 1.6);
+      }
+    }
+
+    // ── Ember Ward embers (up to sim.ember) ────────────────────────────────
+    const n = Math.max(0, Math.min(8, Math.floor(sim.ember)));
+    for (let i = 0; i < n; i++) {
+      const slot = this.emberSlotPos(sim, i);
+      const bob = Math.round(Math.sin(t / 260 + i * 1.9) * 3);
+      const sway = Math.round(Math.cos(t / 340 + i * 2.3) * 2);
+      const ex = this.snap2(slot.x + sway);
+      const ey = this.snap2(slot.y + bob);
+      const pop = i === n - 1 && this.emberGainMs > 0 ? 2 : 0;
+      const flick = Math.floor(t / 130 + i * 2) % 4;
+      // flame lick behind the gem (flickers height + sideways tip)
+      const lickH = [6, 10, 8, 4][flick]! + pop;
+      const lickSway = [0, 0, 2, -2][flick]! * slot.facing;
+      g.fillStyle(COLORS.ink, 0.95);
+      g.fillRect(ex - 4 + lickSway, ey - 6 - pop - lickH, 8, lickH + 2);
+      g.fillStyle(COLORS.ember, 1);
+      g.fillRect(ex - 2 + lickSway, ey - 4 - pop - lickH, 4, lickH + 2);
+      g.fillStyle(COLORS.classGoldLight, 0.96);
+      g.fillRect(ex - 2 + lickSway, ey - 4 - pop - lickH, 2, Math.max(2, Math.floor(lickH * 0.45) / 2 * 2));
+      // soft warm halo (blocky diamond, flat alpha) keeps the ember readable on dark floors
+      fillDiamond(g, ex, ey, 11 + pop, COLORS.ember, 0.13);
+      // ink outline → ember-orange body → ember-gold → gold-white hot core
+      fillDiamond(g, ex, ey, 8 + pop, COLORS.ink, 0.96);
+      fillDiamond(g, ex, ey, 6 + pop, COLORS.ember, 1);
+      fillDiamond(g, ex, ey - 2, 4 + pop, COLORS.emberGold, 1);
+      fillDiamond(g, ex, ey - 2, 2 + pop, COLORS.classGoldLight, 1);
+      g.fillStyle(COLORS.emberHot, 1);
+      g.fillRect(ex - 2, ey - 4 - pop, 4, 4);
+    }
   }
 
   /**
@@ -3249,10 +3509,50 @@ export class BattleScene extends Phaser.Scene {
       if (f.life > 0) this.flashes[w++] = f;
     }
     this.flashes.length = w;
+
+    w = 0;
+    for (let i = 0; i < this.discs.length; i++) {
+      const d = this.discs[i]!;
+      d.life -= dt;
+      if (d.life > 0) this.discs[w++] = d;
+    }
+    this.discs.length = w;
   }
 
   private drawTransientFx(): void {
     const g = this.airFx;
+
+    // Endless affix ambience — Blood Moon: warm-red sky/overlay wash (kept faint so sprites and tells stay readable).
+    const sim = this.sim;
+    if (this.mode === 'combat' && sim && sim.endlessDepth > 0) {
+      const moonRank = sim.affixRank('blood_moon');
+      if (moonRank > 0) {
+        const a = moonRank >= 2 ? 0.06 : 0.035;
+        g.fillStyle(0xd93a4e, a);
+        g.fillRect(0, 0, VIEW_W, VIEW_H);
+        g.fillStyle(0xff5468, a * 0.85);
+        g.fillRect(0, 0, VIEW_W, 49);
+        g.fillRect(2, 49, VIEW_W - 4, 32);
+        g.fillRect(4, 81, VIEW_W - 8, 20);
+      }
+    }
+
+    // flat pixel-strip ground flash discs (ember burst / nova / tithe)
+    for (const d of this.discs) {
+      const k = 1 - d.life / d.maxLife;
+      const rx = Math.max(8, d.radius * (0.5 + 0.5 * (1 - Math.pow(1 - k, 2))));
+      const ry = Math.round((rx * 0.42) / 2) * 2;
+      const a = d.alpha * Math.pow(1 - k, 1.25) * (this.a11yReducedFx ? 0.6 : 1);
+      if (a <= 0.004) continue;
+      g.fillStyle(d.color, a);
+      const step = 4;
+      for (let dy = -ry; dy <= ry; dy += step) {
+        const q = dy / Math.max(1, ry);
+        const halfW = Math.sqrt(Math.max(0, 1 - q * q)) * rx;
+        const w = Math.round((halfW * 2) / 2) * 2;
+        if (w >= 4) g.fillRect(this.snap2(d.x - w / 2), this.snap2(d.y + dy), w, step);
+      }
+    }
 
     // blocky slash arcs made of square pixels
     for (const s of this.slashes) {
@@ -3375,8 +3675,18 @@ export class BattleScene extends Phaser.Scene {
     this.floaters.length = write;
   }
 
-  debugCounts(): { actors: number; sparks: number; rings: number; floaters: number } {
-    return { actors: this.actors.size, sparks: this.sparks.length, rings: this.rings.length, floaters: this.floaters.length };
+  debugCounts(): {
+    actors: number; sparks: number; rings: number; floaters: number; discs: number;
+    embers: number; cinderPact: boolean; cinderPactUsed: boolean; emberGainMs: number;
+    ringMax: number[]; floaterTexts: string[]; sparkColors: number[];
+  } {
+    return {
+      actors: this.actors.size, sparks: this.sparks.length, rings: this.rings.length, floaters: this.floaters.length,
+      discs: this.discs.length, embers: this.sim ? this.sim.ember : 0,
+      cinderPact: !!this.sim?.cinderPact, cinderPactUsed: !!this.sim?.cinderPactUsed, emberGainMs: this.emberGainMs,
+      ringMax: this.rings.map((r) => r.maxRadius), floaterTexts: this.floaters.map((f) => f.text),
+      sparkColors: this.sparks.map((s) => s.color),
+    };
   }
 }
 

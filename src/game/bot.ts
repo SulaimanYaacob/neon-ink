@@ -132,9 +132,30 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
         }
         ux /= len;
         uy /= len;
+        let sx = clamp(b.x + ux * (rx + 16), minX, maxX);
+        let sy = clamp(b.y + uy * (ry + 10), minY, maxY);
+        // Cornered at a wall by a delayed blast (glob / geyser / cross / color rain) while every living enemy
+        // is far away: steer the escape towards the nearest enemy so the bot does not hug the wall forever
+        // while two ranged enemies alternate projectiles (seen in deep Endless skirmishes).
+        const stationary = b.kind === 'glob' || b.kind === 'geyser' || b.kind === 'cross' || b.kind === 'colorRain';
+        const nearWall = sx <= minX + 2 || sx >= maxX - 2;
+        if (stationary && nearWall && b.remainingMs >= 160) {
+          let near: CombatDebugSnapshot['enemies'][number] | null = null;
+          let nd = Infinity;
+          for (const e of active) {
+            if (e.kind === 'curator' && bossPhasing) continue;
+            const dd = Math.hypot(e.x - p.x, (e.y - p.y) * 1.4);
+            if (dd < nd) { nd = dd; near = e; }
+          }
+          if (near && Math.hypot(near.x - p.x, near.y - p.y) > 300) {
+            const dir = near.x >= p.x ? 1 : -1;
+            sx = clamp(p.x + dir * 230, minX, maxX);
+            sy = clamp((p.y + near.y) / 2 - 6, minY, maxY);
+          }
+        }
         candidates.push({
-          safeX: clamp(b.x + ux * (rx + 16), minX, maxX),
-          safeY: clamp(b.y + uy * (ry + 10), minY, maxY),
+          safeX: sx,
+          safeY: sy,
           urgency: b.remainingMs,
           kind: 'blast',
           attackClass: cls,

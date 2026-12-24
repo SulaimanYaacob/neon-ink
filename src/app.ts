@@ -27,10 +27,15 @@ import {
 import { makeSeed, Rng } from './game/rng';
 import {
   applyCombatOutcome, buyShopOffer, buyTemper, canBuyOffer, canBuyTemper, choicesForRun, chooseRefuge,
-  chooseReward, clearSavedRun, finalizeRun, leaveForge, leaveShop, loadSavedRun, makeForgeOffers, makeShrineOffer,
-  maxAscension, openShop, rerollReward, resolveShrine, saveRun, startRun, unlockWithMarks,
-  isStyleUnlocked, tagCount, type CombatSummary, type ForgeOffer, type RunState, type ShopOffer, type ShrineOffer,
+  chooseReward, clearSavedRun, descendIntoEndless, ENDLESS_DRAFT_ID, endlessUnlocked, finalizeRun, isCashedOut,
+  leaveForge, leaveShop, loadSavedRun, makeForgeOffers, makeShrineOffer, maxAscension, openShop, rerollReward,
+  resolveShrine, saveRun, startEndlessRun, startRun, unlockWithMarks,
+  isStyleUnlocked, tagCount, type CombatSummary, type ForgeOffer, type PathEntry, type RunState, type ShopOffer, type ShrineOffer,
 } from './game/run';
+import {
+  AFFIX_BY_ID, affixesForDepth, cashOutBonus, deathCashOutBonus, depthDistrict, generateEndlessChoices,
+  type AffixState,
+} from './game/endless';
 import { rollRandomTag } from './game/tags';
 import type {
   Action, DeviceKind, GamepadAction, InputProfile, KeyBindings, MetaState, PadBindings, Settings,
@@ -55,12 +60,46 @@ const FINAL_DISTRICT: DistrictId = 4;
 interface HudRefs {
   hpFill: HTMLElement; hpText: HTMLElement; inkBar: HTMLElement; inkFill: HTMLElement; inkText: HTMLElement;
   chroma: HTMLElement; wave: HTMLElement; roomType: HTMLElement; bossWrap: HTMLElement; bossFill: HTMLElement;
-  bossTitle: HTMLElement; bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
+  bossTitle: HTMLElement; bossPhase: HTMLElement; bossTag: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
   itemSlot: HTMLElement; itemIcon: HTMLImageElement; itemText: HTMLElement; badge: HTMLElement;
+  embers: HTMLElement | null; pact: HTMLElement | null;
 }
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+function pad2(n: number): string {
+  return String(Math.max(0, Math.floor(n))).padStart(2, '0');
+}
+
+/** Endless Depths affix chip: glyph + name + Roman rank; description lives in title/aria-label. */
+function affixPillHtml(a: AffixState): string {
+  const def = AFFIX_BY_ID[a.id];
+  if (!def) return '';
+  const rank = a.rank === 2 ? 'II' : 'I';
+  const desc = def.descriptions[a.rank === 2 ? 1 : 0] ?? '';
+  const label = `${def.name} ${rank} — ${desc}`;
+  return `<span class="affix-pill" data-affix="${a.id}" data-rank="${a.rank}" style="--affix:${def.color}" title="${esc(label)}" aria-label="${esc(label)}"><b class="affix-glyph" aria-hidden="true">${esc(def.glyph)}</b> <span class="affix-name">${esc(def.name)}</span> <i class="affix-rank">${rank}</i></span>`;
+}
+
+function affixPillsHtml(affixes: AffixState[]): string {
+  return affixes.map((a) => affixPillHtml(a)).join('');
+}
+
+/** Depth history label for a cleared Endless room. */
+function endlessLogLabel(type: PathEntry['type']): string {
+  return type === 'boss' ? 'Ascendant Curator' : NODE_META[type].label;
+}
+
+/** Depth history rows shared by the Endless hub route log, map and results screen. */
+function endlessLogHtml(run: RunState): string {
+  if (run.path.length === 0) return `<div class="empty-note">No depths cleared</div>`;
+  return run.path.map((p) => {
+    const important = p.type === 'boss' || p.type === 'warden';
+    const label = endlessLogLabel(p.type).toUpperCase();
+    return `<div class="path-item ${important ? 'is-boss' : ''}" data-depth="${p.step}" data-type="${p.type}"><span class="path-depth">DEPTH ${pad2(p.step)}</span> <span class="path-sep">—</span> <span class="path-name">${esc(label)}</span></div>`;
+  }).join('');
 }
 
 function fmtTime(ms: number): string {
@@ -182,6 +221,9 @@ export class App {
   private pauseAbandonArmed = false;
   private howToOpen = false;
   private routeOpen = false;
+  // Endless Depths (Slice B): style-select entry mode + two-step cash-out arming.
+  private endlessEntry = false;
+  private cashOutArmed = false;
 
   // Dark-fantasy event rooms & enemy intel
   private shrineOffer: ShrineOffer | null = null;
@@ -327,7 +369,7 @@ export class App {
       const target = e.target as HTMLElement;
       if (target.id === 'seed-input' && ke.key === 'Enter') {
         e.preventDefault();
-        this.handleAction('begin-run', {});
+        this.handleAction(this.endlessEntry ? 'begin-endless' : 'begin-run', {});
       }
     });
 
@@ -487,8 +529,16 @@ export class App {
     if (this.screen === 'next') {
       if (this.routeOpen) {
         this.routeOpen = false;
+        this.cashOutArmed = false;
         this.sound.play('ui_back');
         this.renderNext();
+        return;
+      }
+      if (this.cashOutArmed) {
+        this.cashOutArmed = false;
+        this.sound.play('ui_back');
+        this.renderNext();
+        this.refocus('[data-act="cash-out"]');
         return;
       }
       if (this.abandonArmed) {
@@ -497,8 +547,9 @@ export class App {
       }
       return;
     }
-    if (this.screen === 'map' && this.abandonArmed) {
+    if (this.screen === 'map' && (this.abandonArmed || this.cashOutArmed)) {
       this.abandonArmed = false;
+      this.cashOutArmed = false;
       this.renderMap();
     }
   }
@@ -568,6 +619,8 @@ export class App {
     this.pauseAbandonArmed = false;
     this.howToOpen = false;
     this.routeOpen = false;
+    this.endlessEntry = false;
+    this.cashOutArmed = false;
     this.shrineOffer = null;
     this.forgeState = null;
     this.refreshSavedRun();
@@ -633,6 +686,12 @@ export class App {
     this.screen = 'title';
     const saved = this.refreshSavedRun() ? loadSavedRun() : null;
     const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '-';
+    const endlessOpen = endlessUnlocked(this.meta);
+    const endlessMeta = this.meta.bestEndlessDepth > 0 ? `BEST DEPTH ${this.meta.bestEndlessDepth}` : 'NEW';
+    const endlessCash = this.meta.bestEndlessCashOut > 0 ? ` · CASH-OUT ${this.meta.bestEndlessCashOut}` : '';
+    const endlessBtn = endlessOpen
+      ? `<button class="btn btn--title btn--endless" data-act="open-endless"><span class="menu-caret">▶</span>Endless Depths <span class="menu-meta">${endlessMeta}${endlessCash}</span></button>`
+      : '';
     const primaryBtn = saved
       ? `<button class="btn btn--paper btn--hero" data-act="continue-run">Continue Run <span class="arrow" aria-hidden="true">&gt;</span></button>`
       : `<button class="btn btn--paper btn--hero" data-act="open-style">Start Night Run <span class="arrow" aria-hidden="true">&gt;</span></button>`;
@@ -642,6 +701,7 @@ export class App {
       `<span>best <b>${best}</b></span>`,
       `<span>combo <b>${this.meta.bestCombo}</b></span>`,
       ...(this.meta.wins > 0 ? [`<span>ascension <b>0–${maxAscension(this.meta)}</b></span>`] : []),
+      ...(this.meta.bestEndlessDepth > 0 ? [`<span>best depth <b>${this.meta.bestEndlessDepth}</b></span>`] : []),
     ].join(`<i>·</i>`);
 
     this.uiRoot.innerHTML = `
@@ -653,6 +713,7 @@ export class App {
           <div class="title-menu">
             ${primaryBtn}
             ${saved ? `<button class="btn btn--title" data-act="open-style"><span class="menu-caret">▶</span>New Run</button>` : ''}
+            ${endlessBtn}
             <button class="btn btn--title" data-act="open-movelist"><span class="menu-caret">▶</span>Move List</button>
             <button class="btn btn--title" data-act="open-bestiary"><span class="menu-caret">▶</span>Bestiary <span class="menu-meta">${BESTIARY_ENTRIES.length} entries</span></button>
             <button class="btn btn--title" data-act="open-hideout"><span class="menu-caret">▶</span>Hideout <span class="menu-meta">${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
@@ -679,7 +740,7 @@ export class App {
           <div class="howto-grid">
             <section>
               <h3>THE RUN</h3>
-              <p>Pick a fighter, then clear nine rooms across four districts — Lantern Market, Arcade Alley, Rooftop Marquee and The Reliquary — and topple The Curator. Skirmish, Elite and Warden rooms award one Ink Tag (Wardens pay +10 Chroma at elite odds); Supply sells upgrades for Chroma; Refuge heals or grants a tag; Shrine trades a run-long curse for a rare relic; Forge tempers your gauntlet for Chroma. After the gate, NEXT shows your reward and next rooms together. Death ends the run - marks and unlocks stay.</p>
+              <p>Pick a fighter, clear nine rooms across four districts — Lantern Market, Arcade Alley, Rooftop Marquee, The Reliquary — and topple The Curator. Skirmish, Elite and Warden rooms award an Ink Tag (Wardens: +10 Chroma, elite odds); Supply sells upgrades for Chroma; Refuge heals or grants a tag; Shrine trades a curse for a rare relic; Forge tempers your gauntlet. NEXT shows reward + next rooms together. Death ends the run - marks and unlocks stay. Beating The Curator unlocks <b>Endless Depths</b>: rotating affixes, a Warden every 5th depth, the Ascendant Curator every 10th, cash-out for bonus marks or Descend with your build. Best Depth gates Hideout unlocks; toggle Cinder Pact there.</p>
               <h3>RUN, JUMP &amp; THE EXIT</h3>
               <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.<br><b>Jumping</b> is mobility and air-attack positioning: normal attacks still hit airborne Rin; only special classes can be jumped. Walking or running into enemies never pushes them - all bodies are solid.<br><b>Exit gate:</b> when the room is clear the LOCKED gate at the far right opens. Leftover items stay on the floor. Run through EXIT, then pick an Ink Tag and your next room on the NEXT screen.</p>
               <h3 class="howto-sub">UTILITY ITEMS - ATTACK TO PICK UP</h3>
@@ -695,7 +756,7 @@ export class App {
             <p><b>MP</b> Start at 50, regenerate 2/s while fighting, gain +3 per clean melee hit and +20 per room clear. Steady Drip and other MP-gain tags increase regeneration.</p>
             <p><b>GUARD RING &amp; PARRY</b> Blocked normal and Roll-Breaker hits chip you and crack your guard ring. When the ring shatters: Guard Break (1.2s exposed). A fresh Defend tap (0.18s) is a Perfect Parry - negate the hit and press Attack within 0.6s for a free Crit Sweep.</p>
             <p><b>ENEMY ATTACK CLASSES</b> <b>NORMAL</b>: block, roll or parry. <i style="color:var(--red); font-weight:700">RED</i> Guard-Breaker: perfect parry, roll, jump or outspace - block fails. <i style="color:var(--violet); font-weight:700">PURPLE</i> Roll-Breaker: block, parry or jump - roll fails. <i style="color:var(--yellow); font-weight:700">YELLOW</i> Low: jump only. Guard Badge absorbs one hit of any class; full intel is in the Bestiary.</p>
-            <p><b>CRACKS, POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Wardens, Curator) show visible cracks instead of bars; break them with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw. Accessibility toggles live in Options: High-contrast telegraphs and Reduced FX &amp; shake.</p>
+            <p><b>CRACKS, POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Wardens, Curator) show visible cracks instead of bars; break them with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw. <b>ENDLESS RELICS:</b> Ember Ward banks blocked hits as Embers (Crit Sweep spends them); Cinder Pact bursts on the first block each room; Grave Tithe heals on Finisher and Crit kills. Accessibility: High-contrast telegraphs and Reduced FX &amp; shake live in Options.</p>
           </div>
         </div>
       </div>`;
@@ -712,29 +773,57 @@ export class App {
     const cards = UNLOCKS.map((u) => {
       const owned = this.meta.unlocks.includes(u.id);
       const afford = this.meta.inkMarks >= u.cost;
+      const minDepth = u.minDepth ?? 0;
+      const depthBlocked = !owned && minDepth > this.meta.bestEndlessDepth;
       const tint = u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)';
       const linkedTag = u.kind === 'tag' ? TAGS.find((t) => t.unlockId === u.id) : undefined;
+      const isPact = u.id === 'boon_cinder_pact';
+      const depthTag = minDepth > 0 ? ` <span class="unlock-depth" title="Requires Best Depth ${minDepth}">Depth ${minDepth}</span>` : '';
+      let side: string;
+      if (owned && isPact) {
+        const on = !!this.meta.cinderPact;
+        side = `
+          <div class="unlock-side unlock-side--pact">
+            <span class="unlock-owned">Owned</span>
+            <span class="pact-toggle-label">Cinder Pact</span>
+            <button class="btn btn--small pact-toggle ${on ? 'is-on' : ''}" data-act="toggle-cinder-pact" aria-pressed="${on}" title="Cinder Pact is ${on ? 'ON' : 'OFF'} — applies to runs started from now on.">${on ? 'ON' : 'OFF'}</button>
+          </div>`;
+      } else if (owned) {
+        side = `<span class="unlock-owned">Owned</span>`;
+      } else if (depthBlocked) {
+        side = `<button class="btn btn--small is-depth-locked" data-act="buy-unlock" data-unlock="${u.id}" data-min-depth="${minDepth}" disabled>Reach Depth ${minDepth}</button>`;
+      } else {
+        side = `<button class="btn btn--small ${afford ? 'btn--outline-yellow' : 'btn--quiet'}" data-act="buy-unlock" data-unlock="${u.id}"${minDepth > 0 ? ` data-min-depth="${minDepth}"` : ''} ${afford ? '' : 'disabled'}>${u.cost} marks</button>`;
+      }
       return `
-        <div class="unlock-card ${owned ? 'is-owned' : 'is-locked'}">
+        <div class="unlock-card ${owned ? 'is-owned' : 'is-locked'} ${depthBlocked ? 'is-depth-locked' : ''}${owned && isPact ? ' is-toggleable' : ''}" data-unlock-card="${u.id}">
           <div class="unlock-icon ${linkedTag ? 'unlock-icon--tag' : ''}" style="background:${tint}; color:#0a0f1c;">${linkedTag ? `<img src="${tagIconDataUrl(linkedTag.id, 2)}" alt="">` : u.glyph}</div>
           <div class="unlock-body">
-            <div class="unlock-kind">${u.kind}</div>
+            <div class="unlock-kind">${u.kind}${depthTag}</div>
             <div class="unlock-name">${esc(u.name)}</div>
             <div class="unlock-desc">${esc(u.description)}</div>
           </div>
-          <div class="unlock-side">
-            ${owned
-              ? `<span class="unlock-owned">Owned</span>`
-              : `<button class="btn btn--small ${afford ? 'btn--outline-yellow' : 'btn--quiet'}" data-act="buy-unlock" data-unlock="${u.id}" ${afford ? '' : 'disabled'}>${u.cost} marks</button>`}
+          <div class="unlock-side ${owned && isPact ? 'unlock-side--pact-wrap' : ''}">
+            ${side}
           </div>
         </div>`;
     }).join('');
+    const bestDepth = this.meta.bestEndlessDepth > 0 ? String(this.meta.bestEndlessDepth) : '-';
+    const bestCash = this.meta.bestEndlessCashOut > 0 ? String(this.meta.bestEndlessCashOut) : '-';
+    const endlessNote = endlessUnlocked(this.meta)
+      ? `<span class="hideout-lock-note is-open">Endless Depths unlocked · reach Best Depth ${this.meta.bestEndlessDepth} to open depth-gated unlocks.</span>`
+      : `<span class="hideout-lock-note">Beat The Curator to unlock Endless Depths.</span>`;
     this.uiRoot.innerHTML = `
       <div class="screen screen--hideout">
         <div class="screen-head">
           <div>
             <h2 class="screen-title">INK MARKS</h2>
-            <p class="screen-sub">Permanent unlocks for future runs. You have <b class="yellow">${this.meta.inkMarks} Ink Marks</b>.</p>
+            <p class="screen-sub">Permanent unlocks for future runs. You have <b class="yellow">${this.meta.inkMarks} Ink Marks</b> · <b>${this.meta.unlocks.length}/${UNLOCKS.length}</b> unlocked.</p>
+            <div class="hideout-records" aria-label="Endless records">
+              <span class="record-chip"><span>Best Depth</span><b>${bestDepth}</b></span>
+              <span class="record-chip"><span>Best Cash-Out</span><b>${bestCash}</b></span>
+              ${endlessNote}
+            </div>
           </div>
           <div class="head-actions">
             <button class="btn btn--quiet btn--small" data-act="go-title">&lt; Title</button>
@@ -780,17 +869,29 @@ export class App {
     const ascDef = ASCENSIONS[this.selectedAscension] ?? ASCENSIONS[0]!;
     const preferredSeed = `INK-${makeSeed('').replace(/^-/, '')}`;
     const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '-';
+    const endless = this.endlessEntry;
+    const metaLine = endless
+      ? `<b>${this.meta.inkMarks}</b> marks <i>·</i> best depth <b>${this.meta.bestEndlessDepth > 0 ? this.meta.bestEndlessDepth : '-'}</b> <i>·</i> unlocks ${this.meta.unlocks.length}/${UNLOCKS.length}`
+      : `<b>${this.meta.inkMarks}</b> marks <i>·</i> ${this.meta.unlocks.length}/${UNLOCKS.length} unlocked <i>·</i> best <b>${best}</b>`;
+    const startBtn = endless
+      ? `<div class="begin-hint">Enter Endless Depths <i>·</i> opening Ink Tag draft, then Depth 01</div>
+            <button class="btn btn--paper btn--hero btn--begin-endless" data-act="begin-endless" title="Enter Endless Depths">Begin Descent <span class="arrow" aria-hidden="true">&gt;</span></button>`
+      : `<button class="btn btn--paper btn--hero" data-act="begin-run">Start Night Run <span class="arrow" aria-hidden="true">&gt;</span></button>`;
 
     this.uiRoot.innerHTML = `
-      <div class="screen screen--style">
+      <div class="screen screen--style ${endless ? 'is-endless' : ''}">
         <div class="screen-head">
-          <h2 class="screen-title">Choose your <em>style</em></h2>
+          <div>
+            ${endless ? `<div class="style-kicker">ENDLESS DEPTHS · NO FINISH LINE</div>` : ''}
+            <h2 class="screen-title">${endless ? 'Choose your style — <em>Endless Depths</em>' : 'Choose your <em>style</em>'}</h2>
+            ${endless ? `<p class="screen-sub">Depth after depth, affixes rotate every 5 while a Warden bars every 5th depth and the Ascendant Curator every 10th. Draft an opening Ink Tag, pick each room and cash out before the dark takes the rest — or die and bank half.</p>` : ''}
+          </div>
           <button class="btn btn--quiet btn--small" data-act="go-title">&lt; Title</button>
         </div>
         <div class="style-layout">
           <div class="style-list">${styleCards}</div>
           <div class="style-side">
-            <div class="style-meta"><b>${this.meta.inkMarks}</b> marks <i>·</i> ${this.meta.unlocks.length}/${UNLOCKS.length} unlocked <i>·</i> best <b>${best}</b></div>
+            <div class="style-meta">${metaLine}</div>
             <div class="field-block">
               <label class="field-label" for="seed-input">Seed <span>optional</span></label>
               <input id="seed-input" class="input" type="text" maxlength="20" spellcheck="false" autocomplete="off" placeholder="${esc(preferredSeed)}" value="${esc(this.seedInput)}" />
@@ -800,7 +901,7 @@ export class App {
               <div class="pill-row">${ascPills}</div>
               <div class="asc-desc"><b>${esc(ascDef.name)}</b><span>${ascMax === 0 ? 'Win a Night Run once to unlock Ascension 1–5.' : esc(ascDef.description)}</span></div>
             </div>
-            <button class="btn btn--paper btn--hero" data-act="begin-run">Start Night Run <span class="arrow" aria-hidden="true">&gt;</span></button>
+            ${startBtn}
           </div>
         </div>
       </div>`;
@@ -875,6 +976,7 @@ export class App {
 
   /** District shown behind the current point of the run (4 districts; boss lives in The Reliquary). */
   private districtForRun(run: RunState): DistrictId {
+    if (run.mode === 'endless' && run.endless) return depthDistrict(run.endless.depth);
     if (run.nextStep >= BOSS_STEP) return FINAL_DISTRICT;
     const step = Math.min(REGULAR_STEP_COUNT - 1, Math.max(0, run.nextStep));
     return run.map.steps[step]?.[0]?.district ?? STEP_DISTRICTS[step] ?? 1;
@@ -958,6 +1060,10 @@ export class App {
   private renderMap(): void {
     const run = this.run;
     if (!run) return;
+    if (run.mode === 'endless') {
+      this.renderEndlessMap();
+      return;
+    }
     this.screen = 'map';
     this.input.setEnabled(false);
     this.sound.setMusic('off');
@@ -1003,6 +1109,103 @@ export class App {
       </div>`;
   }
 
+  // ── ENDLESS: cash-out bar + depth board (map fallback for endless runs) ──
+
+  /** Cash-out bar for the Endless hub/map: full bonus preview, death half preview, two-step confirm. */
+  private endlessCashBarHtml(run: RunState): string {
+    if (run.reward?.nodeId === ENDLESS_DRAFT_ID) return '';
+    const cleared = run.path.length;
+    const bonus = cashOutBonus(cleared, run.ascension);
+    const half = deathCashOutBonus(cleared, run.ascension);
+    const canCash = cleared > 0;
+    const armed = this.cashOutArmed && canCash;
+    const bosses = Math.floor(cleared / 10);
+    const ascMul = 1 + 0.05 * Math.max(0, run.ascension);
+    const formula = `2×${cleared}${bosses > 0 ? ` + 25×${bosses} boss${bosses === 1 ? '' : 'es'}` : ''}${run.ascension > 0 ? ` ×${ascMul.toFixed(2)} asc` : ''}`;
+    const label = armed ? `CONFIRM CASH OUT +${bonus} MARKS` : `CASH OUT +${bonus} MARKS`;
+    const note = armed
+      ? `Click again to bank the full +${bonus} bonus marks and end this descent.`
+      : `Cash out banks +${bonus} bonus marks (${formula}). Dying banks half (+${half}). Normal room marks always bank.`;
+    return `
+      <div class="endless-cash-bar ${armed ? 'is-armed' : ''}">
+        <div class="endless-cash-info">
+          <span class="endless-cash-title">${cleared > 0 ? `Cleared ${cleared} depth${cleared === 1 ? '' : 's'} · Cash-out ${armed ? 'confirm' : 'ready'}` : 'No depths cleared yet — cash-out locked'}</span>
+          <span class="endless-cash-note">${esc(note)}</span>
+        </div>
+        <button class="btn btn--cashout ${armed ? 'is-armed' : ''}" data-act="cash-out" ${canCash ? '' : 'disabled'} aria-pressed="${armed}">${label}</button>
+      </div>`;
+  }
+
+  /** Endless depth board (safety route if the full map is requested for an endless run). */
+  private renderEndlessMap(): void {
+    const run = this.run;
+    if (!run || run.mode !== 'endless' || !run.endless) return;
+    this.screen = 'map';
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.routeOpen = false;
+    this.showcase(this.currentDistrict(), true);
+    const endless = run.endless;
+    const depth = endless.depth;
+    const style = STYLE_BY_ID[run.style];
+    const isDraft = run.reward?.nodeId === ENDLESS_DRAFT_ID;
+    const rewardPending = !!run.reward && run.reward.choices.length > 0 && !isDraft;
+    const locked = isDraft || rewardPending;
+    const choices = choicesForRun(run);
+    const choiceHtml = choices.map((n) => this.endlessNodeHtml(run, n, locked, 'map', choices.length === 1)).join('');
+    const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
+    const tagsHtml = tagEntries.length > 0 ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
+    const lockedNote = isDraft
+      ? 'Pick your opening Ink Tag on the Next screen first.'
+      : rewardPending ? 'Pick an Ink Tag reward on the Next screen to unlock these rooms.' : 'Choose a room to descend.';
+    this.uiRoot.innerHTML = `
+      <div class="screen screen--map screen--endless-map">
+        <div class="map-top">
+          <div class="map-heading">
+            <div class="style-kicker">ENDLESS DEPTHS · ${isDraft ? 'OPENING DRAFT' : `DEPTH ${pad2(depth)}`}</div>
+            <h2 class="screen-title">Depth <em>${pad2(depth)}</em></h2>
+            <div class="map-runline">${esc(style.name)}${run.ascension > 0 ? ` · Ascension ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)} <i>·</i> cleared ${run.path.length} · best depth ${this.meta.bestEndlessDepth}</div>
+          </div>
+          <div class="map-vitals">
+            <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${Math.round((run.hp / run.maxHp) * 100)}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
+            <div class="vital"><span>MP</span><div class="mini-bar mini-bar--ink"><i style="width:${Math.round((run.ink / BASE_INK_CAP) * 100)}%"></i></div><b>${run.ink}/${MP_CAP}</b></div>
+            <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
+            <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}</b></div>
+          </div>
+        </div>
+        <div class="affix-bar">
+          <span class="affix-bar-label">Depth ${pad2(depth)} affixes</span>
+          <div class="affix-strip">${affixPillsHtml(affixesForDepth(depth))}</div>
+          <span class="affix-bar-note">Warden every 5th depth · Ascendant Curator every 10th</span>
+        </div>
+        <div class="endless-map-body">
+          <section class="endless-map-col">
+            <div class="map-col-head"><span class="tags-label">Depth log <b>· ${run.path.length} cleared</b></span></div>
+            <div class="path-list path-list--scroll">${endlessLogHtml(run)}</div>
+          </section>
+          <section class="endless-map-col">
+            <div class="map-col-head">
+              <span class="tags-label">${isDraft ? 'Opening draft pending' : `Rooms on offer <b>· Depth ${pad2(depth)}</b>`}</span>
+              <span class="next-col-note ${locked ? 'is-locked' : ''}">${esc(lockedNote)}</span>
+            </div>
+            <div class="endless-map-choices">${choiceHtml}</div>
+          </section>
+        </div>
+        ${this.endlessCashBarHtml(run)}
+        <div class="map-tags">
+          <span class="tags-label">Ink Tags${tagEntries.length ? ` <b>${tagEntries.reduce((a, [, c]) => a + c, 0)}</b>` : ''}</span>
+          <div class="tag-strip">${tagsHtml}</div>
+        </div>
+        ${runEffectsHtml(run)}
+        <div class="map-foot">
+          <span class="node-detail" id="node-detail">Depth ${pad2(depth)} · ${locked ? esc(lockedNote) : 'Cash out banks the full bonus; death banks half.'}</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+        </div>
+      </div>`;
+  }
+
   // ── NEXT (post-room hub: Ink Tag reward + next rooms) ──────────────────
 
   /** The cleared room's type label, from the last path entry (Skirmish / Elite / Supply / Refuge). */
@@ -1033,6 +1236,11 @@ export class App {
   private renderNext(): void {
     const run = this.run;
     if (!run) return;
+    this.cashOutArmed = false;
+    if (run.mode === 'endless') {
+      this.renderEndlessNext();
+      return;
+    }
     this.screen = 'next';
     this.input.setEnabled(false);
     this.sound.setMusic('off');
@@ -1149,6 +1357,206 @@ export class App {
       </div>`;
   }
 
+  /** Endless room choice button: uses the depth node's own label/subtitle (WARDEN / ASCENDANT CURATOR). */
+  private endlessNodeHtml(run: RunState, node: MapNode, locked: boolean, variant: 'next' | 'map' = 'next', forced = false): string {
+    const meta = NODE_META[node.type];
+    const depth = node.depth ?? run.endless?.depth ?? 1;
+    const title = node.label || meta.label;
+    const sub = node.subtitle || meta.subtitle;
+    const detail = node.type === 'boss'
+      ? `Ascendant Curator · Depth ${pad2(depth)} boss · elite tag odds`
+      : node.type === 'warden'
+        ? `Warden champion · Depth ${pad2(depth)} · +${WARDEN_BONUS_CHROMA} Chroma, elite tag odds`
+        : this.nodeDetail(run, node.type);
+    const metaLine = `Depth ${pad2(depth)} · ${DISTRICT_NAMES[node.district]}`;
+    if (variant === 'map') {
+      const cls = ['map-node', `node--${node.type}`, 'is-endless-choice', locked ? 'is-locked' : 'is-available'];
+      return `
+        <button class="${cls.join(' ')}" data-act="choose-node" data-node="${node.id}" data-detail="${esc(detail)}" ${locked ? 'disabled aria-disabled="true"' : ''}>
+          <span class="node-icon" style="background:${this.nodeTint(node.type)}; color:#0a0f1c;">${meta.glyph}</span>
+          <span class="endless-choice-info">
+            <span class="node-label">${esc(title)}</span>
+            <span class="node-sub">${esc(metaLine)} · ${esc(sub)}</span>
+          </span>
+          <span class="node-state ${locked ? 'next-node-lock' : 'node-state--go'}">${locked ? 'LOCKED' : 'GO &gt;'}</span>
+        </button>`;
+    }
+    const cls = ['map-node', 'next-node', `node--${node.type}`, locked ? 'is-locked' : 'is-available'];
+    if (forced) cls.push('is-forced');
+    return `
+      <button class="${cls.join(' ')}" data-act="choose-node" data-node="${node.id}" data-detail="${esc(detail)}" ${locked ? 'disabled aria-disabled="true"' : ''}>
+        <span class="node-icon" style="background:${this.nodeTint(node.type)}; color:#0a0f1c;">${meta.glyph}</span>
+        <span class="next-node-info">
+          <span class="next-node-label">${esc(title)}</span>
+          <span class="next-node-meta">${esc(metaLine)}</span>
+          <span class="next-node-sub">${esc(sub)}</span>
+        </span>
+        <span class="node-state ${locked ? 'next-node-lock' : 'node-state--go'}">${locked ? 'LOCKED' : 'GO &gt;'}</span>
+      </button>`;
+  }
+
+  /** Endless Depths hub: opening draft / room reward, active depth affixes, next rooms and cash-out bar. */
+  private renderEndlessNext(): void {
+    const run = this.run;
+    if (!run || run.mode !== 'endless' || !run.endless) return;
+    this.screen = 'next';
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    const endless = run.endless;
+    const depth = endless.depth;
+    this.showcase(depthDistrict(depth), true);
+
+    const isDraft = run.reward?.nodeId === ENDLESS_DRAFT_ID;
+    const reward = run.reward && run.reward.choices.length > 0 ? run.reward : null;
+    const choices = choicesForRun(run);
+    const locked = !!reward;
+    const forced = choices.length === 1;
+    const style = STYLE_BY_ID[run.style];
+    const ascLabel = run.ascension > 0 ? ` · ASC ${run.ascension}` : '';
+    const last = run.path[run.path.length - 1];
+    const kicker = isDraft
+      ? `ENDLESS DEPTHS <i>·</i> OPENING DRAFT <i>·</i> ${esc(style.name.toUpperCase())}${ascLabel}`
+      : `ENDLESS DEPTHS <i>·</i> DEPTH ${pad2(depth)}${last ? ` <i>·</i> ${esc(endlessLogLabel(last.type).toUpperCase())} CLEARED` : ''} <i>·</i> ${esc(style.name.toUpperCase())}${ascLabel}`;
+
+    const cards = reward ? reward.choices.map((id) => {
+      const def = TAG_BY_ID[id]!;
+      const owned = tagCount(run.tags, id);
+      return tagCardHtml(def, {
+        count: owned,
+        action: 'choose-reward',
+        dataTag: `data-tag="${id}"`,
+        footer: owned > 0 ? `Stack ${owned} > ${owned + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique'),
+      });
+    }).join('') : '';
+    const eliteNote = reward?.elite ? `<span class="reward-elite">ELITE ODDS</span>` : '';
+    const wardenFelled = last?.type === 'warden';
+    const bossFelled = last?.type === 'boss';
+    const clearNote = !isDraft && wardenFelled
+      ? `<span class="reward-bonus">WARDEN SLAIN · +${WARDEN_BONUS_CHROMA} CHROMA</span> `
+      : !isDraft && bossFelled ? `<span class="reward-bonus">ASCENDANT FELLED · DEPTH ${pad2(last!.step)} CLEARED</span> ` : '';
+    const rewardCol = reward ? `
+      <section class="next-col next-rewards" aria-label="${isDraft ? 'Opening Ink Tag draft' : 'Ink Tag reward'}">
+        <div class="next-col-head">
+          <span class="tags-label">${isDraft ? 'Opening Draft <b>· Choose one Ink Tag</b>' : 'Room reward <b>· Ink Tag</b>'} ${eliteNote}</span>
+          <span class="next-col-note">${clearNote}${isDraft ? 'Pick one before your descent.' : `Depth ${pad2(Math.max(1, depth - 1))} cleared · pick one for the rest of this run.`}</span>
+        </div>
+        <div class="next-reward-grid">${cards}</div>
+        <div class="reward-actions next-reward-actions">
+          <button class="btn btn--quiet btn--small" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>Reroll <span class="count">${run.rerolls}</span></button>
+          <span class="reward-hint">${run.rerolls > 0 ? `${run.rerolls} reroll token${run.rerolls === 1 ? '' : 's'} left · reroll before picking an Ink Tag` : 'No rerolls left'}</span>
+        </div>
+      </section>` : `
+      <section class="next-col next-rewards is-empty" aria-label="Next rooms">
+        <div class="next-empty-panel">
+          <span class="next-empty-mark" aria-hidden="true">&gt;&gt;</span>
+          <h3 class="next-empty-title">${isDraft ? 'Opening Draft' : 'Choose your next room'}</h3>
+          <p class="next-empty-copy">${isDraft ? 'Pick one of the three opening Ink Tags to unlock Depth 01.' : `The way down is open. Pick a room on the right to enter Depth ${pad2(depth)}.`}</p>
+          <p class="next-empty-note">${choices.some((c) => c.type === 'boss')
+            ? `The Ascendant Curator waits at Depth ${pad2(depth)}.`
+            : choices.some((c) => c.type === 'warden')
+              ? `A Warden champion bars Depth ${pad2(depth)}.`
+              : `Cash out any time to bank the full bonus — up to +${cashOutBonus(run.path.length, run.ascension)} marks right now. Death banks half.`}</p>
+        </div>
+      </section>`;
+
+    const bossOffer = choices.some((c) => c.type === 'boss');
+    const wardenOffer = choices.some((c) => c.type === 'warden');
+    const roomHead = forced
+      ? (choices[0]!.type === 'boss'
+        ? `Ascendant Curator <b>· Depth ${pad2(depth)}</b>`
+        : choices[0]!.type === 'warden'
+          ? `Warden <b>· Depth ${pad2(depth)}</b>`
+          : `Next room <b>· Depth ${pad2(depth)}</b>`)
+      : `Next room${choices.length === 1 ? '' : 's'} <b>· Depth ${pad2(depth)}</b>`;
+    const hintText = locked
+      ? 'Pick an Ink Tag first to unlock the next room.'
+      : bossOffer
+        ? `The Ascendant Curator waits at Depth ${pad2(depth)}.`
+        : wardenOffer
+          ? `A Warden bars Depth ${pad2(depth)}.`
+          : run.path.length === 0
+            ? `Pick a room to begin the descent at Depth ${pad2(depth)}.`
+            : `Choose a room to continue · Depth ${pad2(depth)}`;
+    const roomButtons = choices.map((n) => this.endlessNodeHtml(run, n, locked, 'next', forced)).join('');
+    const depthLog = endlessLogHtml(run);
+    const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
+    const ownedHtml = tagEntries.length ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
+    const ownedTotal = tagEntries.reduce((a, [, c]) => a + c, 0);
+    const effectsHtml = runEffectsHtml(run);
+    const affixes = affixesForDepth(depth);
+    const offerList = choices.map((n) => `<div class="endless-offer-row ${n.type === 'boss' || n.type === 'warden' ? 'is-elite' : ''}"><b>${esc((n.label || NODE_META[n.type].label).toUpperCase())}</b><span>${esc(n.subtitle || NODE_META[n.type].subtitle)}</span></div>`).join('');
+    const cashBar = this.endlessCashBarHtml(run);
+    const footDetail = locked
+      ? 'Choose one Ink Tag reward to unlock the next room.'
+      : bossOffer
+        ? 'The Ascendant Curator waits on this floor.'
+        : 'Pick a room to descend, or cash out to bank your marks.';
+
+    this.uiRoot.innerHTML = `
+      <div class="screen screen--next screen--endless-next ${reward ? 'has-reward' : 'no-reward'} ${this.routeOpen ? 'is-route' : ''}${isDraft ? ' is-draft' : ''}">
+        <div class="next-top endless-header">
+          <div class="next-heading">
+            <div class="next-kicker">${kicker}</div>
+            <h2 class="screen-title next-title">DEPTH <em>${pad2(depth)}</em></h2>
+          </div>
+          <div class="next-vitals" aria-label="Run vitals">
+            <div class="vital-text"><span>HP</span><b>${run.hp}/${run.maxHp}</b></div>
+            <div class="vital-text"><span>MP</span><b>${run.ink}/${MP_CAP}</b></div>
+            <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
+            <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}</b></div>
+          </div>
+          <div class="next-head-actions">
+            <button class="btn btn--quiet btn--small ${this.routeOpen ? 'is-active' : ''}" data-act="toggle-route" aria-pressed="${this.routeOpen}">${this.routeOpen ? 'Hide Route' : 'View Route'}</button>
+          </div>
+        </div>
+        <div class="affix-bar">
+          <span class="affix-bar-label">Depth ${pad2(depth)} affixes</span>
+          <div class="affix-strip">${affixPillsHtml(affixes)}</div>
+          <span class="affix-bar-note">Rotates every 5 depths · Warden at 5/15/25 · Ascendant at 10/20/30</span>
+        </div>
+        ${this.routeOpen ? `
+        <div class="next-route-panel endless-log-panel">
+          <div class="next-route-head">
+            <span class="tags-label">Depth Log <b>· ${run.path.length} cleared · Depth ${pad2(depth)} next</b></span>
+            <span class="next-route-note">Best Depth ${this.meta.bestEndlessDepth || '-'} · Best Cash-Out ${this.meta.bestEndlessCashOut || '-'} · Seed ${esc(run.seed)}</span>
+          </div>
+          <div class="endless-log-layout">
+            <div class="endless-log-col">
+              <span class="tags-label">Cleared depths</span>
+              <div class="path-list path-list--scroll">${depthLog}</div>
+            </div>
+            <div class="endless-log-col">
+              <span class="tags-label">On offer · Depth ${pad2(depth)}</span>
+              <div class="endless-offer-list">${offerList}</div>
+              <p class="endless-log-note">Every fifth depth is a Warden chamber (+${WARDEN_BONUS_CHROMA} Chroma, elite odds). Every tenth is the Ascendant Curator. Affixes rotate every 5 depths — at most two are active, the older one at rank II from depth 11.</p>
+            </div>
+          </div>
+        </div>` : `
+        <div class="next-grid">
+          ${rewardCol}
+          <section class="next-col next-rooms" aria-label="${forced ? 'Forced depth' : 'Next rooms'}">
+            <div class="next-col-head">
+              <span class="tags-label">${roomHead}</span>
+              <span class="next-col-note next-room-hint ${locked ? 'is-locked' : ''}" id="next-room-hint">${esc(hintText)}</span>
+            </div>
+            <div class="next-room-grid ${forced ? 'is-single' : ''}">${roomButtons}</div>
+          </section>
+        </div>`}
+        ${cashBar}
+        <div class="owned-row next-tags">
+          <span class="tags-label">Your tags${ownedTotal > 0 ? ` <b>${ownedTotal}</b>` : ''}</span>
+          <div class="owned-strip">${ownedHtml}</div>
+        </div>
+        ${effectsHtml ? `<div class="owned-row next-effects">${effectsHtml}</div>` : ''}
+        <div class="next-foot">
+          <span class="node-detail" id="node-detail">${footDetail}</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+        </div>
+      </div>`;
+  }
+
   private toggleRoute(): void {
     if (this.screen !== 'next') return;
     this.routeOpen = !this.routeOpen;
@@ -1168,6 +1576,7 @@ export class App {
     const node = choicesForRun(run).find((n) => n.id === nodeId);
     if (!node) return false;
     this.routeOpen = false;
+    this.cashOutArmed = false;
     this.enterNode(node);
     return true;
   }
@@ -1329,7 +1738,9 @@ export class App {
     const cursesStrip = run.curses.length
       ? `<div class="event-effects"><span class="effects-label">Curses borne</span><div class="effect-strip">${run.curses.map((id) => cursePillHtml(id)).join('')}</div></div>`
       : '';
-    const kicker = `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
+    const kicker = run.mode === 'endless'
+      ? `${DISTRICT_NAMES[node.district]} · Depth ${pad2(node.depth ?? run.endless?.depth ?? 1)} · event room`
+      : `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
     const body = hasBargain ? `
         <div class="shrine-panel">
           <div class="shrine-trade">
@@ -1467,7 +1878,9 @@ export class App {
           <div class="forge-reason">${esc(reason)}</div>
         </div>`;
     }).join('');
-    const kicker = `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
+    const kicker = run.mode === 'endless'
+      ? `${DISTRICT_NAMES[node.district]} · Depth ${pad2(node.depth ?? run.endless?.depth ?? 1)} · event room`
+      : `${DISTRICT_NAMES[node.district]} · room ${String(node.step + 1).padStart(2, '0')} of ${STORY_ROOMS} · event room`;
     const body = offers.length > 0 ? `<div class="forge-grid">${cards}</div>` : `
         <div class="event-silent">
           <div class="silent-glyph" aria-hidden="true"><i></i></div>
@@ -1536,15 +1949,21 @@ export class App {
     const run = this.run;
     if (!run) return;
     const encounter = generateEncounter(node, run.ascension);
+    const endless = run.mode === 'endless' && !!run.endless;
+    const depth = endless ? (node.depth ?? run.endless!.depth) : undefined;
     const sim = new CombatSim({
       loadout: {
         style: run.style, tags: { ...run.tags }, ascension: run.ascension,
         hp: run.hp, maxHp: run.maxHp, ink: run.ink, secondWindUsed: !!run.flags.secondWindUsed,
         curses: [...run.curses], tempers: [...run.tempers],
+        cinderPact: !!run.cinderPact,
       },
       waves: encounter.waves, district: node.district, nodeType: node.type,
       seed: `${run.seed}:${node.id}:${run.path.length}:${run.ascension}`,
       warden: encounter.warden,
+      ascendant: encounter.ascendant,
+      depth,
+      affixes: endless && depth ? affixesForDepth(depth) : undefined,
     });
     this.sim = sim;
     this.activeNode = node;
@@ -1570,6 +1989,24 @@ export class App {
     this.uiRoot.innerHTML = '';
     this.howToOpen = false;
     this.hudEl.classList.remove('is-hidden');
+    const endless = run.mode === 'endless' && !!run.endless;
+    const hudDepth = endless ? (node.depth ?? run.endless!.depth) : 0;
+    const hudAffixes = endless ? affixesForDepth(hudDepth) : [];
+    const ascendantBoss = node.type === 'boss' && !!node.depth;
+    const bossCls = ['hud-boss', 'is-hidden'];
+    if (node.type === 'warden') bossCls.push('is-warden');
+    if (ascendantBoss) bossCls.push('is-ascendant');
+    const endlessHud = endless ? `
+      <div class="hud-endless" id="hud-endless" aria-label="Endless Depths">
+        <div class="hud-endless-row">
+          <span class="hud-depth" id="hud-depth">DEPTH ${pad2(hudDepth)}</span>
+          <div class="affix-strip affix-strip--hud" id="hud-affixes">${affixPillsHtml(hudAffixes)}</div>
+        </div>
+        <div class="hud-endless-row">
+          <div class="hud-embers is-hidden" id="hud-embers"></div>
+          ${run.cinderPact ? `<div class="hud-pact" id="hud-pact" title="Cinder Pact: first blocked hit each room bursts for fire damage"><span>CINDER PACT</span> <b class="pact-state">READY</b></div>` : ''}
+        </div>
+      </div>` : '';
     this.hudEl.innerHTML = `
       <div class="hud-top">
         <div class="hud-player">
@@ -1584,8 +2021,8 @@ export class App {
             </div>
           </div>
         </div>
-        <div class="hud-boss is-hidden${node.type === 'warden' ? ' is-warden' : ''}" id="hud-boss">
-          <div class="hud-boss-name"><span id="hud-boss-title">THE CURATOR</span> <span id="hud-boss-phase">PHASE 1</span></div>
+        <div class="${bossCls.join(' ')}" id="hud-boss">
+          <div class="hud-boss-name"><span id="hud-boss-title">THE CURATOR</span> <span id="hud-boss-phase">PHASE 1</span> <span class="hud-boss-tag is-hidden" id="hud-boss-tag"></span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
         </div>
         <div class="hud-run">
@@ -1593,6 +2030,7 @@ export class App {
           <div class="hud-chroma"><b id="hud-chroma">0</b><span>CHROMA</span></div>
         </div>
       </div>
+      ${endlessHud}
       <div class="hud-combo" id="hud-combo"><b id="hud-combo-num">2</b></div>
       <div class="hud-hints" id="hud-hints"></div>
       <div class="hud-banner" id="hud-banner"></div>`;
@@ -1601,10 +2039,13 @@ export class App {
       inkBar: document.getElementById('hud-ink-bar')!, inkFill: document.getElementById('hud-ink-fill')!, inkText: document.getElementById('hud-ink-text')!,
       chroma: document.getElementById('hud-chroma')!, wave: document.getElementById('hud-wave')!, roomType: document.getElementById('hud-room-type')!,
       bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossTitle: document.getElementById('hud-boss-title')!, bossPhase: document.getElementById('hud-boss-phase')!,
+      bossTag: document.getElementById('hud-boss-tag')!,
       comboWrap: document.getElementById('hud-combo')!, comboNum: document.getElementById('hud-combo-num')!,
       hints: document.getElementById('hud-hints')!, banner: document.getElementById('hud-banner')!,
       itemSlot: document.getElementById('hud-item')!, itemIcon: document.getElementById('hud-item-icon') as HTMLImageElement,
       itemText: document.getElementById('hud-item-text')!, badge: document.getElementById('hud-badge')!,
+      embers: document.getElementById('hud-embers'),
+      pact: document.getElementById('hud-pact'),
     };
     this.updateHudHints();
     this.refreshHud();
@@ -1675,35 +2116,79 @@ export class App {
     refs.chroma.textContent = String(this.activeRunChroma(sim));
     const node = this.activeNode;
     const total = sim.totalWaves;
+    const runNow = this.run;
+    const endless = runNow?.mode === 'endless' && !!runNow.endless;
+    const waveStr = `WAVE ${Math.min(sim.waveIndex + 1, total)}/${total}`;
     if (node?.type === 'boss') {
-      refs.wave.textContent = 'FINAL BOSS';
+      const asc = !!node.depth;
+      refs.wave.textContent = asc ? `DEPTH ${pad2(node.depth!)} BOSS` : 'FINAL BOSS';
       refs.roomType.textContent = (DISTRICT_NAMES[node.district] ?? 'The Reliquary').toUpperCase();
     } else if (node?.type === 'warden') {
-      refs.wave.textContent = `WAVE ${Math.min(sim.waveIndex + 1, total)}/${total}`;
+      refs.wave.textContent = endless && node.depth ? `DEPTH ${pad2(node.depth)} · ${waveStr}` : waveStr;
       refs.roomType.textContent = `${NODE_META.warden.label.toUpperCase()} · ${DISTRICT_NAMES[node.district].toUpperCase()}`;
     } else {
-      refs.wave.textContent = `WAVE ${Math.min(sim.waveIndex + 1, total)}/${total}`;
-      if (node) refs.roomType.textContent = NODE_META[node.type].label.toUpperCase();
+      refs.wave.textContent = waveStr;
+      if (node) refs.roomType.textContent = (endless && node.label ? node.label : NODE_META[node.type].label).toUpperCase();
     }
     const boss = sim.enemies.find((e) => e.kind === 'curator');
     const warden = boss ? null : sim.enemies.find((e) => !e.dead && e.warden);
     if (boss) {
+      const asc = !!sim.ascendantEncounter || (!!node?.depth && node.type === 'boss');
       refs.bossWrap.classList.remove('is-hidden', 'is-warden');
       refs.bossWrap.classList.add('is-curator');
-      refs.bossTitle.textContent = 'THE CURATOR';
+      refs.bossWrap.classList.toggle('is-ascendant', asc);
+      refs.bossTitle.textContent = asc ? 'ASCENDANT CURATOR' : 'THE CURATOR';
       refs.bossPhase.classList.remove('is-hidden');
       refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'Phase 2' : 'Phase 1';
+      if (asc) {
+        refs.bossTag.classList.remove('is-hidden');
+        refs.bossTag.textContent = `DEPTH ${pad2(node?.depth ?? sim.endlessDepth)} BOSS · ${(DISTRICT_NAMES[node?.district ?? 4] ?? 'The Reliquary').toUpperCase()}`;
+      } else {
+        refs.bossTag.classList.add('is-hidden');
+        refs.bossTag.textContent = '';
+      }
       refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
     } else if (warden && warden.warden) {
       // Warden chambers reuse the boss HUD bar with the champion's name and no phase tag.
-      refs.bossWrap.classList.remove('is-hidden', 'is-curator');
+      refs.bossWrap.classList.remove('is-hidden', 'is-curator', 'is-ascendant');
       refs.bossWrap.classList.add('is-warden');
       refs.bossTitle.textContent = WARDEN_NAMES[warden.warden].toUpperCase();
       refs.bossPhase.classList.add('is-hidden');
       refs.bossPhase.textContent = '';
+      refs.bossTag.classList.add('is-hidden');
+      refs.bossTag.textContent = '';
       refs.bossFill.style.width = `${Math.max(0, Math.min(100, (warden.hp / warden.maxHp) * 100))}%`;
     } else {
       refs.bossWrap.classList.add('is-hidden');
+      refs.bossTag.classList.add('is-hidden');
+      refs.bossTag.textContent = '';
+    }
+    // Endless Depths live readouts: Ember Ward pips + Cinder Pact state.
+    if (refs.embers) {
+      const cap = sim.emberCap();
+      if (cap > 0) {
+        const ember = Math.max(0, Math.min(cap, sim.ember));
+        const key = `${ember}/${cap}`;
+        refs.embers.classList.remove('is-hidden');
+        if (refs.embers.dataset.key !== key) {
+          refs.embers.dataset.key = key;
+          refs.embers.dataset.ember = String(ember);
+          refs.embers.dataset.cap = String(cap);
+          let pips = '';
+          for (let i = 0; i < cap; i++) pips += `<i class="ember-pip${i < ember ? ' is-on' : ''}"></i>`;
+          refs.embers.innerHTML = `<span class="embers-label">EMBER</span> <span class="ember-pips" aria-hidden="true">${pips}</span> <b class="embers-count">${ember}/${cap}</b>`;
+        }
+      } else {
+        refs.embers.classList.add('is-hidden');
+        refs.embers.dataset.key = '';
+      }
+    }
+    if (refs.pact) {
+      const used = !!sim.cinderPactUsed;
+      refs.pact.classList.toggle('is-used', used);
+      const stateEl = refs.pact.querySelector('.pact-state');
+      const wanted = used ? 'SPENT' : 'READY';
+      if (stateEl && stateEl.textContent !== wanted) stateEl.textContent = wanted;
     }
     const combo = sim.comboCount;
     if (combo >= 2) {
@@ -1837,9 +2322,10 @@ export class App {
           this.sound.play('room_clear');
           const nodeType = this.activeNode?.type;
           const boss = nodeType === 'boss';
+          const ascendant = boss && !!this.activeNode?.depth;
           const warden = nodeType === 'warden';
           this.showBanner(
-            boss ? 'CURATOR DOWN' : warden ? 'WARDEN FELLED' : 'STAGE CLEAR',
+            boss ? (ascendant ? 'ASCENDANT FELLED' : 'CURATOR DOWN') : warden ? 'WARDEN FELLED' : 'STAGE CLEAR',
             warden ? `RUN RIGHT TO THE EXIT >> · +${WARDEN_BONUS_CHROMA} CHROMA` : 'RUN RIGHT TO THE EXIT >>',
             'clear',
           );
@@ -1887,7 +2373,7 @@ export class App {
       this.renderResults(run, summary, false, false);
       return;
     }
-    if (node.type === 'boss') {
+    if (node.type === 'boss' && run.mode === 'story') {
       this.activeNode = null;
       this.resultDistrict = FINAL_DISTRICT;
       const marks = finalizeRun(run, this.meta, 'victory');
@@ -1900,7 +2386,7 @@ export class App {
       this.renderResults(run, summary, true, false);
       return;
     }
-    // regular victory: one compact Next screen carries the tag reward + next rooms together
+    // regular victory (and Endless boss floors): one compact Next screen carries the tag reward + next rooms together
     this.screen = 'next';
     this.activeNode = node;
     this.abandonArmed = false;
@@ -1925,12 +2411,21 @@ export class App {
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
+    this.abandonArmed = false;
+    this.cashOutArmed = false;
+    this.routeOpen = false;
+    if (run.mode === 'endless') {
+      this.renderEndlessResults(run, victory, abandoned);
+      return;
+    }
     this.showcase(victory ? FINAL_DISTRICT : this.resultDistrict, victory);
     const path = pathSummary(run.map, run.path);
     const marks = run.marksAwarded ?? this.lastMarks;
     const style = STYLE_BY_ID[run.style];
     const sub = victory
-      ? (this.lastUnlockedAscension ? 'The Curator is down and color returns. Ascension 0–5 is unlocked.' : 'The Curator is down and color returns to the Night Market.')
+      ? (this.lastUnlockedAscension
+        ? 'The Curator is down: color returns, and Ascension 0–5 and Endless Depths are unlocked.'
+        : 'The Curator is down and color returns to the Night Market. Endless Depths await below.')
       : abandoned
         ? 'Run abandoned. Your Ink Marks are banked.'
         : 'Rin falls. The run’s Ink Tags are gone; your Ink Marks are banked.';
@@ -1968,13 +2463,111 @@ export class App {
             <div class="result-route">
               <div class="tags-label">Route</div>
               <div class="path-list">${pathHtml}</div>
-              <p class="result-note">${victory ? 'Ascension 0–5, new styles and unlockable tags are waiting in the Hideout.' : 'Spend your Ink Marks in the Hideout to widen the next run.'}</p>
+              <p class="result-note">${victory ? 'Ascension 0–5, Endless Depths, new styles and unlockable tags are waiting in the Hideout. Descend keeps this build for the depths.' : 'Spend your Ink Marks in the Hideout to widen the next run.'}</p>
             </div>
           </div>
           <div class="result-actions">
             <button class="btn btn--paper" data-act="results-again">Run again <span class="arrow" aria-hidden="true">&gt;</span></button>
+            ${victory ? `<button class="btn btn--descend" data-act="descend-run" title="Descend into Endless Depths with this run"><span>Descend</span><small>Keep this run · Endless Depths</small></button>` : ''}
             <button class="btn btn--outline-yellow" data-act="results-hideout">Hideout</button>
             <button class="btn btn--quiet" data-act="results-title">Return to title</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /** Endless Depths results: cash-out (full bonus) or death/abandon (half bonus banked). */
+  private renderEndlessResults(run: RunState, victory: boolean, abandoned: boolean): void {
+    const cleared = run.path.length;
+    const reached = Math.max(cleared, run.endless?.maxDepth ?? cleared, 1);
+    const cashedOut = victory && isCashedOut(run);
+    this.showcase(depthDistrict(Math.max(1, reached)), cashedOut);
+    const marks = run.marksAwarded ?? this.lastMarks;
+    const style = STYLE_BY_ID[run.style];
+    const baseMarks = Math.max(0, run.stats.roomsCleared * 2 + run.stats.elitesCleared * 4);
+    const bonusBanked = Math.max(0, marks - baseMarks);
+    const bosses = Math.floor(cleared / 10);
+    const fullBonus = cashOutBonus(cleared, run.ascension);
+    const halfBonus = deathCashOutBonus(cleared, run.ascension);
+    const ascMul = 1 + 0.05 * Math.max(0, run.ascension);
+    const bossExpr = bosses > 0 ? ` + 25 × ${bosses} boss${bosses === 1 ? '' : 'es'}` : '';
+    const ascExpr = run.ascension > 0 ? ` × ${ascMul.toFixed(2)} asc` : '';
+    const bonusFormula = cashedOut
+      ? `2 × ${cleared}${bossExpr}${ascExpr} → +${fullBonus} (full bonus)`
+      : `Half of ${fullBonus} (2 × ${cleared}${bossExpr}${ascExpr}) → +${halfBonus} banked`;
+    const banner = cashedOut ? 'CASHED OUT' : abandoned ? 'RUN ABANDONED' : 'THE DEPTHS CLAIM YOU';
+    const sub = cashedOut
+      ? `Cashed out after Depth ${pad2(cleared)}. The full cash-out bonus is banked; the descent ends on your terms.`
+      : abandoned
+        ? `Descent abandoned at Depth ${pad2(reached)}. Half the cash-out bonus is banked.`
+        : `Rin falls in the dark at Depth ${pad2(reached)}. Half the cash-out bonus is banked.`;
+    const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
+    const tagsHtml = tagEntries.length ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags this run</span>`;
+    const bestDepth = this.meta.bestEndlessDepth > 0 ? String(this.meta.bestEndlessDepth) : '-';
+    const bestCash = this.meta.bestEndlessCashOut > 0 ? String(this.meta.bestEndlessCashOut) : '-';
+    this.uiRoot.innerHTML = `
+      <div class="screen screen--results screen--endless-results ${cashedOut ? 'is-cashout' : 'is-death'}">
+        <div class="result-panel">
+          <div class="result-head">
+            <div>
+              <div class="result-endless-kicker">ENDLESS DEPTHS <i>·</i> ${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</div>
+              <div class="result-banner ${cashedOut ? 'is-win' : 'is-loss'}">${banner}</div>
+              <p class="result-sub">${esc(sub)}</p>
+            </div>
+            <div class="result-depth-stamp" aria-label="Depth reached">
+              <span>Depth Reached</span>
+              <b>${pad2(reached)}</b>
+              <small>${cleared} cleared · Best Depth ${bestDepth}</small>
+            </div>
+          </div>
+          <div class="result-grid">
+            <div class="result-stats">
+              <div class="stat-grid">
+                <div class="stat-cell is-gold"><span>Marks banked</span><b>+${marks}</b></div>
+                <div class="stat-cell"><span>Depths cleared</span><b>${cleared}</b></div>
+                <div class="stat-cell"><span>Depth reached</span><b>${reached}</b></div>
+                <div class="stat-cell"><span>Elites</span><b>${run.stats.elitesCleared}</b></div>
+                <div class="stat-cell"><span>Kills</span><b>${run.stats.kills}</b></div>
+                <div class="stat-cell"><span>Max combo</span><b>${run.stats.maxCombo}</b></div>
+              </div>
+              <div class="endless-breakdown" aria-label="Mark breakdown">
+                <div class="breakdown-row">
+                  <span>Room marks</span><b>+${baseMarks}</b>
+                  <small>${run.stats.roomsCleared} room${run.stats.roomsCleared === 1 ? '' : 's'} × 2 + ${run.stats.elitesCleared} elite${run.stats.elitesCleared === 1 ? '' : 's'} × 4</small>
+                </div>
+                <div class="breakdown-row is-bonus">
+                  <span>${cashedOut ? 'Cash-out bonus' : 'Death bank (half)'}</span><b>+${bonusBanked}</b>
+                  <small>${esc(bonusFormula)}</small>
+                </div>
+                <div class="breakdown-row is-total">
+                  <span>Total banked</span><b>+${marks}</b>
+                  <small>Ink Marks added to your Hideout purse</small>
+                </div>
+              </div>
+              <div class="endless-records" aria-label="Endless records">
+                <span class="record-chip"><span>Best Depth</span><b>${bestDepth}</b></span>
+                <span class="record-chip"><span>Best Cash-Out</span><b>${bestCash}</b></span>
+                <span class="record-chip"><span>Total Marks</span><b>${this.meta.inkMarks}</b></span>
+              </div>
+              <div class="result-meta">${esc(style.name)}${run.ascension > 0 ? ` · Asc ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)} <i>·</i> time ${fmtTime(run.stats.timeMs)} <i>·</i> Chroma ${run.stats.chromaEarned} <i>·</i> damage taken ${run.stats.damageTaken}</div>
+              <div class="owned-row">
+                <span class="tags-label">Ink Tags</span>
+                <div class="owned-strip">${tagsHtml}</div>
+              </div>
+              ${runEffectSummaryHtml(run)}
+            </div>
+            <div class="result-route">
+              <div class="tags-label">Depth History <b>· ${cleared} cleared</b></div>
+              <div class="path-list path-list--endless">${endlessLogHtml(run)}</div>
+              <p class="result-note">${cashedOut
+                ? 'The full cash-out bonus is banked. Die in the depths and only half is banked — cash out to keep it all.'
+                : 'Half the cash-out bonus is banked on death; normal room marks always bank. Best Depth opens depth-gated Hideout unlocks.'}</p>
+            </div>
+          </div>
+          <div class="result-actions">
+            <button class="btn btn--paper" data-act="open-endless">Descend Again <span class="arrow" aria-hidden="true">&gt;</span></button>
+            <button class="btn btn--outline-yellow" data-act="open-hideout">Hideout</button>
+            <button class="btn btn--quiet" data-act="go-title">Return to title</button>
           </div>
         </div>
       </div>`;
@@ -2016,7 +2609,7 @@ export class App {
               <div class="pause-rules"><i style="color:var(--red)">RED</i> Guard-Breaker: perfect parry, roll, jump or outspace; block fails. <i style="color:var(--violet)">PURPLE</i> Roll-Breaker: block, parry or jump; roll fails. <i style="color:var(--yellow)">YELLOW</i> Low: jump only. Normal: block, roll or parry. Badge absorbs one hit. Esc pauses; Options → Accessibility adds high-contrast tells and reduced FX.</div>
             </div>
           </div>
-          <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '-')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '-')}</b>`}</div>
+          <div class="pause-note">${this.pauseAbandonArmed ? (this.run?.mode === 'endless' ? 'Abandoning ends this descent. Room marks and half the cash-out bonus are banked.' : 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.') : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '-')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '-')}</b>`}</div>
         </div>
       </div>`;
   }
@@ -2436,7 +3029,8 @@ export class App {
         if (this.screen === 'title') this.renderTitle();
         break;
       case 'continue-run': this.continueRun(); break;
-      case 'open-style': this.sound.play('ui_click'); this.selectedStyle = this.pickInitialStyle(); this.selectedAscension = 0; this.seedInput = ''; this.renderStyle(); break;
+      case 'open-style': this.endlessEntry = false; this.sound.play('ui_click'); this.selectedStyle = this.pickInitialStyle(); this.selectedAscension = 0; this.seedInput = ''; this.renderStyle(); break;
+      case 'open-endless': this.openEndlessSelect(); break;
       case 'open-hideout': this.sound.play('ui_click'); this.renderHideout(); break;
       case 'open-settings-title': this.openSettings('title'); break;
       case 'open-bestiary': this.openBestiary(); break;
@@ -2470,6 +3064,7 @@ export class App {
         break;
       }
       case 'begin-run': this.beginRun(); break;
+      case 'begin-endless': this.beginEndless(); break;
 
       // intro
       case 'intro-done': {
@@ -2490,6 +3085,7 @@ export class App {
         break;
       case 'toggle-route': this.toggleRoute(); break;
       case 'abandon-run': this.abandonRunFromMap(); break;
+      case 'cash-out': this.cashOutEndless(); break;
 
       // refuge
       case 'refuge-back': this.leaveRefugeScreen(); break;
@@ -2518,11 +3114,13 @@ export class App {
 
       // hideout
       case 'buy-unlock': if (data.unlock) this.buyUnlock(data.unlock); break;
+      case 'toggle-cinder-pact': this.toggleCinderPact(); break;
 
       // results
       case 'results-title': this.goTitle(); break;
       case 'results-hideout': this.sound.play('ui_click'); this.run = null; this.renderHideout(); break;
       case 'results-again': this.playAgain(); break;
+      case 'descend-run': this.descendRun(); break;
 
       // settings
       case 'settings-back': this.closeSettings(); break;
@@ -2610,10 +3208,28 @@ export class App {
     this.sound.play('select');
     this.run = run;
     this.savedRunExists = false;
+    if (run.mode === 'endless' && run.endless) {
+      // Endless runs resume on the Next hub (no pending reward in a saved snapshot).
+      this.sim = null;
+      this.paused = false;
+      this.activeNode = null;
+      this.abandonArmed = false;
+      this.routeOpen = false;
+      this.cashOutArmed = false;
+      this.input.setEnabled(false);
+      this.sound.setMusic('off');
+      this.hideHud();
+      saveRun(run);
+      this.savedRunExists = true;
+      this.showcase(depthDistrict(run.endless.depth), true);
+      this.renderNext();
+      return;
+    }
     this.enterMap();
   }
 
   private beginRun(): void {
+    this.endlessEntry = false;
     if (!isStyleUnlocked(this.selectedStyle, this.meta)) {
       this.sound.play('error');
       this.toast('That style is locked. Unlock it in the Hideout first.');
@@ -2635,6 +3251,149 @@ export class App {
     } else {
       this.enterMap();
     }
+  }
+
+  /** Title / results → style select in Endless Depths mode. */
+  private openEndlessSelect(): void {
+    if (!endlessUnlocked(this.meta)) {
+      this.sound.play('error');
+      this.toast('Beat The Curator in a Night Run to unlock Endless Depths.');
+      return;
+    }
+    const prev = this.run;
+    this.endlessEntry = true;
+    this.run = null;
+    this.sim = null;
+    this.activeNode = null;
+    this.paused = false;
+    this.cashOutArmed = false;
+    this.routeOpen = false;
+    this.abandonArmed = false;
+    this.selectedStyle = prev && isStyleUnlocked(prev.style, this.meta) ? prev.style : this.pickInitialStyle();
+    this.selectedAscension = prev ? Math.min(prev.ascension, maxAscension(this.meta)) : 0;
+    this.seedInput = '';
+    this.sound.play('ui_click');
+    this.renderStyle();
+  }
+
+  /** Endless style select → startEndlessRun, opening Ink Tag draft on the Next hub (not saved until the draft is picked). */
+  private beginEndless(): void {
+    if (!endlessUnlocked(this.meta)) {
+      this.sound.play('error');
+      this.toast('Beat The Curator in a Night Run to unlock Endless Depths.');
+      return;
+    }
+    if (!isStyleUnlocked(this.selectedStyle, this.meta)) {
+      this.sound.play('error');
+      this.toast('That style is locked. Unlock it in the Hideout first.');
+      return;
+    }
+    if (this.selectedAscension > maxAscension(this.meta)) this.selectedAscension = 0;
+    const rawSeed = fmtSeedInput(this.seedInput);
+    const seed = rawSeed || (`INK-` + makeSeed('').replace(/^-/, ''));
+    this.run = startEndlessRun(seed, this.selectedStyle, this.selectedAscension, this.meta);
+    this.endlessEntry = false;
+    this.sim = null;
+    this.activeNode = null;
+    this.paused = false;
+    this.input.setEnabled(false);
+    this.savedRunExists = false; // opening draft reward is pending → not saveable yet
+    this.cashOutArmed = false;
+    this.routeOpen = false;
+    this.abandonArmed = false;
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.sound.play('select');
+    this.showcase(1, true);
+    this.screen = 'next';
+    this.renderNext();
+  }
+
+  /** First click arms the Cash Out button, the second confirms; any other action disarms. */
+  private cashOutEndless(): void {
+    const run = this.run;
+    if (!run || run.mode !== 'endless' || !run.endless) return;
+    if (this.screen !== 'next' && this.screen !== 'map') return;
+    if (run.reward?.nodeId === ENDLESS_DRAFT_ID || run.path.length <= 0) {
+      this.sound.play('error');
+      return;
+    }
+    if (!this.cashOutArmed) {
+      this.cashOutArmed = true;
+      this.sound.play('ui_click');
+      if (this.screen === 'next') this.renderEndlessNext();
+      else this.renderEndlessMap();
+      this.refocus('[data-act="cash-out"]');
+      return;
+    }
+    this.performCashOut();
+  }
+
+  /** Finalize the Endless run as a cash-out (full bonus + normal marks) and show the cash-out results. */
+  private performCashOut(): boolean {
+    const run = this.run;
+    if (!run || run.mode !== 'endless' || !run.endless) return false;
+    if (run.path.length <= 0 || run.reward?.nodeId === ENDLESS_DRAFT_ID) return false;
+    this.cashOutArmed = false;
+    this.sound.play('select');
+    this.resultDistrict = depthDistrict(Math.max(1, run.path.length));
+    const marks = finalizeRun(run, this.meta, 'victory'); // sets flags.cashedOut = true for endless
+    saveMeta(this.meta);
+    clearSavedRun();
+    this.savedRunExists = false;
+    this.lastMarks = marks;
+    this.lastUnlockedAscension = false;
+    this.activeNode = null;
+    this.sim = null;
+    this.paused = false;
+    this.input.setEnabled(false);
+    this.renderResults(run, null, true, false);
+    return true;
+  }
+
+  /**
+   * Story Curator victory → keep this build and convert the run into Endless Depths (Depth 1).
+   * Debug hook + results [data-act="descend-run"] button.
+   */
+  private descendRun(): boolean {
+    const run = this.run;
+    if (!run || run.mode !== 'story' || run.result !== 'victory') return false;
+    if (!descendIntoEndless(run, this.meta)) return false;
+    saveMeta(this.meta);
+    saveRun(run);
+    this.savedRunExists = true;
+    this.sim = null;
+    this.activeNode = null;
+    this.paused = false;
+    this.abandonArmed = false;
+    this.routeOpen = false;
+    this.cashOutArmed = false;
+    this.endlessEntry = false;
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.sound.play('select');
+    this.screen = 'next';
+    this.showcase(depthDistrict(1), true);
+    this.renderNext();
+    this.toast('The descent begins · Depth 1');
+    return true;
+  }
+
+  /** Hideout Cinder Pact boon toggle: flips the meta toggle for runs started from now on. */
+  private toggleCinderPact(): boolean {
+    if (!this.meta.unlocks.includes('boon_cinder_pact')) return !!this.meta.cinderPact;
+    this.meta.cinderPact = !this.meta.cinderPact;
+    saveMeta(this.meta);
+    this.sound.play(this.meta.cinderPact ? 'select' : 'ui_back');
+    this.toast(`Cinder Pact: ${this.meta.cinderPact ? 'ON' : 'OFF'}`);
+    if (this.screen === 'hideout') {
+      const active = document.activeElement as HTMLElement | null;
+      const wasToggle = active?.getAttribute('data-act') === 'toggle-cinder-pact';
+      this.renderHideout();
+      if (wasToggle) this.refocus('[data-act="toggle-cinder-pact"]');
+    }
+    return this.meta.cinderPact;
   }
 
   private chooseMapNode(nodeId: string): void {
@@ -2766,14 +3525,17 @@ export class App {
   }
 
   private buyUnlock(unlockId: string): void {
+    const def = UNLOCK_BY_ID[unlockId];
     if (unlockWithMarks(this.meta, unlockId)) {
       saveMeta(this.meta);
-      const def = UNLOCK_BY_ID[unlockId];
       this.sound.play('unlock');
       this.toast(`${def?.name ?? 'Unlock'} unlocked!`);
       this.renderHideout();
     } else {
       this.sound.play('error');
+      if (def && (def.minDepth ?? 0) > this.meta.bestEndlessDepth) {
+        this.toast(`${def.name} needs Best Depth ${def.minDepth} (yours is ${this.meta.bestEndlessDepth}).`);
+      }
     }
   }
 
@@ -2781,6 +3543,8 @@ export class App {
     const run = this.run;
     const savedStyle = run?.style ?? 'street';
     const savedAsc = run?.ascension ?? 0;
+    this.endlessEntry = false;
+    this.cashOutArmed = false;
     this.run = null;
     this.selectedStyle = isStyleUnlocked(savedStyle, this.meta) ? savedStyle : 'street';
     this.selectedAscension = Math.min(savedAsc, maxAscension(this.meta));
@@ -3092,7 +3856,7 @@ export class App {
         errors: [...app.errorLog],
         run: app.run ? app.serializeRun(app.run) : null,
         sim: app.sim ? app.sim.debugSnapshot() : null,
-        activeNode: app.activeNode ? { id: app.activeNode.id, type: app.activeNode.type, district: app.activeNode.district, step: app.activeNode.step } : null,
+        activeNode: app.activeNode ? { id: app.activeNode.id, type: app.activeNode.type, district: app.activeNode.district, step: app.activeNode.step, depth: app.activeNode.depth } : null,
         meta: { ...app.meta, unlocks: [...app.meta.unlocks] },
         activeProfile: app.settings.activeProfile,
         profile: { keyboard: { ...app.input.keyboard }, gamepad: { ...app.input.gamepad } },
@@ -3110,6 +3874,20 @@ export class App {
         bestiaryReturn: app.bestiaryReturn,
         shrineOffer: app.debugShrineOffer(),
         forgeOffers: app.debugForgeOffers(),
+        endless: app.run && app.run.mode === 'endless' && app.run.endless ? {
+          depth: app.run.endless.depth,
+          maxDepth: app.run.endless.maxDepth,
+          cleared: app.run.path.length,
+          cashOutPreview: cashOutBonus(app.run.path.length, app.run.ascension),
+          cashOutFull: cashOutBonus(app.run.path.length, app.run.ascension),
+          deathCashOut: deathCashOutBonus(app.run.path.length, app.run.ascension),
+          affixes: affixesForDepth(app.run.endless.depth),
+          cinderPact: !!app.run.cinderPact,
+          draft: app.run.reward?.nodeId === ENDLESS_DRAFT_ID,
+          cashOutArmed: app.cashOutArmed,
+        } : null,
+        styleEndless: app.endlessEntry,
+        cashOutArmed: app.cashOutArmed,
       }),
       currentChoices: () => (app.run ? choicesForRun(app.run).map((n) => ({ id: n.id, type: n.type, district: n.district, label: n.label })) : []),
       rigLineup: (opts: Parameters<BattleScene['showLineup']>[0] = {}) => {
@@ -3120,6 +3898,22 @@ export class App {
         app.scene.showLineup(opts);
       },
       startRun: (opts: { seed?: string; style?: StyleId; ascension?: number; skipIntro?: boolean } = {}) => app.debugStartRun(opts),
+      /** Fresh Endless Depths run for QA (ignores unlock/ascension gates; depth > 1 skips the draft and saves). */
+      startEndlessRun: (opts: { seed?: string; style?: StyleId; ascension?: number; depth?: number } = {}) => app.debugStartEndlessRun(opts),
+      /** Direct cash-out when an Endless Next/Map hub is clean (no pending reward, >= 1 depth cleared). */
+      cashOutRun: () => app.debugCashOutRun(),
+      /** Descend a story victory run into Endless Depths Depth 1 (keeps build). */
+      descendRun: () => app.descendRun(),
+      /** Flip the Hideout Cinder Pact toggle; returns the new value. */
+      toggleCinderPact: () => app.toggleCinderPact(),
+      /** QA helper: set Endless records (best depth, best cash-out) and refresh the visible screen. */
+      setEndlessBest: (depth: number, cashOut = 0) => {
+        app.meta.bestEndlessDepth = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 0;
+        app.meta.bestEndlessCashOut = Number.isFinite(cashOut) ? Math.max(0, Math.floor(cashOut)) : 0;
+        saveMeta(app.meta);
+        if (app.screen === 'title') app.renderTitle();
+        else if (app.screen === 'hideout') app.renderHideout();
+      },
       unlockAll: () => {
         app.meta.unlocks = UNLOCKS.map((u) => u.id);
         app.meta.inkMarks = 999;
@@ -3310,7 +4104,11 @@ export class App {
       path: run.path.map((p) => ({ ...p })), hp: run.hp, maxHp: run.maxHp, ink: run.ink, chroma: run.chroma,
       tags: { ...run.tags }, unlocks: [...run.unlocks], rerolls: run.rerolls, reward: run.reward ? { ...run.reward, choices: [...run.reward.choices] } : null,
       shop: run.shop ? { ...run.shop, offers: run.shop.offers.map((o) => ({ ...o })) } : null,
-      curses: [...run.curses], tempers: [...run.tempers],
+      curses: [...run.curses], tempers: [...run.tempers], cinderPact: !!run.cinderPact,
+      endless: run.endless ? {
+        depth: run.endless.depth, maxDepth: run.endless.maxDepth,
+        choices: run.endless.choices.map((n) => ({ id: n.id, step: n.step, type: n.type, district: n.district, label: n.label, subtitle: n.subtitle, seed: n.seed, depth: n.depth })),
+      } : null,
       flags: { ...run.flags }, stats: { ...run.stats }, result: run.result, marksAwarded: run.marksAwarded,
       map: { seed: run.map.seed, steps: run.map.steps.map((st) => st.map((n) => ({ id: n.id, step: n.step, type: n.type, district: n.district, label: n.label, subtitle: n.subtitle }))), boss: { ...run.map.boss } },
     };
@@ -3330,6 +4128,58 @@ export class App {
     this.enterMap();
   }
 
+  private debugStartEndlessRun(opts: { seed?: string; style?: StyleId; ascension?: number; depth?: number }): void {
+    const style = opts.style ?? 'street';
+    if (!isStyleUnlocked(style, this.meta)) {
+      const unlockId = STYLE_BY_ID[style].unlockId;
+      if (unlockId && !this.meta.unlocks.includes(unlockId)) this.meta.unlocks.push(unlockId);
+    }
+    // QA helper: Endless is always available here, even on a fresh profile.
+    if (this.meta.wins < 1) this.meta.wins = 1;
+    const asc = Math.max(0, Math.min(Math.round(opts.ascension ?? 0), maxAscension(this.meta)));
+    const seed = fmtSeedInput(opts.seed ?? '') || ('INK-' + makeSeed('').replace(/^-/, ''));
+    const run = startEndlessRun(seed, style, asc, this.meta);
+    this.run = run;
+    this.sim = null;
+    this.activeNode = null;
+    this.paused = false;
+    this.input.setEnabled(false);
+    this.cashOutArmed = false;
+    this.routeOpen = false;
+    this.abandonArmed = false;
+    this.endlessEntry = false;
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.sound.play('select');
+    const depth = Math.max(1, Math.floor(opts.depth ?? 1));
+    if (depth > 1 && run.endless) {
+      // Skip the opening draft: jump straight to the requested depth with its choices and save the run.
+      run.reward = null;
+      run.endless = { depth, choices: generateEndlessChoices(run.seed, depth, run.ascension), maxDepth: depth };
+      this.screen = 'next';
+      saveRun(run);
+      this.savedRunExists = true;
+      this.showcase(depthDistrict(depth), true);
+      this.renderNext();
+    } else {
+      // Leave the opening draft pending: not saveable yet (clear any stale snapshot).
+      clearSavedRun();
+      this.savedRunExists = false;
+      this.screen = 'next';
+      this.showcase(1, true);
+      this.renderNext();
+    }
+  }
+
+  private debugCashOutRun(): boolean {
+    const run = this.run;
+    if (!run || run.mode !== 'endless' || !run.endless) return false;
+    if (this.screen !== 'next' && this.screen !== 'map') return false;
+    if (run.reward !== null) return false;
+    if (run.path.length <= 0) return false;
+    return this.performCashOut();
+  }
+
   private debugAutoWinCombat(): boolean {
     const sim = this.sim;
     const node = this.activeNode;
@@ -3342,13 +4192,16 @@ export class App {
     };
     this.input.setEnabled(false);
     this.sound.setMusic('off');
+    const prevWins = this.meta.wins;
     applyCombatOutcome(run, node, summary);
     this.sim = null;
+    this.cashOutArmed = false;
     if (!summary.victory) return false;
-    if (node.type === 'boss') {
+    if (node.type === 'boss' && run.mode === 'story') {
       this.resultDistrict = FINAL_DISTRICT;
       const marks = finalizeRun(run, this.meta, 'victory');
       saveMeta(this.meta); clearSavedRun(); this.savedRunExists = false; this.lastMarks = marks;
+      this.lastUnlockedAscension = prevWins === 0;
       this.showcase(FINAL_DISTRICT, true); this.activeNode = null;
       this.renderResults(run, summary, true, false);
       return true;
