@@ -9,6 +9,12 @@ export interface PollResult {
   pause: boolean;
 }
 
+export interface MenuInput {
+  dir: 'up' | 'down' | 'left' | 'right' | null;
+  confirm: boolean;
+  back: boolean;
+}
+
 export interface CaptureHandle {
   cancel: () => void;
 }
@@ -47,6 +53,7 @@ export class InputManager {
   private boundKeyUp: (e: KeyboardEvent) => void;
   private boundBlur: () => void;
   private lastRumbleAt = 0;
+  private menuStickDir: 'up' | 'down' | 'left' | 'right' | null = null;
 
   constructor(settings: Settings, onChange: ChangeCallback) {
     this.settings = settings;
@@ -278,8 +285,7 @@ export class InputManager {
       moveY,
       attack: pressed(kb.attack) || padPressed(pad.attack),
       jump: pressed(kb.jump) || padPressed(pad.jump),
-      dash: pressed(kb.dash) || padPressed(pad.dash),
-      special: pressed(kb.special) || padPressed(pad.special),
+      defend: downKey(kb.defend) || hasButton(pad.defend),
     };
 
     // Reserved system pause: Escape + Start always work, in addition to the mapped Pause action.
@@ -301,6 +307,36 @@ export class InputManager {
       return hit;
     }
     return false;
+  }
+
+  /**
+   * Menu navigation edges for DOM screens: D-pad / left stick give one direction edge,
+   * A confirms and B goes back. Start is left to pollSystemPause so pause toggling never doubles.
+   */
+  pollMenu(): MenuInput {
+    this.updateGamepads();
+    const out: MenuInput = { dir: null, confirm: false, back: false };
+    if (this.capture) {
+      this.padJustPressed.clear();
+      return out;
+    }
+    // stick is edge-triggered with a firm threshold so drifting pads do not scroll menus
+    const ax = this.padAxes[0] ?? 0;
+    const ay = this.padAxes[1] ?? 0;
+    let stick: MenuInput['dir'] = null;
+    if (Math.abs(ax) > 0.6 || Math.abs(ay) > 0.6) {
+      stick = Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : (ay > 0 ? 'down' : 'up');
+    }
+    if (stick && stick !== this.menuStickDir) out.dir = stick;
+    this.menuStickDir = stick;
+    if (this.padJustPressed.has(12)) out.dir = 'up';
+    if (this.padJustPressed.has(13)) out.dir = 'down';
+    if (this.padJustPressed.has(14)) out.dir = 'left';
+    if (this.padJustPressed.has(15)) out.dir = 'right';
+    if (this.padJustPressed.has(0)) out.confirm = true;
+    if (this.padJustPressed.has(1)) out.back = true;
+    this.padJustPressed.clear();
+    return out;
   }
 
   // ── Rebinding / profiles ─────────────────────────────────────────────────

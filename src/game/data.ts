@@ -1,4 +1,4 @@
-/** Static game data: styles, tags, unlocks, ascension, palette. */
+﻿/** Static game data: styles, tags, unlocks, ascension, palette. */
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -84,7 +84,7 @@ export const STYLES: StyleDef[] = [
     id: 'street',
     name: 'Street',
     tagline: 'Balanced brawler',
-    description: 'Finishers deal +15% damage. A little bit of everything.',
+    description: 'Finishers deal +15% damage. Standard MP economy and movement.',
     unlockId: null,
     color: '#9ce6ff',
     glyph: 'ST',
@@ -93,7 +93,7 @@ export const STYLES: StyleDef[] = [
     id: 'flow',
     name: 'Flow',
     tagline: 'Fast and slippery',
-    description: 'Move speed +10%, dash cooldown −25%, max HP −10.',
+    description: 'Run +10%, cheaper Rising Ink, longer roll i-frames, higher double jump. Max HP -10.',
     unlockId: 'style_flow',
     color: '#a8dcc4',
     glyph: 'FL',
@@ -101,8 +101,8 @@ export const STYLES: StyleDef[] = [
   {
     id: 'ink',
     name: 'Ink',
-    tagline: 'Paint-fueled special',
-    description: 'Start rooms with +25 Ink, Ink Burst radius +15% and damage +10%, melee damage −10%.',
+    tagline: 'Paint-fueled specials',
+    description: 'Start rooms with +25 MP, MP gain +25%, stronger Ink Burst and Paint Slam.',
     unlockId: 'style_ink',
     color: '#eb9cb5',
     glyph: 'IN',
@@ -149,17 +149,17 @@ export const TAGS: TagDef[] = [
   // ── FLOW ─────────────────────────────────────────────────────────────────
   {
     id: 'slick_steps', name: 'Slick Steps', archetype: 'flow', rarity: 'common',
-    description: 'Dash cooldown −20% per stack.', stackable: true, maxStacks: 2,
+    description: 'Evade Roll cooldown -20% per stack.', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'SS',
   },
   {
     id: 'ghost_step', name: 'Ghost Step', archetype: 'flow', rarity: 'common',
-    description: 'Dash invulnerability +40 ms per stack.', stackable: true, maxStacks: 2,
+    description: 'Evade Roll invulnerability +40 ms per stack.', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'GS',
   },
   {
     id: 'splat_dash', name: 'Splat Dash', archetype: 'flow', rarity: 'rare',
-    description: 'Dash leaves an ink puddle that bursts after 0.45s for 8 damage per stack (radius 85, +15 per extra stack).', stackable: true, maxStacks: 2,
+    description: 'Evade Roll leaves an ink puddle that bursts after 0.45s for 8 damage per stack (radius 85, +15 per extra stack).', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'SD',
   },
   {
@@ -169,19 +169,19 @@ export const TAGS: TagDef[] = [
   },
   {
     id: 'phantom_mark', name: 'Phantom Mark', archetype: 'flow', rarity: 'epic',
-    description: 'Dashing through an enemy marks it. Your next hit on a marked enemy deals +50% damage and grants +10 Ink.', stackable: false, maxStacks: 1,
+    description: 'Rolling through an enemy marks it. Your next hit on a marked enemy deals +50% damage and grants +10 MP.', stackable: false, maxStacks: 1,
     unlockId: null, glyph: 'PM',
   },
   {
     id: 'double_step', name: 'Double Step', archetype: 'flow', rarity: 'rare',
-    description: 'Gain a second dash charge.', stackable: false, maxStacks: 1,
+    description: 'Evade Roll cooldown removed.', stackable: false, maxStacks: 1,
     unlockId: 'tag_double_step', glyph: 'DS',
   },
 
   // ── INK ──────────────────────────────────────────────────────────────────
   {
     id: 'overflow', name: 'Overflow', archetype: 'ink', rarity: 'common',
-    description: 'Start each room with +20 Ink and gain +15% Ink per stack.', stackable: true, maxStacks: 2,
+    description: 'Start each room with +20 MP and gain +15% MP per stack.', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'OV',
   },
   {
@@ -191,7 +191,7 @@ export const TAGS: TagDef[] = [
   },
   {
     id: 'quick_dry', name: 'Quick Dry', archetype: 'ink', rarity: 'common',
-    description: 'Ink gain +20% per stack.', stackable: true, maxStacks: 2,
+    description: 'MP gain +20% per stack.', stackable: true, maxStacks: 2,
     unlockId: null, glyph: 'QD',
   },
   {
@@ -238,7 +238,7 @@ export const TAGS: TagDef[] = [
   },
   {
     id: 'tough_hide', name: 'Tough Hide', archetype: 'grit', rarity: 'rare',
-    description: 'Damage taken −10% per stack.', stackable: true, maxStacks: 2,
+    description: 'Damage taken -10% per stack.', stackable: true, maxStacks: 2,
     unlockId: 'tag_tough_hide', glyph: 'TH',
   },
 ];
@@ -281,12 +281,12 @@ export const ARCHETYPE_LABEL: Record<Archetype, string> = {
 export const UNLOCKS: UnlockDef[] = [
   {
     id: 'style_flow', name: 'Fighting Style: Flow', kind: 'style',
-    description: 'Unlock the Flow starting style: faster movement and dash, slightly lower HP.',
+    description: 'Unlock Flow: faster run, cheaper Rising Ink, longer roll i-frames and a higher double jump. Slightly lower HP.',
     cost: 30, glyph: 'FL',
   },
   {
     id: 'style_ink', name: 'Fighting Style: Ink', kind: 'style',
-    description: 'Unlock the Ink starting style: rooms begin with Ink and your burst is larger.',
+    description: 'Unlock Ink: rooms begin with +25 MP, MP gain is higher and Ink Burst / Paint Slam hit harder.',
     cost: 30, glyph: 'IN',
   },
   {
@@ -296,7 +296,7 @@ export const UNLOCKS: UnlockDef[] = [
   },
   {
     id: 'tag_double_step', name: 'Ink Tag: Double Step', kind: 'tag',
-    description: 'Adds Double Step to the reward pool: gain a second dash charge.',
+    description: 'Adds Double Step to the reward pool: Evade Roll cooldown removed.',
     cost: 25, glyph: 'DS',
   },
   {
@@ -325,11 +325,11 @@ export const UNLOCK_BY_ID: Record<string, UnlockDef> = Object.fromEntries(UNLOCK
 
 export const ASCENSIONS: AscensionDef[] = [
   { level: 0, name: 'Fresh Paint', description: 'The standard Night Run.' },
-  { level: 1, name: 'Ink Pressure I', description: 'Enemies: +12% HP, +8% damage. Shops: +10% prices. Chroma: −5%.' },
-  { level: 2, name: 'Ink Pressure II', description: 'Enemies: +24% HP, +16% damage. Shops: +20% prices. Chroma: −10%.' },
-  { level: 3, name: 'Ink Pressure III', description: 'Enemies: +36% HP, +24% damage. Shops: +30% prices. Chroma: −15%. Elites bring extra backup.' },
-  { level: 4, name: 'Ink Pressure IV', description: 'Enemies: +48% HP, +32% damage. Shops: +40% prices. Chroma: −20%. Elites bring extra backup.' },
-  { level: 5, name: 'Ink Pressure V', description: 'Enemies: +60% HP, +40% damage. Shops: +50% prices. Chroma: −25%. Elites bring extra backup.' },
+  { level: 1, name: 'Ink Pressure I', description: 'Enemies: +12% HP, +8% damage. Shops: +10% prices. Chroma: -5%.' },
+  { level: 2, name: 'Ink Pressure II', description: 'Enemies: +24% HP, +16% damage. Shops: +20% prices. Chroma: -10%.' },
+  { level: 3, name: 'Ink Pressure III', description: 'Enemies: +36% HP, +24% damage. Shops: +30% prices. Chroma: -15%. Elites bring extra backup.' },
+  { level: 4, name: 'Ink Pressure IV', description: 'Enemies: +48% HP, +32% damage. Shops: +40% prices. Chroma: -20%. Elites bring extra backup.' },
+  { level: 5, name: 'Ink Pressure V', description: 'Enemies: +60% HP, +40% damage. Shops: +50% prices. Chroma: -25%. Elites bring extra backup.' },
 ];
 
 export const DISTRICT_NAMES: Record<1 | 2 | 3, string> = {

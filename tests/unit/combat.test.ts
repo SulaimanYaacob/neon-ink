@@ -203,7 +203,7 @@ describe('CombatSim core', () => {
     expect(alive[0]!.state).not.toBe('spawn');
   });
 
-  it('Ink Burst costs 100 Ink, is invulnerable during startup, and hits all nearby enemies', () => {
+  it('LF2 command: Defend + Attack (neutral) fires Ink Burst for 35 MP, is invulnerable during startup, hits all nearby enemies', () => {
     const sim = makeSim({ waves: [['gilded', 'dull']], ink: 100 });
     waitForSpawns(sim);
     const [g1, g2] = sim.enemies;
@@ -211,15 +211,15 @@ describe('CombatSim core', () => {
     g2!.x = sim.player.x - 80; g2!.y = sim.player.y;
     g1!.ai.cooldownMs = 9999; g2!.ai.cooldownMs = 9999;
     const hp1 = g1!.hp, hp2 = g2!.hp;
-    sim.stepFixed({ ...emptyFrame(), special: true });
-    expect(sim.debugSnapshot().player.ink).toBe(0);
+    sim.stepFixed({ ...emptyFrame(), defend: true, attack: true });
+    expect(sim.debugSnapshot().player.ink).toBe(65);
     expect(sim.debugSnapshot().player.attack).toBe('burst');
     // invulnerable while winding up / active
     expect((sim as any).hitPlayer(50, g1, {})).toBe(false);
     run(sim, 700);
     expect(g1!.hp).toBeLessThan(hp1);
     expect(g2!.hp).toBeLessThan(hp2);
-    expect(sim.debugSnapshot().player.ink).toBe(0);
+    expect(sim.debugSnapshot().player.ink).toBe(65);
   });
 
   it('Second Wind survives one lethal hit and sets the used flag', () => {
@@ -290,12 +290,12 @@ describe('CombatSim core', () => {
     expect(b!.hp).toBeLessThan(bHp);
     expect(sim2.takeEvents().some((ev) => ev.type === 'shockwave')).toBe(true);
 
-    // Splat Dash
+    // Splat Dash (now triggers from Evade Roll: Defend + Jump)
     const sim3 = makeSim({ waves: [['gilded']], tags: { splat_dash: 2 } });
     waitForSpawns(sim3);
     const c = sim3.enemies[0]!;
     c.ai.cooldownMs = 99999; c.x = sim3.player.x + 80; c.y = sim3.player.y;
-    sim3.stepFixed({ ...emptyFrame(), dash: true });
+    sim3.stepFixed({ ...emptyFrame(), defend: true, jump: true });
     expect(sim3.blasts.length).toBe(1);
     // move enemy onto the puddle and wait for explosion
     c.x = sim3.player.x + 5; c.y = sim3.player.y; c.armor = false; c.ai.cooldownMs = 99999;
@@ -303,12 +303,12 @@ describe('CombatSim core', () => {
     for (let i = 0; i < 40; i++) { c.ai.cooldownMs = 99999; sim3.stepFixed(emptyFrame()); }
     expect(c.hp).toBeLessThan(before);
 
-    // Phantom Mark: dash through enemy marks it; next hit deals 1.5x and grants Ink
+    // Phantom Mark: rolling through an enemy marks it; next hit deals 1.5x and grants MP
     const sim4 = makeSim({ waves: [['gilded']], tags: { phantom_mark: 1 } });
     waitForSpawns(sim4);
     const d = sim4.enemies[0]!;
     d.ai.cooldownMs = 99999; d.x = sim4.player.x + 90; d.y = sim4.player.y;
-    sim4.stepFixed({ ...emptyFrame(), dash: true });
+    sim4.stepFixed({ ...emptyFrame(), defend: true, jump: true, moveX: 1 });
     run(sim4, 220);
     expect(d.markedMs).toBeGreaterThan(0);
     d.armor = false; d.ai.cooldownMs = 99999;
@@ -319,20 +319,24 @@ describe('CombatSim core', () => {
     expect(sim4.player.ink - inkBefore).toBeGreaterThanOrEqual(10);
   });
 
-  it('derived style stats: Flow faster dash, Ink starts rooms with Ink and bigger burst', () => {
+  it('derived style stats: Flow runs faster and jumps higher; Ink starts rooms with more MP and bigger Burst; roll tags', () => {
     const street = makeSim();
     const flow = makeSim({ style: 'flow', hp: 90, maxHp: 90 });
     const ink = makeSim({ style: 'ink' });
-    expect(flow.maxDashCharges).toBe(1);
-    expect(flow.dashRechargeDuration).toBe(Math.round(500 * 0.75));
+    expect(flow.rollCooldownMs()).toBe(315);
+    expect((flow as any).runSpeed()).toBeGreaterThan((street as any).runSpeed());
+    expect((flow as any).doubleJumpVz()).toBeGreaterThan((street as any).doubleJumpVz());
+    expect(flow.specialCost('rising_ink')).toBe(24);
     expect(ink.player.ink).toBe(25);
-    expect(ink.burstRadius()).toBeCloseTo(150 * 1.15, 5);
+    expect(ink.getBurstDamage()).toBeCloseTo(20 * 1.15, 5);
+    expect(ink.burstRadius()).toBeCloseTo(150 * 1.12, 5);
     expect(street.player.ink).toBe(0);
+    expect(street.getBurstDamage()).toBe(20);
     expect(street.burstRadius()).toBe(150);
-    // double step adds a dash charge; slick steps reduces cooldown
-    const dashy = makeSim({ tags: { double_step: 1, slick_steps: 2 } });
-    expect(dashy.maxDashCharges).toBe(2);
-    expect(dashy.dashCooldownMs()).toBe(300);
+    // Double Step removes the Evade Roll cooldown; Slick Steps reduces it.
+    const rollTags = makeSim({ tags: { double_step: 1, slick_steps: 2 } });
+    expect(rollTags.rollCooldownMs()).toBe(0);
+    expect(makeSim({ tags: { slick_steps: 2 } }).rollCooldownMs()).toBe(252);
   });
 
   it('Ink Burst tag hooks: Lingering Color zone, Chromatic Echo bolts, Vampiric Ink heal', () => {
@@ -344,8 +348,8 @@ describe('CombatSim core', () => {
     const [a, b] = sim.enemies;
     a!.x = sim.player.x + 70; a!.y = sim.player.y; b!.x = sim.player.x - 70; b!.y = sim.player.y;
     a!.armor = false; b!.armor = false;
-    sim.stepFixed({ ...emptyFrame(), special: true });
-    run(sim, 330); // burst executes at 140ms; result observed after hitstop
+    sim.stepFixed({ ...emptyFrame(), defend: true, attack: true });
+    run(sim, 330); // burst executes at 130ms; result observed after hitstop
     expect(sim.zones.length).toBe(1);
     expect(sim.projectiles.filter((p) => p.kind === 'bolt').length).toBe(8);
     expect(sim.player.hp).toBeGreaterThan(60);

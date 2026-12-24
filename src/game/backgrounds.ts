@@ -1,376 +1,415 @@
 /**
- * Minimal neo-noir district backdrops for NEON INK.
- *
- * Composition rules: a quiet gradient sky, two or three large building masses,
- * one landmark, a flat low-contrast floor and a handful of lit accents.
- * Nothing competes with the fighters or the HUD.
- *
- * Each district bakes a drained and a lit canvas; the lit canvas only switches
- * on the landmark's neon accents and a slightly warmer sky.
+ * Pixel-art arenas for NEON INK.
+ * Each district lives on the 640×360 logical grid (2× to 1280×720) with a tight palette:
+ * 3 sky bands, one far skyline, 2–3 near masses, one landmark, a flat floor and lit accents.
+ * A drained and a lit variant are baked per district; clearing a room restores the colour.
  */
 import type Phaser from 'phaser';
-import { VIEW_W, VIEW_H } from './data';
+import { PX, PixBuf, hex, registerCanvasTexture, type RGB } from './pixelCore';
 
 export type District = 1 | 2 | 3;
 
-interface BgPalette {
-  skyTop: string;
-  skyMid: string;
-  skyLow: string;
+const W = 640;
+const H = 360;
+const HORIZON = 228;
+
+interface Palette {
+  sky: [string, string, string];
   far: string;
-  massA: string;
-  massB: string;
-  massC: string;
-  line: string;
-  floorTop: string;
-  floorBottom: string;
-  horizon: string;
-  text: string;
-  textDim: string;
+  mid: string;
+  near: string;
   dark: string;
+  floor: string;
+  floorDark: string;
+  line: string;
   accentA: string;
   accentB: string;
   accentC: string;
-  moon?: string;
+  paper: string;
 }
 
-const PALETTES: Record<District, { drained: BgPalette; lit: BgPalette }> = {
+const PALS: Record<District, { drained: Palette; lit: Palette }> = {
   1: {
     drained: {
-      skyTop: '#070b15', skyMid: '#0d1425', skyLow: '#161d30',
-      far: '#0c1323', massA: '#121a2d', massB: '#182138', massC: '#101829',
-      line: '#2a3552', floorTop: '#111a2d', floorBottom: '#070b15', horizon: '#1b2740',
-      text: '#56617b', textDim: '#46506a', dark: '#0c1324',
-      accentA: '#3d4b60', accentB: '#364a58', accentC: '#4c4658',
+      sky: ['#0a0e20', '#10172e', '#1a2138'], far: '#131b31', mid: '#1a243e', near: '#141c31', dark: '#0b1122',
+      floor: '#162039', floorDark: '#0e1629', line: '#243150', accentA: '#566078', accentB: '#4c5e72', accentC: '#5e546c', paper: '#7d879d',
     },
     lit: {
-      skyTop: '#080d1a', skyMid: '#111a30', skyLow: '#20233c',
-      far: '#101a30', massA: '#16213a', massB: '#1d2a46', massC: '#131d33',
-      line: '#3a4868', floorTop: '#141f37', floorBottom: '#070b16', horizon: '#263553',
-      text: '#f2d79a', textDim: '#c7b48f', dark: '#0d1528',
-      accentA: '#f0b784', accentB: '#9ce6ff', accentC: '#eb9cb5',
+      sky: ['#0a0e24', '#151d40', '#2a284c'], far: '#182447', mid: '#223057', near: '#19243f', dark: '#0d142a',
+      floor: '#1a2947', floorDark: '#101a31', line: '#33466d', accentA: '#f0b784', accentB: '#79d8f0', accentC: '#ea8fae', paper: '#f4e9d6',
     },
   },
   2: {
     drained: {
-      skyTop: '#060a13', skyMid: '#0b1220', skyLow: '#121a2c',
-      far: '#0b1221', massA: '#10182b', massB: '#141d33', massC: '#151d31',
-      line: '#293553', floorTop: '#10172a', floorBottom: '#060a14', horizon: '#1a2640',
-      text: '#58637e', textDim: '#48536c', dark: '#0a1120',
-      accentA: '#3c4e62', accentB: '#4c4058', accentC: '#3a465f',
+      sky: ['#070a18', '#0d1228', '#161a36'], far: '#10152e', mid: '#181e3c', near: '#11172d', dark: '#090d1d',
+      floor: '#131b33', floorDark: '#0b1124', line: '#252f52', accentA: '#56627c', accentB: '#5c526e', accentC: '#4a6076', paper: '#7a849d',
     },
     lit: {
-      skyTop: '#060a14', skyMid: '#0c1527', skyLow: '#16213b',
-      far: '#0e1730', massA: '#131e38', massB: '#182541', massC: '#141d33',
-      line: '#37486c', floorTop: '#121d36', floorBottom: '#060a15', horizon: '#223556',
-      text: '#f1ece2', textDim: '#a7b6d4', dark: '#081120',
-      accentA: '#9ce6ff', accentB: '#eb9cb5', accentC: '#b3bfe6',
+      sky: ['#070a1c', '#10152f', '#1c1c42'], far: '#151a3a', mid: '#1d2449', near: '#141a34', dark: '#0a0e22',
+      floor: '#161f3c', floorDark: '#0c1228', line: '#31406e', accentA: '#79d8f0', accentB: '#ea8fae', accentC: '#b3bfe6', paper: '#f4e9d6',
     },
   },
   3: {
     drained: {
-      skyTop: '#070b16', skyMid: '#0f1527', skyLow: '#1a1d33',
-      far: '#0d1425', massA: '#121a2f', massB: '#172139', massC: '#18223b',
-      line: '#2c3857', floorTop: '#131b31', floorBottom: '#070b16', horizon: '#1e2a46',
-      text: '#59637d', textDim: '#47516a', dark: '#0b1222',
-      accentA: '#4a5369', accentB: '#54506a', accentC: '#4e5870',
-      moon: '#8d97ae',
+      sky: ['#090c1e', '#12162e', '#1c1c3a'], far: '#131932', mid: '#1b2240', near: '#13182e', dark: '#090d1d',
+      floor: '#161d38', floorDark: '#0d1226', line: '#283355', accentA: '#65708c', accentB: '#68607f', accentC: '#56657f', paper: '#8a94aa',
     },
     lit: {
-      skyTop: '#080d1b', skyMid: '#121c34', skyLow: '#232542',
-      far: '#101a32', massA: '#16223e', massB: '#1c2a49', massC: '#1c2a49',
-      line: '#3d4c70', floorTop: '#16223f', floorBottom: '#070b17', horizon: '#2a3a5d',
-      text: '#f1ece2', textDim: '#c5b8c7', dark: '#0d162b',
-      accentA: '#f2d79a', accentB: '#eb9cb5', accentC: '#b3bfe6',
-      moon: '#f3e8d2',
+      sky: ['#090d22', '#131a3c', '#26234f'], far: '#182144', mid: '#232b56', near: '#171e3a', dark: '#0b1024',
+      floor: '#1a2345', floorDark: '#10162d', line: '#384774', accentA: '#f2d79a', accentB: '#ea8fae', accentC: '#b3bfe6', paper: '#f4ead6',
     },
   },
 };
 
-const FONT = '"Sora", "Helvetica Neue", Arial, sans-serif';
-const HORIZON = 456;
-type Ctx = CanvasRenderingContext2D;
+// 5×7 pixel glyphs for landmark signs (only the letters the districts need).
+const GLYPHS: Record<string, string[]> = {
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  I: ['111', '010', '010', '010', '010', '010', '111'],
+  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+};
 
-function lin(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, stops: Array<[number, string]>): CanvasGradient {
-  const g = ctx.createLinearGradient(x0, y0, x1, y1);
-  for (const [t, c] of stops) g.addColorStop(t, c);
-  return g;
+const cache = new Set<string>();
+let dataUrlCache: Record<string, string> = {};
+
+function px(buf: PixBuf, x: number, y: number, c: RGB | null): void {
+  buf.set(x, y, c);
 }
 
-function rad(ctx: Ctx, x: number, y: number, r0: number, r1: number, stops: Array<[number, string]>): CanvasGradient {
-  const g = ctx.createRadialGradient(x, y, r0, x, y, r1);
-  for (const [t, c] of stops) g.addColorStop(t, c);
-  return g;
+function fill(buf: PixBuf, x: number, y: number, w: number, h: number, c: RGB | null): void {
+  buf.rect(x, y, w, h, c);
 }
 
-function rr(ctx: Ctx, x: number, y: number, w: number, h: number, r: number | [number, number, number, number]): void {
-  const k = r;
-  const rads = Array.isArray(k) ? k : [k, k, k, k];
-  const lim = Math.min(Math.abs(w) / 2, Math.abs(h) / 2);
-  const [tl, tr, br, bl] = rads.map((v) => Math.min(v, lim)) as [number, number, number, number];
-  ctx.beginPath();
-  ctx.moveTo(x + tl, y);
-  ctx.lineTo(x + w - tr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
-  ctx.lineTo(x + w, y + h - br);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
-  ctx.lineTo(x + bl, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
-  ctx.lineTo(x, y + tl);
-  ctx.quadraticCurveTo(x, y, x + tl, y);
-  ctx.closePath();
-}
-
-function fillRR(ctx: Ctx, x: number, y: number, w: number, h: number, r: number | [number, number, number, number], fill: string): void {
-  rr(ctx, x, y, w, h, r);
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
-function rect(ctx: Ctx, x: number, y: number, w: number, h: number, fill: string): void {
-  ctx.fillStyle = fill;
-  ctx.fillRect(x, y, w, h);
-}
-
-function line(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, color: string, lw = 1): void {
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lw;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-}
-
-function ring(ctx: Ctx, x: number, y: number, r: number, color: string, lw: number): void {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lw;
-  ctx.stroke();
-}
-
-function text(ctx: Ctx, str: string, x: number, y: number, size: number, color: string, opts: { weight?: number; spacing?: number; align?: CanvasTextAlign } = {}): void {
-  ctx.save();
-  const anyCtx = ctx as unknown as { letterSpacing?: string };
-  if ('letterSpacing' in ctx) anyCtx.letterSpacing = `${opts.spacing ?? 0}px`;
-  ctx.font = `${opts.weight ?? 600} ${size}px ${FONT}`;
-  ctx.textAlign = opts.align ?? 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = color;
-  ctx.fillText(str, x, y);
-  if ('letterSpacing' in ctx) anyCtx.letterSpacing = '0px';
-  ctx.restore();
-}
-
-// ── shared stage pieces ────────────────────────────────────────────────────
-
-function drawSkyAndFloor(ctx: Ctx, p: BgPalette, lit: boolean, accentGlow?: { x: number; color: string }): void {
-  // sky
-  ctx.fillStyle = lin(ctx, 0, 0, 0, HORIZON + 10, [[0, p.skyTop], [0.55, p.skyMid], [1, p.skyLow]]);
-  ctx.fillRect(0, 0, VIEW_W, HORIZON + 2);
-
-  // floor: one quiet vertical gradient
-  ctx.fillStyle = lin(ctx, 0, HORIZON, 0, VIEW_H, [[0, p.horizon], [0.24, p.floorTop], [1, p.floorBottom]]);
-  ctx.fillRect(0, HORIZON, VIEW_W, VIEW_H - HORIZON);
-
-  // optional single soft landmark reflection on the floor
-  if (lit && accentGlow) {
-    ctx.save();
-    ctx.fillStyle = rad(ctx, accentGlow.x, HORIZON + 36, 8, 360, [[0, accentGlow.color], [1, 'rgba(0,0,0,0)']]);
-    ctx.globalAlpha = 0.075;
-    ctx.fillRect(accentGlow.x - 380, HORIZON, 760, 250);
-    ctx.restore();
+function text(buf: PixBuf, str: string, x: number, y: number, scale: number, color: RGB): void {
+  let cx = x;
+  for (const ch of str) {
+    const glyph = GLYPHS[ch];
+    if (glyph) {
+      glyph.forEach((row, ry) => {
+        for (let rx = 0; rx < row.length; rx++) {
+          if (row[rx] === '1') fill(buf, cx + rx * scale, y + ry * scale, scale, scale, color);
+        }
+      });
+      cx += (glyph[0]!.length + 1) * scale;
+    } else {
+      cx += 4 * scale;
+    }
   }
-
-  // horizon hairline
-  line(ctx, 0, HORIZON, VIEW_W, HORIZON, p.line, lit ? 1.4 : 1);
 }
 
-function farBlocks(ctx: Ctx, p: BgPalette, blocks: Array<[number, number, number]>): void {
-  for (const [x, top, w] of blocks) rect(ctx, x, top, w, HORIZON - top + 2, p.far);
-}
-
-// ── district 1: Lantern Market ─────────────────────────────────────────────
-
-function drawD1(ctx: Ctx, p: BgPalette, lit: boolean): void {
-  drawSkyAndFloor(ctx, p, lit, { x: 930, color: p.accentA });
-
-  // distant low silhouettes
-  farBlocks(ctx, p, [[-20, 392, 170], [120, 368, 120], [720, 382, 150], [1080, 364, 140], [1190, 392, 110]]);
-
-  // left mass
-  rect(ctx, -20, 296, 286, HORIZON - 296, p.massA);
-  fillRR(ctx, -20, 288, 298, 9, 3, p.massB);
-  fillRR(ctx, 54, 330, 26, 74, 3, p.dark);
-
-  // centre hall — the landmark facade
-  rect(ctx, 364, 258, 510, HORIZON - 258, p.massB);
-  fillRR(ctx, 350, 250, 538, 10, 3, p.massA);
-  fillRR(ctx, 396, 374, 42, 72, 3, p.dark);
-  fillRR(ctx, 800, 374, 42, 72, 3, p.dark);
-  text(ctx, 'LANTERN', 618, 324, 30, p.text, { weight: 600, spacing: 9 });
-  rect(ctx, 588, 352, 60, 2, p.accentA);
-  rect(ctx, 364, 356, 510, 2, p.dark);
-
-  // right mass
-  rect(ctx, 946, 326, 360, HORIZON - 326, p.massA);
-  fillRR(ctx, 934, 318, 372, 9, 3, p.massB);
-  fillRR(ctx, 1002, 354, 26, 62, 3, p.dark);
-
-  // single lantern line, five flat bulbs — the only neon in the district
-  const lanterns: Array<[number, number, string]> = [
-    [812, 150, p.accentB], [902, 160, p.accentC], [992, 166, p.accentA], [1082, 162, p.accentC], [1172, 152, p.accentB],
-  ];
-  ctx.beginPath();
-  ctx.moveTo(760, 140);
-  ctx.quadraticCurveTo(985, 194, 1226, 144);
-  ctx.strokeStyle = p.line;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  for (const [x, y, col] of lanterns) {
-    line(ctx, x, y - 8, x, y + 2, p.line, 1.5);
-    ctx.beginPath();
-    ctx.arc(x, y + 10, 9, 0, Math.PI * 2);
-    ctx.fillStyle = col;
-    ctx.fill();
+function textWidth(str: string, scale: number): number {
+  let w = 0;
+  for (const ch of str) {
+    const g = GLYPHS[ch];
+    w += ((g ? g[0]!.length : 3) + 1) * scale;
   }
-
-  // thin warm edge under the hall roof when lit
-  if (lit) rect(ctx, 370, 262, 498, 2, 'rgba(240,183,132,0.35)');
+  return w - scale;
 }
 
-// ── district 2: Arcade Alley ────────────────────────────────────────────────
-
-function drawD2(ctx: Ctx, p: BgPalette, lit: boolean): void {
-  drawSkyAndFloor(ctx, p, lit, { x: 664, color: p.accentA });
-
-  farBlocks(ctx, p, [[-20, 330, 130], [800, 366, 160], [1060, 340, 130]]);
-
-  // alley walls
-  rect(ctx, -30, 128, 274, HORIZON - 128, p.massA);
-  fillRR(ctx, -30, 120, 286, 10, 3, p.massB);
-  rect(ctx, 1036, 104, 280, HORIZON - 104, p.massA);
-  fillRR(ctx, 1024, 96, 292, 10, 3, p.massB);
-
-  // low back wall
-  rect(ctx, 286, 408, 704, HORIZON - 408, p.massB);
-  fillRR(ctx, 566, 424, 144, 32, 4, p.dark);
-
-  // side neon strips (two quiet vertical lines)
-  rect(ctx, 214, 188, 5, 156, p.accentA);
-  rect(ctx, 1062, 178, 5, 166, p.accentB);
-
-  // arcade sign + big screen: one clear landmark
-  text(ctx, 'ARCADE', 664, 140, 27, p.text, { weight: 600, spacing: 11 });
-  fillRR(ctx, 452, 164, 424, 232, 10, p.massC);
-  rr(ctx, 452, 164, 424, 232, 10);
-  ctx.strokeStyle = p.line;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  fillRR(ctx, 466, 178, 396, 204, 5, p.dark);
-  // concentric ring emblem
-  ring(ctx, 664, 280, 66, p.accentA, 5);
-  ring(ctx, 664, 280, 28, p.accentB, 5);
-  ctx.beginPath();
-  ctx.arc(664, 280, 8, 0, Math.PI * 2);
-  ctx.fillStyle = p.accentB;
-  ctx.fill();
-  // small stand-by tick marks, bottom corners of the screen
-  rect(ctx, 482, 362, 18, 3, p.accentC);
-  rect(ctx, 828, 362, 18, 3, p.accentC);
-
-  if (lit) rect(ctx, 458, 170, 412, 2, 'rgba(156,230,255,0.28)');
-}
-
-// ── district 3: Rooftop Marquee ─────────────────────────────────────────────
-
-function drawD3(ctx: Ctx, p: BgPalette, lit: boolean): void {
-  drawSkyAndFloor(ctx, p, lit, { x: 660, color: p.accentA });
-
-  // single moon disc, no halo
-  if (p.moon) {
-    ctx.beginPath();
-    ctx.arc(1080, 132, 58, 0, Math.PI * 2);
-    ctx.fillStyle = p.moon;
-    ctx.fill();
+function sky(buf: PixBuf, p: Palette, stars = 18): void {
+  const [a, b, c] = p.sky.map((s) => hex(s)) as [RGB, RGB, RGB];
+  fill(buf, 0, 0, W, 74, a);
+  fill(buf, 0, 74, W, 82, b);
+  fill(buf, 0, 156, W, HORIZON - 156, c);
+  for (let i = 0; i < stars; i++) {
+    const sx = (i * 97 + 31) % W;
+    const sy = (i * 43 + 11) % 120;
+    px(buf, sx, sy, hex(p.paper));
+    if (i % 4 === 0) px(buf, sx + 1, sy, hex(p.paper));
   }
+}
 
+function floor(buf: PixBuf, p: Palette, pattern: 'lines' | 'tile' | 'planks'): void {
+  const f = hex(p.floor); const fd = hex(p.floorDark); const ln = hex(p.line);
+  fill(buf, 0, HORIZON, W, H - HORIZON, f);
+  fill(buf, 0, HORIZON, W, 4, ln);
+  fill(buf, 0, HORIZON + 4, W, 10, fd);
+  fill(buf, 0, H - 22, W, 22, fd);
+  if (pattern === 'lines') {
+    fill(buf, 0, 274, W, 2, ln);
+    for (let x = 22; x < W; x += 64) fill(buf, x, HORIZON + 14, 2, H - HORIZON - 36, ln);
+  } else if (pattern === 'tile') {
+    for (let y = HORIZON + 14; y < H - 22; y += 20) fill(buf, 0, y, W, 1, ln);
+    for (let row = 0; row * 20 + HORIZON + 14 < H - 22; row++) {
+      for (let x = (row % 2) * 22; x < W; x += 44) fill(buf, x, HORIZON + 14 + row * 20, 1, 20, ln);
+    }
+  } else {
+    for (let y = HORIZON + 28; y < H - 22; y += 22) fill(buf, 0, y, W, 2, ln);
+    for (let x = 48; x < W; x += 96) fill(buf, x, HORIZON + 14, 2, H - HORIZON - 36, ln);
+  }
+}
+
+function windows(buf: PixBuf, x: number, y: number, cols: number, rows: number, stepX: number, stepY: number, lit: boolean, p: Palette, every = 2): void {
+  let i = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const on = lit ? (i % every !== 1) : false;
+      fill(buf, x + c * stepX, y + r * stepY, 6, 8, on ? hex(p.accentA) : hex(p.dark));
+      if (on) fill(buf, x + c * stepX, y + r * stepY, 6, 2, hex(p.paper));
+      i++;
+    }
+  }
+}
+
+function block(buf: PixBuf, x: number, y: number, w: number, h: number, color: string): void {
+  fill(buf, x, y, w, h, hex(color));
+}
+
+// ── District 1 · Lantern Market ────────────────────────────────────────────
+
+function drawDistrict1(buf: PixBuf, lit: boolean, p: Palette): void {
+  sky(buf, p, 16);
   // far skyline
-  farBlocks(ctx, p, [[-20, 392, 150], [90, 356, 120], [840, 388, 140], [1130, 368, 170]]);
-
-  // left rooftop water tower silhouette (one simple shape)
-  rect(ctx, -20, 372, 306, HORIZON - 372, p.massA);
-  line(ctx, 136, 378, 126, 448, p.massC, 6);
-  line(ctx, 232, 378, 244, 448, p.massC, 6);
-  fillRR(ctx, 128, 300, 112, 84, 8, p.massC);
-  ctx.beginPath();
-  ctx.moveTo(116, 302);
-  ctx.lineTo(184, 268);
-  ctx.lineTo(252, 302);
-  ctx.closePath();
-  ctx.fillStyle = p.massC;
-  ctx.fill();
-  rect(ctx, 128, 326, 112, 3, p.line);
-
-  // billboard: posts, frame, panel
-  rect(ctx, 472, 386, 9, 70, p.massA);
-  rect(ctx, 838, 386, 9, 70, p.massA);
-  fillRR(ctx, 396, 156, 528, 234, 10, p.massB);
-  fillRR(ctx, 408, 168, 504, 210, 5, p.dark);
-
-  // billboard emblem: one ring + one dot
-  ring(ctx, 494, 274, 36, p.accentA, 5);
-  ctx.beginPath();
-  ctx.arc(494, 274, 9, 0, Math.PI * 2);
-  ctx.fillStyle = p.accentB;
-  ctx.fill();
-
-  text(ctx, 'THE CURATOR', 728, 250, 28, p.text, { weight: 700, spacing: 4 });
-  // Same wording in both canvases so the drained→lit cross-fade never ghosts.
-  text(ctx, 'NEON NEVER DIES', 728, 286, 11, lit ? p.accentB : p.textDim, { weight: 600, spacing: 3.4 });
-  rect(ctx, 660, 310, 136, 2, lit ? p.accentA : p.line);
-
-  if (lit) rect(ctx, 402, 162, 516, 2, 'rgba(242,215,154,0.30)');
+  block(buf, 0, 172, 70, 56, p.far); block(buf, 70, 188, 50, 40, p.far); block(buf, 500, 174, 70, 54, p.far);
+  block(buf, 570, 158, 70, 70, p.far); block(buf, 450, 192, 54, 36, p.far);
+  // left market block
+  block(buf, 0, 118, 148, HORIZON - 118, p.near);
+  block(buf, 0, 110, 156, 8, p.mid);
+  block(buf, 140, 126, 8, HORIZON - 126, p.dark);
+  windows(buf, 18, 138, 4, 5, 24, 16, lit, p, 3);
+  fill(buf, 22, 204, 34, 24, hex(p.dark));
+  // right block
+  block(buf, 486, 138, 154, HORIZON - 138, p.near);
+  block(buf, 478, 130, 162, 8, p.mid);
+  windows(buf, 504, 150, 4, 4, 26, 16, lit, p, 2);
+  // centre landmark: lantern gate with tiled roof
+  block(buf, 198, 86, 244, HORIZON - 86, p.mid);
+  block(buf, 208, 78, 224, 8, p.near);
+  // pagoda eaves
+  fill(buf, 186, 72, 268, 6, hex(p.mid));
+  fill(buf, 176, 66, 288, 6, hex(p.near));
+  fill(buf, 202, 60, 236, 6, hex(p.mid));
+  fill(buf, 186, 60, 10, 6, hex(lit ? p.accentC : p.near));
+  fill(buf, 444, 60, 10, 6, hex(lit ? p.accentC : p.near));
+  // roof ridge highlights
+  fill(buf, 230, 56, 180, 4, hex(p.mid));
+  // sign board + pixel LANTERN lettering
+  const ink = hex(p.dark);
+  fill(buf, 222, 98, 196, 40, ink);
+  const signCol = hex(lit ? p.paper : p.line);
+  const tw = textWidth('LANTERN', 2);
+  text(buf, 'LANTERN', 320 - Math.floor(tw / 2), 108, 2, signCol);
+  // underline accent
+  fill(buf, 264, 130, 112, 2, hex(lit ? p.accentA : p.line));
+  // pillars + dark doorway
+  fill(buf, 214, 138, 12, HORIZON - 138, hex(p.dark));
+  fill(buf, 414, 138, 12, HORIZON - 138, hex(p.dark));
+  fill(buf, 288, 158, 64, HORIZON - 158, hex(p.dark));
+  fill(buf, 296, 166, 48, HORIZON - 166, hex(p.near));
+  // lantern string across the gate
+  fill(buf, 240, 146, 160, 2, hex(p.line));
+  const lanternCols: RGB[] = [hex(p.accentA), hex(p.accentB), hex(p.accentC), hex(p.accentB), hex(p.accentA)];
+  for (let i = 0; i < 5; i++) {
+    const lx = 254 + i * 32; const ly = 152 + (i % 2) * 4;
+    fill(buf, lx, 146, 2, 6, hex(p.line));
+    fill(buf, lx - 4, ly, 10, 12, hex(p.dark));
+    fill(buf, lx - 3, ly + 1, 8, 10, lit ? lanternCols[i]! : hex(p.accentA));
+    fill(buf, lx - 2, ly + 2, 2, 3, hex(lit ? p.paper : p.line));
+    fill(buf, lx - 1, ly + 12, 4, 3, hex(lit ? p.accentA : p.line));
+  }
+  // floor
+  floor(buf, p, 'lines');
+  // lit reflections under the lanterns
+  if (lit) {
+    fill(buf, 246, 242, 12, 3, hex(p.accentA));
+    fill(buf, 278, 246, 12, 3, hex(p.accentB));
+    fill(buf, 310, 242, 18, 3, hex(p.accentC));
+    fill(buf, 344, 246, 12, 3, hex(p.accentB));
+    fill(buf, 374, 242, 12, 3, hex(p.accentA));
+    // market crates on the floor edges
+    fill(buf, 60, 212, 26, 16, hex(p.dark));
+    fill(buf, 56, 208, 34, 5, hex(p.line));
+    fill(buf, 546, 214, 30, 14, hex(p.dark));
+    fill(buf, 550, 210, 22, 4, hex(p.line));
+  }
 }
 
-// ── public API ─────────────────────────────────────────────────────────────
+// ── District 2 · Arcade Alley ──────────────────────────────────────────────
 
-function renderDistrict(district: District, lit: boolean): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = VIEW_W;
-  canvas.height = VIEW_H;
-  const ctx = canvas.getContext('2d')!;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const pal = PALETTES[district][lit ? 'lit' : 'drained'];
-  if (district === 1) drawD1(ctx, pal, lit);
-  else if (district === 2) drawD2(ctx, pal, lit);
-  else drawD3(ctx, pal, lit);
-  return canvas;
+function drawDistrict2(buf: PixBuf, lit: boolean, p: Palette): void {
+  sky(buf, p, 10);
+  // distant blocks in the alley gap
+  block(buf, 250, 154, 44, 74, p.far); block(buf, 300, 132, 36, 96, p.far); block(buf, 344, 166, 50, 62, p.far);
+  windows(buf, 306, 142, 2, 4, 14, 14, lit, p, 2);
+  // towering side walls
+  block(buf, 0, 34, 132, HORIZON - 34, p.near);
+  block(buf, 0, 26, 140, 9, p.mid);
+  block(buf, 124, 42, 8, HORIZON - 42, p.dark);
+  block(buf, 512, 24, 128, HORIZON - 24, p.near);
+  block(buf, 500, 16, 140, 9, p.mid);
+  block(buf, 508, 32, 8, HORIZON - 32, p.dark);
+  // pipes and vents on the walls
+  fill(buf, 26, 70, 8, HORIZON - 96, hex(p.dark));
+  fill(buf, 26, 108, 30, 8, hex(p.dark));
+  fill(buf, 584, 60, 8, HORIZON - 86, hex(p.dark));
+  fill(buf, 562, 148, 30, 8, hex(p.dark));
+  // neon strips on the alley walls
+  const stripA = hex(lit ? p.accentA : p.line); const stripB = hex(lit ? p.accentB : p.line);
+  fill(buf, 92, 62, 6, 74, stripA); fill(buf, 92, 62, 2, 74, hex(lit ? p.paper : p.line));
+  fill(buf, 548, 54, 6, 86, stripB); fill(buf, 552, 54, 2, 86, hex(lit ? p.paper : p.line));
+  fill(buf, 94, 150, 6, 40, stripB);
+  fill(buf, 548, 160, 6, 34, stripA);
+  // marquee sign: ARCADE
+  fill(buf, 212, 118, 224, 36, hex(p.dark));
+  fill(buf, 212, 118, 224, 2, hex(p.line));
+  fill(buf, 212, 152, 224, 2, hex(p.line));
+  const tw = textWidth('ARCADE', 2);
+  text(buf, 'ARCADE', 324 - Math.floor(tw / 2), 127, 2, hex(lit ? p.accentB : p.line));
+  // back wall under the sign
+  block(buf, 132, 170, 380, HORIZON - 170, p.mid);
+  fill(buf, 132, 170, 380, 4, hex(p.line));
+  // two arcade cabinets facing the street (landmark silhouette + bright screens)
+  const cab = (x: number, accent: string): void => {
+    const a = hex(lit ? accent : p.line);
+    fill(buf, x, 162, 54, 66, hex(p.dark));
+    fill(buf, x + 4, 150, 46, 14, hex(p.near));
+    fill(buf, x + 4, 150, 46, 3, a);
+    fill(buf, x + 6, 168, 42, 28, hex(p.dark));
+    fill(buf, x + 9, 171, 36, 22, lit ? a : hex(p.far));
+    if (lit) {
+      // pixel invader / joystick glyphs on screen
+      fill(buf, x + 16, 176, 4, 4, hex(p.dark)); fill(buf, x + 18, 174, 4, 4, hex(p.dark));
+      fill(buf, x + 28, 180, 8, 4, hex(p.dark)); fill(buf, x + 22, 184, 4, 4, hex(p.dark)); fill(buf, x + 36, 184, 4, 4, hex(p.dark));
+    }
+    fill(buf, x + 6, 200, 42, 20, hex(p.near));
+    // controls
+    fill(buf, x + 12, 206, 10, 4, hex(p.accentC === accent ? p.accentA : p.accentC));
+    fill(buf, x + 32, 206, 4, 4, hex(p.paper));
+    fill(buf, x + 38, 206, 4, 4, hex(p.paper));
+    fill(buf, x + 30, 212, 14, 3, hex(p.dark));
+  };
+  cab(244, p.accentA);
+  cab(340, p.accentB);
+  // floor + tiles
+  floor(buf, p, 'tile');
+  // floor neon puddles (drawn as flat pixel strips)
+  if (lit) {
+    fill(buf, 252, 248, 18, 3, hex(p.accentA));
+    fill(buf, 350, 264, 22, 3, hex(p.accentB));
+    fill(buf, 98, 300, 26, 3, hex(p.accentB));
+    fill(buf, 544, 286, 20, 3, hex(p.accentA));
+  }
 }
 
-const generated = new Set<string>();
+// ── District 3 · Rooftop Marquee ───────────────────────────────────────────
+
+function drawDistrict3(buf: PixBuf, lit: boolean, p: Palette): void {
+  sky(buf, p, 26);
+  // big pixel moon
+  const moon = hex(lit ? p.paper : p.line);
+  buf.disc(512, 66, 26, moon);
+  buf.disc(500, 58, 22, hex(p.sky[1]));
+  if (lit) {
+    fill(buf, 522, 62, 6, 6, hex(p.accentA));
+    fill(buf, 530, 78, 4, 4, hex(p.accentB));
+    px(buf, 520, 50, hex(p.accentC));
+  }
+  // far skyline
+  const far = hex(p.far);
+  const blocks: Array<[number, number, number, number]> = [
+    [0, 158, 60, 70], [64, 138, 44, 90], [112, 170, 58, 58], [440, 160, 50, 68], [492, 178, 52, 50], [548, 146, 56, 82], [606, 166, 34, 62],
+  ];
+  for (const [x, y, w, h] of blocks) fill(buf, x, y, w, h, far);
+  // sparse lit windows
+  for (let i = 0; i < 16; i++) {
+    const wx = (i * 53 + 17) % 600; const wy = 176 + ((i * 29) % 44);
+    if (lit && i % 3 !== 0) fill(buf, wx, wy, 4, 5, hex(p.accentA));
+    else if (!lit) fill(buf, wx, wy, 4, 5, hex(p.mid));
+  }
+  // rooftop back parapet / railing
+  fill(buf, 0, 214, W, 14, hex(p.near));
+  fill(buf, 0, 210, W, 4, hex(p.mid));
+  for (let x = 10; x < W; x += 28) {
+    fill(buf, x, 198, 4, 30, hex(p.near));
+    fill(buf, x, 196, 8, 4, hex(p.mid));
+  }
+  fill(buf, 0, 194, W, 4, hex(p.line));
+  // main marquee landmark
+  const frameD = hex(p.dark); const frameM = hex(p.near); const gold = hex(lit ? p.accentA : p.line);
+  // support legs
+  fill(buf, 228, 168, 10, HORIZON - 168 + 24, frameD);
+  fill(buf, 402, 168, 10, HORIZON - 168 + 24, frameD);
+  // sign cabinet
+  fill(buf, 158, 92, 324, 78, frameD);
+  fill(buf, 166, 100, 308, 62, frameM);
+  fill(buf, 158, 92, 324, 4, gold);
+  fill(buf, 158, 166, 324, 4, gold);
+  // bulbs around the marquee frame
+  const bulbsA = hex(lit ? p.accentB : p.line); const bulbsB = hex(lit ? p.paper : p.line);
+  for (let x = 170; x <= 470; x += 20) {
+    fill(buf, x, 94, 4, 4, (x / 20) % 2 === 0 ? bulbsA : bulbsB);
+    fill(buf, x, 164, 4, 4, (x / 20) % 2 === 0 ? bulbsB : bulbsA);
+  }
+  for (let y = 106; y <= 154; y += 16) {
+    fill(buf, 160, y, 4, 6, bulbsA);
+    fill(buf, 476, y, 4, 6, bulbsB);
+  }
+  // crown / antenna
+  fill(buf, 316, 80, 8, 12, frameD);
+  fill(buf, 308, 76, 24, 6, frameM);
+  fill(buf, 318, 68, 4, 8, gold);
+  // hero lettering INK
+  const tw = textWidth('INK', 6);
+  text(buf, 'INK', 320 - Math.floor(tw / 2), 111, 6, hex(lit ? p.accentB : p.line));
+  // lower strip with small stars
+  for (let i = 0; i < 5; i++) {
+    const sx = 268 + i * 24;
+    fill(buf, sx, 152, 4, 4, hex(lit ? (i % 2 === 0 ? p.accentA : p.accentC) : p.line));
+  }
+  // floor
+  floor(buf, p, 'planks');
+  // marquee light pools on the floor
+  if (lit) {
+    fill(buf, 250, 254, 24, 3, hex(p.accentB));
+    fill(buf, 300, 252, 36, 3, hex(p.accentA));
+    fill(buf, 360, 256, 20, 3, hex(p.accentC));
+    fill(buf, 286, 286, 16, 2, hex(p.accentB));
+  }
+  // vents / AC boxes at the sides
+  fill(buf, 40, 204, 54, 28, hex(p.near));
+  fill(buf, 46, 210, 42, 4, hex(p.line));
+  fill(buf, 46, 218, 42, 4, hex(p.line));
+  fill(buf, 540, 206, 58, 26, hex(p.near));
+  fill(buf, 546, 212, 46, 4, hex(p.line));
+  fill(buf, 546, 220, 46, 4, hex(p.line));
+}
+
+function renderBackdrop(district: District, lit: boolean): PixBuf {
+  const p = lit ? PALS[district].lit : PALS[district].drained;
+  const buf = new PixBuf(W, H);
+  if (district === 1) drawDistrict1(buf, lit, p);
+  else if (district === 2) drawDistrict2(buf, lit, p);
+  else drawDistrict3(buf, lit, p);
+  return buf;
+}
 
 export function bgKey(district: District, lit: boolean): string {
-  return `bg_d${district}_${lit ? 'lit' : 'drained'}`;
+  return `bg_px_${district}_${lit ? 'lit' : 'drained'}`;
 }
 
 export function ensureBackground(scene: Phaser.Scene, district: District): void {
   for (const lit of [false, true]) {
     const key = bgKey(district, lit);
-    if (generated.has(key) || scene.textures.exists(key)) continue;
-    const canvas = renderDistrict(district, lit);
-    scene.textures.addCanvas(key, canvas);
-    generated.add(key);
+    if (cache.has(key) && scene.textures.exists(key)) continue;
+    const canvas = renderBackdrop(district, lit).toCanvas(PX);
+    registerCanvasTexture(scene, key, canvas);
+    cache.add(key);
   }
 }
 
 export function resetBackgroundCache(): void {
-  generated.clear();
+  cache.clear();
+  dataUrlCache = {};
 }
 
-/** Utility for debug/tests: data URL preview of a district background. */
 export function backgroundDataUrl(district: District, lit: boolean): string {
-  return renderDistrict(district, lit).toDataURL('image/png');
+  const key = `${district}:${lit}`;
+  if (!dataUrlCache[key]) dataUrlCache[key] = renderBackdrop(district, lit).toCanvas(PX).toDataURL('image/png');
+  return dataUrlCache[key]!;
 }

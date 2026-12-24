@@ -2,26 +2,33 @@
 
 ## Original work
 
-**NEON INK** — game design, code, code-drawn art, procedural animation, synthesized audio, UI, tests, and documentation were created for this project.
+**NEON INK** — game design, code, code-drawn pixel art, sprite animation, synthesized audio, UI, tests, and documentation were created for this project.
 
 All in-game visual and audio assets are generated at runtime from source code:
 
-- Character and enemy rigs — `src/game/rigs.ts`
-- District backdrops — `src/game/backgrounds.ts`
-- Procedural poses and animation — `src/game/pose.ts`
-- VFX, telegraphs, particles, weather — `src/game/GameScene.ts`
+- Pixel rasteriser and effect textures — `src/game/pixelCore.ts`
+- Pixel fighters, animation frames and HUD portrait — `src/game/pixelChars.ts`
+- Utility item icons (Ink Soda, Paint Carton, Chroma Bomb, Guard Badge) — `src/game/pixelItems.ts`
+- Pixel district arenas — `src/game/backgrounds.ts`
+- Pixel VFX, telegraphs, callouts and floating numbers — `src/game/GameScene.ts`
 - Sound effects and music loops — `src/core/audio.ts`
-- UI and HUD — `src/app.ts`, `src/styles.css`, `index.html`
+- Pixel UI, HUD and Move List — `src/app.ts`, `src/styles.css`, `src/pixel.css`, `src/main.ts`, `index.html`
 
-No third-party images, sprite packs, music, sound effects, or 3D models are bundled with the game.
+No third-party images, sprite packs, fonts outside the packages below, music, sound effects, or 3D models are bundled with the game. All characters, move names, item names and world elements are original to NEON INK.
 
-## Runtime dependency
+## Reference and inspiration
+
+- Control grammar and pickup / run / knockdown feel are **inspired by** Little Fighter 2 (Martino Wullems / 1cK). No LF2 sprites, names, audio, code or assets are used.
+- Utility item icon readability follows public icon-design guidance: silhouette first, one distinct outer shape per family, exaggerated defining feature, value contrast beyond hue, grayscale and native-size checks.
+
+## Runtime dependencies
 
 | Package | Version | License | Use |
 |---|---|---|---|
 | [Phaser](https://phaser.io/) | 4.3.0 | MIT | 2D game framework (scene, rendering, camera) |
-| [@fontsource/sora](https://fontsource.org/fonts/sora) | 5.3.1 | SIL Open Font License 1.1 | Display typography (Sora; 600 / 700 / 800) |
-| [@fontsource/manrope](https://fontsource.org/fonts/manrope) | 5.3.2 | SIL Open Font License 1.1 | UI/body typography (Manrope; 500 / 600 / 700) |
+| [@fontsource/silkscreen](https://fontsource.org/fonts/silkscreen) | 5.3.1 | SIL Open Font License 1.1 | Pixel display/UI typography (Silkscreen; 400 / 700) |
+| [@fontsource/sora](https://fontsource.org/fonts/sora) | 5.3.1 | SIL Open Font License 1.1 | Legacy fallback font (Sora; 600 / 700 / 800) |
+| [@fontsource/manrope](https://fontsource.org/fonts/manrope) | 5.3.2 | SIL Open Font License 1.1 | Legacy fallback font (Manrope; 500 / 600 / 700) |
 
 Font subsets are bundled by Vite from `node_modules/@fontsource/*`; the full license texts ship inside those packages (`LICENSE` files).
 

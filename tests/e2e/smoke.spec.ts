@@ -38,6 +38,25 @@ test.describe('Smoke & UI shell', () => {
     expect(await page.evaluate(() => (window as any).__NEONINK_GAME__.renderer.type)).toBe(1); // Canvas fallback in software WebGL
   });
 
+  test('keyboard arrow navigation: arrows focus menu buttons, Enter opens Move List, Esc closes it', async ({ page }) => {
+    const errors = await openGame(page);
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('[data-act="open-style"]')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('[data-act="open-movelist"]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.howto-panel')).toBeVisible();
+    await expect(page.locator('.howto-panel')).toContainText('MOVE LIST');
+    await expect(page.locator('.howto-panel')).toContainText(/CHROMA WAVE/i);
+    await expect(page.locator('.howto-panel')).toContainText('LEFT/RIGHT');
+    await expect(page.locator('.howto-panel')).toContainText(/CHROMA BOMB/i);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.howto-panel')).toHaveCount(0);
+    await expect(page.locator('.logo')).toBeVisible();
+    expect((await getState(page)).errors).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   test('new run flow: style select → intro comic → map → combat → tag reward → save & continue', async ({ page }) => {
     const errors = await openGame(page);
     await page.locator('[data-act="open-style"]').click();

@@ -1,183 +1,135 @@
-# NEON INK — Art Bible
+# NEON INK — Art Bible (Pixel / LF2-simple pass)
 
 ## Core idea
 
 **“The city lost its color. Rin is here to spray it back.”**
 
-Neon Ink is a **minimal neon-noir** beat ’em up built entirely from code-drawn shapes. The goal is calm, readable compositions: large quiet surfaces, flat matte color, a handful of deliberate neon accents, and fighters with the iconic simplicity of classic 2D beat ’em ups such as *Little Fighter 2*.
+NEON INK is now a **pixel-art, LF2-simple beat ’em up roguelike**. The reference is the clarity and speed of classic 2D beat ’em ups (especially *Little Fighter 2*), not their assets: three action buttons + directions, fast readable rounds, and discrete cartoon animation. All characters, moves, items, backdrops and names are original.
 
-- Characters are **compact, simple silhouettes**: fewer shapes, flat fills, one clean ink outline, one signature prop at most. Detail is deliberately removed rather than added.
-- Neon is concentrated on the **fighters and one landmark per district**; everything else stays dark neutral ink.
-- Backdrops are quiet stages, not illustrations: two or three large building masses, one landmark, a low-contrast floor.
-- The interface is editorial: typography and whitespace carry the hierarchy. Borders appear only on things you can click; there are no dashboard panels, stacked cards, badges or chips.
-- No scanlines, no grain, no glow, no 3D shadows, no gradients on characters or controls.
+- **True pixel pipeline, no filters:** every sprite, icon and backdrop is rasterised by `src/game/pixelCore.ts` on logical pixel grids with hard primitives (no anti-aliasing, gradients or sub-pixel coordinates) and upscaled nearest-neighbour ×2. The game sits on a **640×360 art grid** displayed inside the 1280×720 stage.
+- **Chunky and few colours:** 5–8 flat colours per fighter including one 1 px ink outline and one baked shade per material. No gloss, soft glow or dithered noise.
+- **Silhouette first:** the seven approved identities from the previous pass are kept, then rebuilt as pixel sprites.
+- **UI is part of the art:** Silkscreen bitmap type, 2–3 px borders, square corners, hard offset shadows, compact HUD cards.
+- **Quiet screens, loud hits:** backdrops are flat and sparse; sparks/rings/numbers are chunky and short-lived.
+
+## Pixel pipeline
+
+| Layer | Logical grid | Output | Notes |
+|---|---|---|---|
+| Fighters | 72×80 px sprite canvas, ~45–73 px tall character | 144×160 texture at ×2 | 1 px auto outline (4-neighbour); origin bottom-centre at (0.5, 0.95) |
+| Utility items | 16×16 px | 32×32 texture at ×2 | Shown in world, HUD item slot, Move List, item sheet |
+| Arenas | 640×360 px | 1280×720 texture at ×2 | Drained + lit pair per district, baked at boot |
+| FX | 2–20 px blocks | Phaser Graphics on 2 px grid | Square sparks, dotted rings, blocky arcs, flat bars |
+| HUD / menus | DOM at 1280×720 | Pixel CSS + Silkscreen | Snap to 2 px visual rhythm |
+
+- `PixBuf` in `src/game/pixelCore.ts` provides `rect`, `disc`, `ellipse`, `line`, `poly`, `outline`, `rotate90`, `mirrorX`, `toCanvas`.
+- Fighters in `src/game/pixelChars.ts` are built from a tiny side-view skeleton: explicit foot targets with two-bone leg IK, FK arms, torso, head, and per-character props. Poses are selected per discrete animation frame — there are no smooth limb tweens.
+- A pale-blue outline variant (`rim = true`) is baked for `down` and `getup` frames; `ActorView` alternates it with the ink-outlined frame to show knockdown invulnerability.
 
 ## Palette
 
 | Role | Hex | Use |
 |---|---|---|
-| Stage | `#060911` | Letterbox, stage base, boot |
-| Ink | `#0A0F1C` | Deep surfaces, dark type on accents, outlines |
-| Paper | `#F1ECE2` | Headings, primary button fill, text |
-| Muted | `#97A2BA` | Secondary copy, labels |
-| Cyan | `#9CE6FF` | Rin, focus, primary accent, Ink meter, Skirmish |
-| Rose | `#EB9CB5` (scene `#E89AB0`) | HP, danger, Syndicate, Ink style, Elite |
-| Gold | `#F2D79A` | Rewards, Chroma, combo, Gilded Dull / Curator halo |
-| Mint | `#A8DCC4` | Healing, Supply / Refuge, Spitter, Neon Rusher |
-| Amber | `#F0B784` | Warm lantern light |
-| Red | `#E88A96` | Hurt feedback, hostile telegraphs |
-| Periwinkle | `#B3BFE6` | Cool structure accents |
+| Stage / ink | `#070B16`, `#080C17`, `#0D1629`, `#111C36` | Stage, panels, outlines, HUD boxes |
+| Paper | `#F4EAD6` | Headlines, primary buttons, HUD numbers |
+| Muted | `#9AA7C4` | Secondary copy |
+| Cyan | `#79D8F0` (Rin jacket `#58C3CE`) | Focus, MP, Chroma Wave, Chroma Bomb dash, Skirmish |
+| Rose | `#E58FA8` (UI `#EB9CB5`) | HP, danger, Paint Carton, Ink Burst, Syndicate |
+| Gold | `#F2D79A` | Chroma, rewards, Curator halo, combo, Paint Slam |
+| Mint | `#A8DCC4` | Pickups/Guard Badge, Spitter, Neon Rusher, Flow palette |
+| Amber / orange | `#F0B784` | Lantern light, boss sweep warnings |
+| Red | `#E88A96` | Hurt, hostile telegraphs, denied MP flash |
 
-Rarity accents: Common cyan, Rare gold, Epic rose. One accent is allowed to dominate per surface. CSS variables live in `src/styles.css`; scene colors and `UI_ACCENTS` live in `src/game/data.ts`.
+District palettes (drained → lit) live in `src/game/backgrounds.ts`; HUD/UI tokens live in `src/pixel.css`.
 
 ## Typography
 
-- **Display:** Sora 600 / 700 / 800 (OFL) — logo, headings, buttons, labels, large numbers, banners.
-- **Body/UI:** Manrope 500 / 600 / 700 (OFL) — descriptions, stats, hints, control rows.
-- Bundled locally via `@fontsource` (latin subsets) and awaited before Canvas baking so in-world signs and damage numbers use Sora.
-- Titles use tight tracking (`-0.01em` to `-0.055em`); small labels use spaced caps (`0.1em`–`0.16em`) at 10–11 px, sparingly.
+- **Silkscreen 400 / 700** (SIL OFL, `@fontsource/silkscreen`) drives the entire interface and in-canvas damage numbers/callouts. Sora and Manrope remain in the bundle as fallback but are no longer the visual voice.
+- UI text is uppercase pixel type; long descriptions sit at 9.5–11 px with 1.6–1.8 line-height.
+- Keyboard labels use ASCII (`LEFT`, `RIGHT`, `UP`, `DOWN`, `J`, `K`, `L`, `ESC`) where bitmap glyph coverage is unreliable; pixel arrows are not required.
 
-## Characters (rigs)
+## Fighters
 
-Character rig art in `src/game/rigs.ts` is designed for **readability and definition first**. Every fighter is a 2× Canvas-baked puppet displayed at **0.94×** global scale (`VISUAL_SCALE` in `GameScene.ts`), around 110–150 px tall in combat. Poses and hitboxes live in `pose.ts`; each character has its own guard/idle stance rather than sharing one collapsed pose.
+Seven fighters, same identities as before, rebuilt as pixel sprites:
 
-![Rig sheet — idle](screenshots/roster.png)
-![Rig sheet — silhouettes](screenshots/roster-silhouette.png)
+| Fighter | One-line definition | Pixel identity hooks |
+|---|---|---|
+| **Rin** (Street / Flow / Ink palettes) | Teal-jacketed street artist with top-knot, sand scarf, lead-hand stance | Bun + ponytail, single eye pixel, cream collar/hem, wrapped lead fist, trailing rear hand, sand scarf streaming on run |
+| **Dull** | Squat square-hooded thug with a rose visor and heavy arms | Square hood block, rear peak, rose visor slit, dark face opening, huge gloves, short legs |
+| **Rusher** | Lanky rose runner with a two-point crest and cyan visor | Swept-back two-spike crest, framed cyan visor, cyan zip/cuff/knee accent, wide sprinter lean |
+| **Spitter** | Pointed-hood thrower with paper mask and huge tank | Teal pointed hood, paper mask with two mint eyes + slit mouth, diagonal strap, big mint tank with cap/band |
+| **Gilded Dull** | Gold-armored brute with pauldrons, crest and gauntlets | Dull family + gold hood/crest, gold pauldrons (back darker), oversized gauntlet blocks, gold soles |
+| **Neon Rusher** | Charcoal runner with mint crest, chevron and long scarf | Rusher family + charcoal hood, mint crest/visor/chevron, long mint scarf |
+| **The Curator** | Tall plum-coated boss with halo, mask and giant roller | Gold pixel halo ring, tall hood, ivory mask with rose slit, split coat tails, oversized rose paint roller (weapon angle animates) |
 
-**Readability rules**
-- **Silhouette test:** in solid black at gameplay size, all seven rigs must be identifiable without colour or labels. Check with `node tools/rig-sheet.mjs` (`idle-silhouette.png`).
-- **One-line definition:**
-  - Rin — teal-jacketed street artist with a top-knot ponytail, sand scarf and lead-hand stance.
-  - Dull — squat square-hooded thug with a rose visor and heavy hanging arms.
-  - Rusher — lanky rose runner with a swept-back two-point crest, cyan visor and long stride.
-  - Spitter — hunched, pointed-hood thrower with a paper mask, mint eyes and a huge tank on his back.
-  - Gilded Dull — gold-armored brute with flared angular pauldrons, an oversized gauntlet and a helmet crest.
-  - Neon Rusher — charcoal runner with a mint crest, lightning chest chevron and long streaming scarf.
-  - The Curator — tall plum-coated boss with a halo ring, ivory mask, split coat tails and a giant paint roller.
-- **Separate shoulders:** `RIG_META.shoulderX` places each arm at the torso edge (not at the spine), so arms emerge from the body and stay visible in silhouette.
-- **Baked back limbs:** far arms/legs use darker baked textures (`rigTexBack`) and sit behind the torso. Readability therefore works identically in Canvas (no tint) and WebGL.
-- **Neck gap:** `NECK` in `GameScene.ts` lifts each head 4–8 px above the torso so head, collar and body never merge into one mass.
-- **Two hands, two feet:** every idle pose shows both fists and both directional boots (boots extend toward +x/forward, never mirrored bricks). Legs are staggered; hip/knee bends give each role a distinct stance.
+**Rin style variants**
+- **Street:** teal jacket, rose boots, cyan accents, sand scarf.
+- **Flow:** mint jacket, cyan boots, pale mint scarf.
+- **Ink:** rose jacket, charcoal boots with rose soles, gold collar, paper scarf.
 
-**Detail budget**
-- Shapes: head/hair, torso, two arms, two legs, at most one signature prop/accessory.
-- Flat fills only: one main tone + one baked shade tone per material, one neon identity accent. No gradients, highlights, laces or knuckle lines.
-- One consistent ink outline (`LINE = 3.2` texture units → ~1.5 px on the 720p stage).
-- Faces: Rin has a visible eye, brow and swept fringe; Dull/Gilded share a square hood with dark opening + rose visor bar; Rusher/Neon Rusher have a framed visor bar and swept fringe; Spitter has a paper mask with two mint eye circles; Curator has an ivory mask with one rose slit.
-- Signature props (one each): Rin's sand scarf, Spitter's tank, Gilded Dull's pauldrons + gauntlet, Neon Rusher's long scarf, Curator's halo + coat tails + roller. Dull and Rusher carry no prop.
-- Torso accents are purposeful, not random stripes: Rin's cream collar/ribbed hem, Rusher's cyan zip line, Neon Rusher's mint lightning chevron, Spitter's diagonal tank strap, Gilded Dull's faceted plates, Curator's dark coat opening + rose lapel + gold hem.
+**Animation set (`PixelAnim`)** — discrete frames at `PIXEL_ANIM_FRAMES`:
+- Common: `idle` 4, `walk` 6, `run` 6, `jump` 1, `fall` 1, `land` 1, `hurt` 1, `launched` 1, `down` 2 (+ pale-blue rim alternates), `getup` 2 (+ rim), `ko` 1.
+- Rin + style palettes: `flip` 4 (double jump somersault), `jab` 3, `cross` 3, `finisher` 3, `streak` 3, `dive` 2, `guard` 2, `roll` 4, `burst` 3, `wave` 3, `rising` 2, `slam` 3, `itemThrow` 2.
+- Dull / Gilded: `swing` 3. Rusher / Neon Rusher: `streak` 3. Spitter: `throw` 3.
+- Curator: `swing` 3, `bossSlam` 3, `bossCharge` 3, `bossRain` 3, `phase` 2.
 
-| Rig | Proportion family | Silhouette hooks | Palette |
+Frame selection lives in `pickFrame` (`src/game/GameScene.ts`): attack frames follow real startup/active/recovery timings from `COMBAT_MOVES`; roll/flip frames step via `stateMs`/flip timer; an unavailable variant animation falls back safely to idle.
+
+**Contact sheets and QA**
+- `node tools/rig-sheet.mjs test-results/rig-sheet` captures all seven in idle, walk, run, attack, burst, jump, guard, roll, down, hurt, a pure silhouette row and 3× close-ups.
+- Acceptance: every fighter must stay identifiable in `idle-silhouette.png`; props (scarf, tank, pauldrons, halo/roller) must not merge with the torso; run/attack/roll/down sheets must have no missing textures.
+
+## Utility item icons (`src/game/pixelItems.ts`)
+
+Design rules from icon-readability research: silhouette first, one distinct outer shape per item family, exaggerate one defining feature, rely on value contrast as well as hue, consistent 1 px ink outline, and test at native size, in grayscale and in pure silhouette.
+
+| Item | Outer silhouette | Defining detail | Effect |
 |---|---|---|---|
-| **Rin** | Medium athletic (legs 24/26, torso 42, head 32) | Top-knot + swept back hair, bob fringe, lead fist, rear fist trailing at hip, scarfed back, rose boots | Teal jacket, ink trousers, paper/skin, rose boots/belt accent, sand scarf |
-| **Dull** | Short & wide (legs 19/20, torso 40, armW 21, head 37) | Square hood with peak, dark face opening, huge round arms/fists, short chunky boots | Slate hood + jacket, ink gloves/boots, rose visor + soles |
-| **Rusher** | Tall & lean (legs 27/30, torso 42, armW 13, head 30) | Two-point swept-back crest, framed cyan visor, wide sprinter stance, long legs | Dusty rose jacket/crest, ink trousers/boots, cyan visor/zip/cuffs/soles |
-| **Spitter** | Hunched medium (legs 22/24, torso 41, armW 14, head 33) | Pointed hood, big paper mask with two mint eyes, giant rounded tank behind the torso, raised throwing hand, diagonal strap | Deep teal hoodie, paper mask, mint tank/eyes/gloves/strap |
-| **Gilded Dull** | Heavy & wide (legs 22/23, torso 45, armW 24, head 39) | Dull family + angular flared gold pauldrons, raised helmet crest, oversized gauntlet block, huge fists | Ochre/gold body, bright gold armor/sole, ink gloves, rose visor |
-| **Neon Rusher** | Tall & sharp (legs 28/31, torso 42, armW 13, head 31) | Rusher family + long mint scarf tails, lightning chest chevron, mint hair/gloves/boots | Charcoal jacket, ink trousers, mint scarf/crest/visor/chevron, paper soles |
-| **The Curator** | Very tall boss (legs 34/34, torso 62, armW 24, head 46 + 26 pad) | Full halo ring, ivory mask, tall plum hood, split coat tails flaring to the floor, long roller held upright | Plum coat, deep plum tails, ivory mask/hands, rose slit/lapel/roller, gold halo/hem/cuffs/sole |
+| **Ink Soda** | Tapered can | Paper label band with cyan droplet + rose stripe | +35 MP on pickup |
+| **Paint Carton** | Gable-top carton | Paper roof ridge + paper heart stamp | +30 HP on pickup |
+| **Chroma Bomb** | Round dark bomb + cap + fuse | Gold cap, curved paper fuse, spark, pink highlight | Stored in item slot; next Attack throws it: 20 dmg + knockdown, radius 70 |
+| **Guard Badge** | Mint shield | Paper top edge + gold 5 px star | Absorbs next hit fully + 0.5 s invulnerability |
 
-**Pose conventions**
-- Limb textures point down from a top pivot; 0° = down, positive angles swing forward (+x). Rigs face right and mirror with `scaleX = -1`.
-- Guard/idle stances are per character in `guardPose`: Rin boxer guard; Dull heavy hanging arms; Rusher / Neon Rusher sprinter lean with trailing rear arm; Spitter hunched with a raised throwing hand; Gilded wide with gauntlets clear of the torso; Curator upright with the roller like a staff.
-- Whole-body fall/tilt is `bodyRot`; launched/down/dead use the same skeleton.
-- Renderer parity: WebGL adds a soft white hit flash; Canvas skips tint. Back-limb shading is baked, so no gameplay or character read depends on renderer tint.
-- Shadows are soft unoutlined ellipses that shrink/fade with jump height. There is no player ground ring.
-- **Rig QA tool:** `node tools/rig-sheet.mjs [outDir]` renders all seven rigs in idle/move/attack/hurt, a pure-silhouette row (chroma-key extraction so paper masks and halos stay in the silhouette), and per-character close-ups.
+- All four are 16×16 logical px, shown at 32 px in world and HUD.
+- `?test=1` → `__NEONINK__.showItemSheet()` renders the dev review sheet: **8× colour, 8× silhouette (black on paper), 8× grayscale, 32 px HUD**. Reviewed and accepted: can / gable carton / round bomb+fuse / shield are all nameable without labels.
+- World pickups bob one 2 px step every 200 ms and cast a flat 24×6 shadow.
 
-## Backdrops
+## Backdrops (`src/game/backgrounds.ts`)
 
-Each district is two 1280×720 Canvas-baked scenes (drained + lit) generated at boot in `src/game/backgrounds.ts`. The lit layer cross-fades over the drained layer when a room is cleared; wording is identical in both layers so the fade never ghosts. When fully lit the base layer is hidden.
-
-**Stage rules**
-- Sky: one quiet vertical gradient, no stars, clouds or halo.
-- Masses: two or three large flat building silhouettes with a simple roof lip, plus low far blocks along the horizon.
-- Landmark: exactly one per district, carrying the lit accents.
-- Lights: at most six lit accents, all part of the landmark; unlit window slots are plain dark cutouts.
-- Floor: one vertical gradient from horizon (`y = 456`) to stage bottom, one hairline horizon, optional single soft radial reflection beneath the landmark when lit. No seams, puddles, perspective grids or particles.
-- Combat band (`y ≈ 500–640`) stays low-contrast and dark.
+Each district bakes a **drained** and a **lit** 640×360 bitmap (×2). When a room is cleared, `lit` cross-fades in and the drained base layer is hidden. Floors stay flat and low-contrast beneath the combat band (screen y ≈ 500–640).
 
 | District | Landmark | Lit accents |
 |---|---|---|
-| **1 · Lantern Market** | Central hall with `LANTERN` sign and a single string of five flat bulbs | Five bulbs (amber, cyan, rose), sign text + underline |
-| **2 · Arcade Alley** | Big screen with a concentric-ring emblem under an `ARCADE` sign | Cyan outer ring, rose inner ring + dot, cyan/rose side strips, sign + corner ticks |
-| **3 · Rooftop Marquee** | Water tower silhouette + `THE CURATOR` billboard with one ring + dot and `NEON NEVER DIES` | Gold ring, rose dot/subline, paper headline, warm sky + pale moon disc |
+| **1 · Lantern Market** | Tiled-roof gate with pixel `LANTERN` sign and five hanging lanterns | Lantern cores/highlights, sign lettering, floor reflection bars, windows |
+| **2 · Arcade Alley** | Wall neon strips + pixel `ARCADE` sign above two arcade cabinets with bright screens | Arcade screen glyphs, cyan/rose strips, marquee text, floor neon pools |
+| **3 · Rooftop Marquee** | Huge marquee sign with pixel `INK` lettering, bulb rows, crown antenna, railing and big pixel moon | Marquee bulbs/text, moon craters, window lights, floor light pools |
+
+- 5×7 bitmap glyphs for `LANTERN`, `ARCADE`, `INK` are defined in `backgrounds.ts` (`GLYPHS`).
+- Stage rules: 3 sky bands, far stepped skyline, 2–3 near masses, one landmark, flat floor pattern (`lines`, `tile`, or `planks`), sparse 1 px stars.
 
 ## Combat readability & FX budget
 
-- **Telegraphs:** one ground shape per attack — soft fill, simple progress fill, firm 2.5 px outline. Melee ellipses (red), dash lanes (rose), boss sweep (amber), full-lane slam/charge boxes (rose). No nested pulsing rings, chevrons or crosshairs on the same attack.
-- **Timed blasts:** fill + firm outline + one shrinking inner ring for the timer. Player puddles show a simple growing inner fill.
-- **Lingering paint zones:** one translucent rose ellipse with one cyan outline.
-- **Hits:** 3 sparks on light hits, 6 on heavy hits (pool cap 70). One thin impact ring only on heavy hits, player hits, bursts, shockwave, boss slams/phase changes, KO on elites/boss and room clear. Slashes are one clean arc with no double stroke.
-- **Damage numbers:** Sora 600, 18 px (22 px heavy), 3 px ink stroke, pool of 12. Only real damage or healing is shown. Rapid hits on the same target coalesce into one number. Stain ticks, Mark, Crit, Guard, KO Chroma and Paint Rain labels do not spawn text; status is shown by enemy pips/bars or the HUD.
-- **Combo:** a single Sora 700 number at top-right, no label or chip.
-- **Enemy status:** 30 px (40 px elite) × 3 px health bar shown only after the enemy has taken damage; boss uses the top-centre HUD bar. Phantom Mark is one rose pip; Stain is up to five static mint pips.
-- **Camera & flashes:** subtle 1.015 zoom hides shake edges; shake intensity is reduced and toggleable. Full-screen flashes are rare and very soft (alpha 0.035–0.1).
-- **Removed:** rain, ambient particles, background flicker/drift, player ground ring, floating `+Chroma`, screen-scrim wave-clear banner, phase/rain text floaters.
+- **Telegraphs:** flat rectangle fills + progress fill + 4 px outline; red melee, rose lanes/charges/slam, orange sweep. No soft vector rings.
+- **Warnings:** timed blasts draw a flat rectangle frame + shrinking inner rectangle for enemy attacks; player blasts (bomb/puddle) use yellow/cyan fills.
+- **Effects:** square sparks (sizes 2–10 px, pool cap 90), dotted rings made of 6–8 px blocks, blocky slash arcs made of 8 squares, solid bar projectiles, square orbiting pips. No gradients or circles for transient FX.
+- **Damage numbers / callouts:** pooled Phaser Text in Silkscreen with 3 px ink stroke; numeric hits coalesce; command names (`INK BURST`, `CHROMA WAVE`, `DOUBLE JUMP`, `BLOCK`, `NEED 35 MP`, pickup labels) appear briefly near the fighter.
+- **HUD:** compact top-left card (pixel portrait, HP bar, MP bar, item slot, Guard Badge pip), top-right card (wave, room type, Chroma), boss bar top-centre, persistent bottom-left key hints using live bindings, combo number at right.
+- **Shadows:** hard 44×14 pixel blob scaled by fighter radius; shrinks/fades with jump height. No soft ellipses on characters.
+- **Camera shake and rare soft full-screen flashes remain subtle and toggleable.**
 
-## Interface system
+## Interface system (`src/pixel.css`, loaded after `src/styles.css`)
 
-**Global rules**
-- One near-opaque ink surface per screen (`rgba(6,10,19,.996)` → `rgba(5,8,16,.999)`); the live stage shows only on the title and in combat. No nested panels.
-- No rectangular cards around HUD data, no pills/chips except real choice controls (style Ascension buttons, settings profile/tab buttons), no uppercase kicker on every screen, no per-button hint text, no footers or version labels.
-- Screen headers: Sora 600 30 px title with one cyan `<em>` word, optional one-line muted subhead, right-aligned plain-text meta or quiet buttons.
-- Hairlines (`rgba(168,184,216,.14)`) mark list rows, clickable outlines and section tops. Generous padding (30–52 px) and negative space.
-- Buttons: paper fill with ink text for primary, transparent with hairline border for quiet/secondary, yellow outline for reward/shop emphasis, `btn--title` text rows for menus. 8 px radius, no transform/lift effects.
+- All panels are square-cornered dark cards (`#0D1629` / `#111C36`) with 2–3 px slate borders (`#2A3963` / `#4D5F96`) and hard 4–8 px offset shadows. No blur, no glass, no rounded corners.
+- Buttons: Silkscreen 700 uppercase, paper fill on ink, 2 px dark border, hard shadow; hover shifts 2 px with a larger shadow, active presses in. Cards brighten/border instead of moving.
+- Scanline overlay is a subtle 2 px CSS stripe on `#stage-fx` only.
+- Focus: 3 px gold outline; arrow keys move focus through visible buttons on menus/pause/overlays; Enter clicks; gamepad D-pad/stick + A confirm + B back drive the same focus/click path (`InputManager.pollMenu()`).
+- **Title:** pixel Lantern Market showcase + 2× Rin; kicker, wordmark, primary Run button, Move List, Hideout, Options, stats line.
+- **HUD:** layout described above; hints do not auto-fade so super/roll commands stay discoverable.
+- **Move List overlay:** titled `MOVE LIST & HOW TO PLAY`; live-binding command rows + four utility item cards; opened from Title or Options/Pause.
+- **Pause sheet:** two-column `PAUSED` panel — Resume / Options / Abandon plus compact live command reference.
+- **Other screens:** Style select, Hideout, Map, Reward, Supply, Refuge, Results and Settings keep their flow and selectors, restyled as pixel cards/chips/pills; map highlights the available room with cyan border + inset bar.
 
-**Title**
-- Cinematic left gradient over the Lantern Market scene, with Rin idling on the right.
-- Sora 800 106 px wordmark (`NEON` paper, `INK` cyan), three actions — Start/Continue Night Run, Hideout (marks · unlocks), Options — plus one quiet stats line.
-- Kicker, tagline, blurb, stat chips, footer microcopy and version label are removed. **How to Play** lives inside Options (and is reachable from Pause via Options).
+## Out of scope for this pass
 
-**Style select**
-- Left: three borderless list rows (glyph tile, name, accent tagline, description, Selected/Choose state). Selected row gets a cyan inset line; no cards.
-- Right: plain stats line, seed input, Ascension segmented pills + selected description, full-width primary Start button pinned to the bottom. No stat boxes or helper panels.
-
-**Hideout**
-- Two-column list of 8 unlocks, each one hairline row: glyph tile, kind/name/description, right-aligned quiet cost button or `Owned`. No cards, no footer rules text.
-
-**Intro**
-- Three poster columns with flat geometric art (five bar marks, single eye ring, low-opacity sunburst), one short headline + 2-line caption each; meta + primary button in a hairline footer.
-
-**Map**
-- One header row: route title + style/seed line on the left; HP/Ink mini-bars, Chroma, Rerolls, Cleared count on the right.
-- Three district columns with top hairlines and `01/02/03` numbers + names. No district subtitles, no right rail, no loadout card, no tag card, no status pills.
-- Rooms are minimal rows: 26 px glyph tile, label, state mark (`→` on hover, `✓` cleared, `—` skipped). Future/skipped nodes are dimmed/struck. The boss row is pinned to the bottom of district 3.
-- Hovering or focusing a node updates one fixed detail line at the bottom-left. Ink Tags sit in one strip above the footer. Abandon Run is a quiet text action at bottom-right with a two-click confirm.
-
-**Reward / Supply / Refuge**
-- Reward: three clean tag columns (rarity-tinted top hairline, glyph, name, rarity/archetype line, effect, stack note, Take). Reroll quiet button + token line; existing tags in a single hairline row.
-- Supply: three full-width list rows — icon, name/meta/description, price, quiet gold-outline Buy button. Primary `Leave supply` button in the footer.
-- Refuge: two large side-by-side choice rows with glyph, title, one-line effect and accent action; no explanatory paragraphs.
-
-**Combat HUD**
-- Top-left, no surface: `RIN` + style, 14 px HP bar (rose), 12 px Ink bar (cyan → gold when full); values sit inside the bars.
-- Top-right, no surface: wave + room type, Chroma below.
-- Boss: top-centre `THE CURATOR Phase 1/2` + 8 px gold→rose bar, only during the boss.
-- Combo: single gold number below the top-right cluster.
-- Hints: bottom-left, four plain key+action pairs (Attack, Jump, Dash, Ink Burst); fade out after 5 seconds. Pause and Options show the full controls.
-- Wave/Boss banners: Sora 600 22 px on a soft horizontal scrim at the top centre, ~1.65 s; wave clear has no banner; room clear shows `ROOM CLEAR`/`CURATOR DOWN` only.
-
-**Pause / Options / How to Play**
-- Pause: blurred ink overlay, 36 px `PAUSED`, vertical Resume / Options / Abandon Run, one small keybind line.
-- Options: title `CONTROLS & OPTIONS`, plain `ACTIVE PROFILE A` meta, quiet How to Play + paper Back button. Left column: profile pills, keyboard/controller tabs, hairline key-binding rows, reset buttons, pad status. Right column: Audio sliders and Controller & feel deadzone/toggles. No outer panels or help boxes.
-- How to Play: 820 px overlay with four plain text sections (Route, Fight, Build, Controls) and one closing note. Opened from Options; Escape closes the overlay first.
-
-**Results**
-- Centred 1080 px report, no card. 46 px Sora 700 banner in gold (win) or rose (loss/abandon), one-line summary, hairline rule.
-- Left: 3×2 stat grid, plain meta line (style, seed, Chroma, damage, total marks), tag strip. Right: vertical route list with dots and gold boss line, short Hideout note.
-- Footer actions: paper `Run again`, gold-outline `Hideout`, quiet `Return to title`.
-
-**Accessibility**
-- High-contrast paper on deep ink, 13 px+ body copy, large click targets, cyan `:focus-visible` outlines, keyboard navigation + remappable controls, screen-shake toggle, volume sliders, reduced visual motion (no decorative loops; 0.15–0.2 s transitions), and telegraphs distinguished by shape as well as color.
-
-## Do / Don't
-
-- **Do** remove a visual element whenever information is still clear without it.
-- **Do** keep fighters small, flat and iconic; one accent color and one signature shape each.
-- **Do** leave at least half of every stage and menu as quiet empty space.
-- **Do** bake heavily used visuals once and animate cheap transforms.
-- **Do** review every screen at 1280×720 after visual changes and run `tools/visual-qa.mjs`.
-- **Don’t** add external image/audio files or frame-by-frame sprite sheets.
-- **Don’t** reintroduce rain, particles, puddles, window grids, glows, badges, boxed HUD cards, chip rows, stacked dashboard panels, scanlines, skew or splats.
-- **Don’t** rely on tint for gameplay-critical information (Canvas fallback ignores tint).
+- Pictogram Ink Tag icons (24) are still archetype-coloured 2-letter stamp tiles; utility items received the full icon treatment first.
+- Hand-authored Aseprite frame sheets, extra fighters beyond the three style palettes, extra music, touch controls and performance optimisation remain later work.

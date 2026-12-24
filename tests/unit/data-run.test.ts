@@ -125,7 +125,7 @@ describe('Run flow', () => {
     expect(run.hp).toBe(100);
     expect(run.maxHp).toBe(100);
     expect(run.rerolls).toBe(1);
-    expect(run.ink).toBe(0);
+    expect(run.ink).toBe(50);
     expect(run.nextStep).toBe(0);
     expect(run.unlocks).toEqual([]);
 
@@ -134,7 +134,7 @@ describe('Run flow', () => {
     expect(flow.maxHp).toBe(90);
     expect(flow.hp).toBe(90);
     expect(flow.rerolls).toBe(2);
-    expect(flow.ink).toBe(25);
+    expect(flow.ink).toBe(75);
     // ascension is gated by wins
     expect(startRun('RUN3', 'street', 5, meta).ascension).toBe(0);
   });

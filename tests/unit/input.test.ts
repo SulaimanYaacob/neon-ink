@@ -50,7 +50,7 @@ describe('InputManager bindings & profiles', () => {
     const input = new InputManager(defaultSettings(), () => { changes++; });
     expect(input.findConflict('keyboard', 'attack', 'KeyK')).toBe('jump');
     expect(input.findConflict('keyboard', 'attack', 'KeyQ')).toBeNull();
-    expect(input.findConflict('gamepad', 'dash', 2)).toBe('attack');
+    expect(input.findConflict('gamepad', 'defend', 2)).toBe('attack');
 
     // swap Attack <-> Jump
     input.swapBindings('keyboard', 'attack', 'jump');
@@ -58,12 +58,12 @@ describe('InputManager bindings & profiles', () => {
     expect(input.keyboard.jump).toBe('KeyJ');
     expect(changes).toBe(1);
 
-    // replace jump with dash's key after clearing dash
+    // replace jump with defend's key after clearing defend
     input.setBinding('keyboard', 'jump', 'KeyL');
-    input.clearBinding('keyboard', 'dash');
-    expect(input.keyboard.dash).toBe('');
+    input.clearBinding('keyboard', 'defend');
+    expect(input.keyboard.defend).toBe('');
     expect(input.keyboard.jump).toBe('KeyL');
-    expect(input.validateBinding('keyboard', 'dash', '')).toBe('invalid');
+    expect(input.validateBinding('keyboard', 'defend', '')).toBe('invalid');
 
     // reset keyboard only
     input.resetDevice('keyboard');
@@ -108,7 +108,7 @@ describe('InputManager bindings & profiles', () => {
 
     // idle
     let p = input.poll();
-    expect(p.frame).toEqual({ moveX: 0, moveY: 0, attack: false, jump: false, dash: false, special: false });
+    expect(p.frame).toEqual({ moveX: 0, moveY: 0, attack: false, jump: false, defend: false });
     expect(p.pause).toBe(false);
 
     // Attack = button 2 (X): edge only once per press
@@ -120,12 +120,18 @@ describe('InputManager bindings & profiles', () => {
     expect(p.frame.attack).toBe(false);
     expect(input.lastDevice).toBe('gamepad');
 
-    // Jump = button 0 (A), Dash = button 1 (B), Special = button 3 (Y)
+    // Jump = button 0 (A), Defend = button 1 (B, held). Button 3 (Y) is unbound.
     press([0, 1, 3]);
     p = input.poll();
     expect(p.frame.jump).toBe(true);
-    expect(p.frame.dash).toBe(true);
-    expect(p.frame.special).toBe(true);
+    expect(p.frame.defend).toBe(true);
+    // Defend is a held state, not a one-frame edge.
+    press([1]);
+    p = input.poll();
+    expect(p.frame.defend).toBe(true);
+    press([]);
+    p = input.poll();
+    expect(p.frame.defend).toBe(false);
 
     // Start (9) always pauses even if Pause is rebound elsewhere
     input.setBinding('gamepad', 'pause', 5);

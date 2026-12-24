@@ -1,12 +1,15 @@
-/**
+﻿/**
  * NEON INK application shell: screen flow, roguelike meta, DOM UI, HUD and debug/test hooks.
  * Combat simulation lives in game/combat.ts; rendering in game/GameScene.ts.
  */
 import type Phaser from 'phaser';
 import { BattleScene } from './game/GameScene';
 import {
-  CombatSim, STEP_MS, emptyFrame, type InputFrameLike, type SimEvent,
+  CombatSim, MP_CAP, STEP_MS, emptyFrame, type InputFrameLike, type SimEvent,
 } from './game/combat';
+import { portraitDataUrl, renderCharacterFrame, type SpriteVariant } from './game/pixelChars';
+import { ITEM_DEFS, ITEM_KINDS, itemIconDataUrl, type ItemKind } from './game/pixelItems';
+import { drawItemIcon } from './game/pixelItems';
 import {
   ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, DISTRICT_NAMES,
   RARITY_COLOR, RARITY_PRICE, STYLES, STYLE_BY_ID, TAGS, TAG_BY_ID, UNLOCKS, UNLOCK_BY_ID,
@@ -39,6 +42,7 @@ interface HudRefs {
   hpFill: HTMLElement; hpText: HTMLElement; inkBar: HTMLElement; inkFill: HTMLElement; inkText: HTMLElement;
   chroma: HTMLElement; wave: HTMLElement; roomType: HTMLElement; bossWrap: HTMLElement; bossFill: HTMLElement;
   bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
+  itemSlot: HTMLElement; itemIcon: HTMLImageElement; itemText: HTMLElement; badge: HTMLElement;
 }
 
 function esc(s: string): string {
@@ -230,6 +234,16 @@ export class App {
         this.handleEscape();
         return;
       }
+      // Arrow keys move focus on menus, pause and overlays (combat keeps arrows for movement).
+      if (!this.isMenuContext()) return;
+      if ((e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.repeat) {
+        const active = document.activeElement as HTMLElement | null;
+        const tag = active?.tagName ?? '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        this.moveFocus(e.code === 'ArrowUp' || e.code === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
       // While paused, the mapped Pause key also resumes (Esc always works regardless).
       if (this.screen === 'combat' && this.paused && !e.repeat && e.code === this.input.keyboard.pause) {
         this.resumeGame();
@@ -237,8 +251,61 @@ export class App {
     });
   }
 
+  private isMenuContext(): boolean {
+    return this.ready && (this.screen !== 'combat' || this.paused);
+  }
+
+  private menuFocusables(): HTMLElement[] {
+    const roots = [this.uiRoot];
+    const els: HTMLElement[] = [];
+    for (const root of roots) {
+      root.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])').forEach((el) => {
+        if (el.offsetParent === null) return;
+        if (el.classList.contains('overlay') || el.classList.contains('howto-panel')) return;
+        els.push(el);
+      });
+    }
+    return els;
+  }
+
+  private moveFocus(dir: -1 | 1): void {
+    const items = this.menuFocusables();
+    if (items.length === 0) return;
+    const active = document.activeElement as HTMLElement | null;
+    let idx = active ? items.indexOf(active) : -1;
+    if (idx < 0) idx = dir > 0 ? 0 : items.length - 1;
+    else idx = (idx + dir + items.length) % items.length;
+    const el = items[idx]!;
+    el.focus({ preventScroll: false });
+    this.sound.play('ui_hover');
+  }
+
+  private activateFocused(): void {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !this.uiRoot.contains(active)) return;
+    if (active.tagName === 'BUTTON' && !(active as HTMLButtonElement).disabled) {
+      (active as HTMLButtonElement).click();
+    }
+  }
+
+  private handleMenuInput(): void {
+    if (this.input.isCapturing) return;
+    const m = this.input.pollMenu();
+    if (m.dir === 'up' || m.dir === 'left') this.moveFocus(-1);
+    else if (m.dir === 'down' || m.dir === 'right') this.moveFocus(1);
+    else if (m.confirm) this.activateFocused();
+    else if (m.back) this.handleEscape();
+  }
+
   private handleEscape(): void {
     if (!this.ready) return;
+    if (this.howToOpen) {
+      this.howToOpen = false;
+      this.sound.play('ui_back');
+      if (this.screen === 'settings') this.renderSettings();
+      else if (this.screen === 'title') this.renderTitle();
+      return;
+    }
     if (this.screen === 'settings') {
       if (this.howToOpen) {
         this.howToOpen = false;
@@ -310,6 +377,16 @@ export class App {
     this.toastTimerIds.add(id);
   }
 
+  /** Flash the MP bar when a super is attempted without enough mana. */
+  private flashMpDenied(): void {
+    const bar = this.hudRefs?.inkBar;
+    if (!bar) return;
+    bar.classList.remove('is-denied');
+    void bar.offsetWidth;
+    bar.classList.add('is-denied');
+    window.setTimeout(() => bar.classList.remove('is-denied'), 320);
+  }
+
   // ── screen transitions ───────────────────────────────────────────────────
 
   private hideHud(): void {
@@ -345,15 +422,56 @@ export class App {
     this.showTitle();
   }
 
+  /** Human label for an action on the last-used device (updates live when rebinding). */
+  private actLabel(action: Action): string {
+    if (this.input.lastDevice === 'gamepad') {
+      if (action === 'left' || action === 'right' || action === 'up' || action === 'down') return 'D-PAD';
+      const btn = this.input.gamepad[action as GamepadAction];
+      return PAD_BUTTON_LABELS[btn] ?? `BTN ${btn}`;
+    }
+    const code = this.input.keyboard[action];
+    return code ? keyLabel(code) : '-';
+  }
+
+  private kbds(parts: string[]): string {
+    return parts.map((p) => (p === '+' || p === '/' ? `<i class="combo-plus">${p}</i>` : `<kbd>${esc(p)}</kbd>`)).join('');
+  }
+
+  private moveRowsHtml(includeItems = false): string {
+    const A = this.actLabel('attack'); const J = this.actLabel('jump'); const D = this.actLabel('defend');
+    const L = this.actLabel('left'); const R = this.actLabel('right'); const U = this.actLabel('up'); const Dn = this.actLabel('down');
+    const LR = L === R ? L : `${L}/${R}`;
+    const rows: Array<{ keys: string; name: string; desc: string }> = [
+      { keys: this.kbds([A]), name: 'Attack', desc: '3-hit combo: Jab > Cross > Finisher. While running: Streak.' },
+      { keys: this.kbds([J]), name: 'Jump', desc: 'Press again in the air for a Double Jump. Air Attack = Dive Kick.' },
+      { keys: this.kbds([D]), name: 'Defend', desc: 'Hold to Block. Chip damage only; no launch. Release to act.' },
+      { keys: this.kbds([D, '+', J]), name: 'Evade Roll', desc: '0 MP · i-frames · held direction (backstep if neutral).' },
+      { keys: this.kbds([D, '+', A]), name: 'Ink Burst', desc: '35 MP · radial knockback blast with invulnerable startup.' },
+      { keys: this.kbds([D, '+', LR, '+', A]), name: 'Chroma Wave', desc: '25 MP · piercing projectile that turns you toward that direction.' },
+      { keys: this.kbds([D, '+', U, '+', A]), name: 'Rising Ink', desc: `30 MP${' '}· leaping uppercut that launches enemies (Flow: 24 MP).` },
+      { keys: this.kbds([D, '+', Dn, '+', A]), name: 'Paint Slam', desc: '30 MP · ground AoE. Airborne Defend + Attack = dive slam.' },
+    ];
+    let html = rows.map((r) => `
+      <div class="move-row">
+        <span class="move-keys">${r.keys}</span>
+        <span class="move-info"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small></span>
+      </div>`).join('');
+    if (includeItems) {
+      html += `<div class="move-items">${ITEM_KINDS.map((k) => `
+        <div class="move-item"><img src="${itemIconDataUrl(k)}" alt=""><span><b>${esc(ITEM_DEFS[k].name)}</b><small>${esc(ITEM_DEFS[k].description)}</small></span></div>`).join('')}</div>`;
+    }
+    return html;
+  }
+
   // ── TITLE ────────────────────────────────────────────────────────────────
 
   private renderTitle(): void {
     this.screen = 'title';
     const saved = this.savedRunExists ? loadSavedRun() : null;
-    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—';
+    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '-';
     const primaryBtn = saved
-      ? `<button class="btn btn--paper btn--hero" data-act="continue-run">Continue Run <span class="arrow" aria-hidden="true">→</span></button>`
-      : `<button class="btn btn--paper btn--hero" data-act="open-style">Start Night Run <span class="arrow" aria-hidden="true">→</span></button>`;
+      ? `<button class="btn btn--paper btn--hero" data-act="continue-run">Continue Run <span class="arrow" aria-hidden="true">&gt;</span></button>`
+      : `<button class="btn btn--paper btn--hero" data-act="open-style">Start Night Run <span class="arrow" aria-hidden="true">&gt;</span></button>`;
     const stats = [
       `<span><b>${this.meta.inkMarks}</b> ink marks</span>`,
       `<span><b>${this.meta.wins}</b> wins</span>`,
@@ -365,45 +483,49 @@ export class App {
     this.uiRoot.innerHTML = `
       <div class="screen screen--title">
         <div class="title-wrap">
+          <div class="title-kicker">PIXEL BEAT 'EM UP ROGUELIKE</div>
           <h1 class="logo">NEON <span class="ink-word">INK</span></h1>
           <div class="title-menu">
             ${primaryBtn}
-            ${saved ? `<button class="btn btn--title" data-act="open-style">New Run</button>` : ''}
-            <button class="btn btn--title" data-act="open-hideout">Hideout <span>${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
-            <button class="btn btn--title" data-act="open-settings-title">Options</button>
+            ${saved ? `<button class="btn btn--title" data-act="open-style"><span class="menu-caret">▶</span>New Run</button>` : ''}
+            <button class="btn btn--title" data-act="open-movelist"><span class="menu-caret">▶</span>Move List</button>
+            <button class="btn btn--title" data-act="open-hideout"><span class="menu-caret">▶</span>Hideout <span class="menu-meta">${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
+            <button class="btn btn--title" data-act="open-settings-title"><span class="menu-caret">▶</span>Options</button>
           </div>
           <div class="title-stats">${stats}</div>
         </div>
-      </div>`;
+      </div>${this.howToOpen ? this.howToHtml() : ''}`;
   }
 
   private howToHtml(): string {
+    const items = ITEM_KINDS.map((k) => `
+      <div class="howto-item">
+        <img src="${itemIconDataUrl(k)}" alt="">
+        <span><b>${esc(ITEM_DEFS[k].name)}</b><small>${esc(ITEM_DEFS[k].description)}</small></span>
+      </div>`).join('');
     return `
       <div class="overlay" data-act="howto-backdrop">
         <div class="howto-panel" data-act="noop">
           <div class="overlay-head">
-            <h2 class="overlay-title">HOW TO PLAY</h2>
-            <button class="btn btn--quiet btn--small" data-act="close-howto">Close</button>
+            <h2 class="overlay-title">MOVE LIST & HOW TO PLAY</h2>
+            <button class="btn btn--quiet btn--small" data-act="close-howto">Close [Esc]</button>
           </div>
           <div class="howto-grid">
             <section>
-              <h3>Route</h3>
-              <p>Each Night Run is six rooms and The Curator. Skirmish and Elite rooms drop Ink Tags; Supply sells upgrades for Chroma; Refuge heals or grants a random tag.</p>
+              <h3>THE RUN</h3>
+              <p>Pick a fighter, then clear six rooms and The Curator. Skirmish and Elite rooms drop one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
+              <h3>RUN &amp; JUMP</h3>
+              <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.</p>
             </section>
             <section>
-              <h3>Fight</h3>
-              <p>Attack chains Jab → Cross → Finisher. Dash through attacks with brief invulnerability; jump then Attack for a dive kick. Fill Ink to 100 and fire an Ink Burst. Move or dash out of warning shapes.</p>
-            </section>
-            <section>
-              <h3>Build</h3>
-              <p>Stack Ink Tags across Fists, Flow, Ink and Grit. Tags reset when the run ends; Ink Marks and Hideout unlocks stay. Win once to unlock Ascension 0–5.</p>
-            </section>
-            <section>
-              <h3>Controls</h3>
-              <p>Remap every keyboard action and controller button, save three profiles, and tune deadzone, vibration, screen shake and volume in Options. Esc and controller Start always pause.</p>
+              <h3>THREE BUTTONS + DEFEND COMMANDS</h3>
+              <p>Hold <b>Defend</b> to Block (only chip damage, no launch). Press <b>Attack</b> or <b>Jump</b> while holding Defend to fire a super or roll. All bindings below update live.</p>
+              <div class="move-list">${this.moveRowsHtml(false)}</div>
             </section>
           </div>
-          <p class="howto-note"><b>Death ends the run.</b> You keep the Ink Marks you earned and can spend them in the Hideout.</p>
+          <h3 class="howto-sub">UTILITY ITEMS - WALK OVER THEM TO PICK UP</h3>
+          <div class="howto-items">${items}</div>
+          <p class="howto-note"><b>MP:</b> start with 50, gain +3 per clean melee hit and +20 per room clear. No passive regen. <b>Wake-up rule:</b> a knocked-down enemy (or you) is fully invulnerable from ground impact through standing up plus 0.15s; their sprite blinks with a pale-blue rim. <b>Chroma Bomb</b> sits in your item slot and replaces your next Attack with a throw.</p>
         </div>
       </div>`;
   }
@@ -443,7 +565,7 @@ export class App {
             <p class="screen-sub">Permanent unlocks for future runs. You have <b class="yellow">${this.meta.inkMarks} Ink Marks</b>.</p>
           </div>
           <div class="head-actions">
-            <button class="btn btn--quiet btn--small" data-act="go-title">← Title</button>
+            <button class="btn btn--quiet btn--small" data-act="go-title">&lt; Title</button>
           </div>
         </div>
         <div class="hideout-grid">${cards}</div>
@@ -485,13 +607,13 @@ export class App {
     }).join('');
     const ascDef = ASCENSIONS[this.selectedAscension] ?? ASCENSIONS[0]!;
     const preferredSeed = `INK-${makeSeed('').replace(/^-/, '')}`;
-    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—';
+    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '-';
 
     this.uiRoot.innerHTML = `
       <div class="screen screen--style">
         <div class="screen-head">
           <h2 class="screen-title">Choose your <em>style</em></h2>
-          <button class="btn btn--quiet btn--small" data-act="go-title">← Title</button>
+          <button class="btn btn--quiet btn--small" data-act="go-title">&lt; Title</button>
         </div>
         <div class="style-layout">
           <div class="style-list">${styleCards}</div>
@@ -506,7 +628,7 @@ export class App {
               <div class="pill-row">${ascPills}</div>
               <div class="asc-desc"><b>${esc(ascDef.name)}</b><span>${ascMax === 0 ? 'Win a Night Run once to unlock Ascension 1–5.' : esc(ascDef.description)}</span></div>
             </div>
-            <button class="btn btn--paper btn--hero" data-act="begin-run">Start Night Run <span class="arrow" aria-hidden="true">→</span></button>
+            <button class="btn btn--paper btn--hero" data-act="begin-run">Start Night Run <span class="arrow" aria-hidden="true">&gt;</span></button>
           </div>
         </div>
       </div>`;
@@ -519,7 +641,7 @@ export class App {
       <div class="screen screen--intro">
         <div class="screen-head">
           <h2 class="screen-title">The city lost its <em>color</em></h2>
-          <button class="btn btn--quiet btn--small" data-act="intro-back">← Back</button>
+          <button class="btn btn--quiet btn--small" data-act="intro-back">&lt; Back</button>
         </div>
         <div class="comic-grid">
           <div class="comic-panel">
@@ -537,7 +659,7 @@ export class App {
         </div>
         <div class="intro-foot">
           <div class="intro-meta">Rin <i>·</i> ${esc(STYLE_BY_ID[run?.style ?? 'street'].name)}${run && run.ascension > 0 ? ` <i>·</i> Asc ${run.ascension}` : ''} <i>·</i> ${esc(run?.seed ?? '')}</div>
-          <button class="btn btn--paper" data-act="intro-done">Hit the streets <span class="arrow" aria-hidden="true">→</span></button>
+          <button class="btn btn--paper" data-act="intro-done">Hit the streets <span class="arrow" aria-hidden="true">&gt;</span></button>
         </div>
       </div>`;
   }
@@ -596,7 +718,7 @@ export class App {
     const detail = node.type === 'boss'
       ? (run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run')
       : meta.subtitle;
-    const state = status === 'cleared' ? `<span class="node-state">✓</span>` : status === 'skipped' ? `<span class="node-state">—</span>` : `<span class="node-state node-state--go">→</span>`;
+    const state = status === 'cleared' ? `<span class="node-state">OK</span>` : status === 'skipped' ? `<span class="node-state">-</span>` : `<span class="node-state node-state--go">&gt;</span>`;
     return `
       <button class="${cls.join(' ')}" ${act} ${disabled} data-detail="${esc(detail)}">
         <span class="node-icon" style="background:${tint}; color:#0a0f1c;">${meta.glyph}</span>
@@ -660,7 +782,7 @@ export class App {
           </div>
           <div class="map-vitals">
             <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${hpPct}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
-            <div class="vital"><span>Ink</span><div class="mini-bar mini-bar--ink"><i style="width:${inkPct}%"></i></div><b>${run.ink}/${BASE_INK_CAP}</b></div>
+            <div class="vital"><span>MP</span><div class="mini-bar mini-bar--ink"><i style="width:${inkPct}%"></i></div><b>${run.ink}/${MP_CAP}</b></div>
             <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
             <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
             <div class="vital-text"><span>Cleared</span><b>${run.path.length}/7</b></div>
@@ -695,7 +817,7 @@ export class App {
     const nodeLabel = node ? NODE_META[node.type].label : (reward.elite ? 'Elite' : 'Skirmish');
     const cards = reward.choices.map((id) => {
       const def = TAG_BY_ID[id]!;
-      return tagCardHtml(def, { count: tagCount(run.tags, id), action: 'choose-reward', dataTag: `data-tag="${id}"`, footer: tagCount(run.tags, id) > 0 ? `Stack ${tagCount(run.tags, id)} → ${tagCount(run.tags, id) + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique') });
+      return tagCardHtml(def, { count: tagCount(run.tags, id), action: 'choose-reward', dataTag: `data-tag="${id}"`, footer: tagCount(run.tags, id) > 0 ? `Stack ${tagCount(run.tags, id)} > ${tagCount(run.tags, id) + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique') });
     }).join('');
     const owned = Object.entries(run.tags).filter(([, c]) => c > 0);
     const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
@@ -710,7 +832,7 @@ export class App {
         </div>
         <div class="reward-grid">${cards}</div>
         <div class="reward-actions">
-          <button class="btn btn--quiet" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>↻ Reroll <span class="count">${run.rerolls}</span></button>
+          <button class="btn btn--quiet" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>Reroll <span class="count">${run.rerolls}</span></button>
           <span class="reward-hint">${run.rerolls > 0 ? `${run.rerolls} reroll token${run.rerolls === 1 ? '' : 's'} left` : 'No rerolls left'}</span>
         </div>
         <div class="owned-row">
@@ -743,7 +865,7 @@ export class App {
         <div class="shop-grid">${offersHtml}</div>
         <div class="screen-foot">
           <span class="foot-note">Unspent Chroma is lost when the run ends.</span>
-          <button class="btn btn--paper" data-act="leave-shop">Leave supply <span class="arrow" aria-hidden="true">→</span></button>
+          <button class="btn btn--paper" data-act="leave-shop">Leave supply <span class="arrow" aria-hidden="true">&gt;</span></button>
         </div>
       </div>`;
   }
@@ -755,7 +877,7 @@ export class App {
       const def = TAG_BY_ID[o.tagId]!;
       icon = def.glyph; bg = ARCHETYPE_COLOR[def.archetype]; iconColor = 'var(--ink)';
       const cnt = tagCount(run.tags, def.id);
-      meta = `${def.rarity} · ${ARCHETYPE_LABEL[def.archetype].toLowerCase()} · ${cnt > 0 ? `stack ${cnt} → ${cnt + 1}` : (def.stackable ? 'new' : 'unique')}`;
+      meta = `${def.rarity} · ${ARCHETYPE_LABEL[def.archetype].toLowerCase()} · ${cnt > 0 ? `stack ${cnt} > ${cnt + 1}` : (def.stackable ? 'new' : 'unique')}`;
     } else if (o.kind === 'heal') {
       icon = 'HP'; bg = 'var(--green)'; meta = 'Recovery';
     } else if (o.id === 'utility-offer' && o.name.includes('Reroll')) {
@@ -794,7 +916,7 @@ export class App {
           </div>
           <div class="head-actions">
             <div class="head-meta">HP <b>${run.hp}/${run.maxHp}</b> <i>·</i> Chroma <b class="yellow">${run.chroma}</b></div>
-            <button class="btn btn--quiet btn--small" data-act="refuge-back">← Map</button>
+            <button class="btn btn--quiet btn--small" data-act="refuge-back">&lt; Map</button>
           </div>
         </div>
         <div class="refuge-grid">
@@ -802,8 +924,8 @@ export class App {
             <span class="choice-icon" style="background:var(--green); color:var(--ink);">HP</span>
             <span class="choice-body">
               <span class="choice-title">Rest</span>
-              <span class="choice-desc">Heal <b>30% of max HP</b> (${healAmt} HP${full ? ' — already full' : `, up to ${Math.min(run.maxHp, run.hp + healAmt)} HP`}).</span>
-              <span class="choice-go">${full ? 'HP is full' : 'Rest here →'}</span>
+              <span class="choice-desc">Heal <b>30% of max HP</b> (${healAmt} HP${full ? ' - already full' : `, up to ${Math.min(run.maxHp, run.hp + healAmt)} HP`}).</span>
+              <span class="choice-go">${full ? 'HP is full' : 'Rest here >'}</span>
             </span>
           </button>
           <button class="choice-card" data-act="refuge-meditate">
@@ -811,7 +933,7 @@ export class App {
             <span class="choice-body">
               <span class="choice-title">Meditate</span>
               <span class="choice-desc">Gain a <b class="magenta">random Ink Tag</b> from the current pool, including Hideout unlocks.</span>
-              <span class="choice-go">Meditate →</span>
+              <span class="choice-go">Meditate ></span>
             </span>
           </button>
         </div>
@@ -857,18 +979,27 @@ export class App {
   private renderCombatHud(node: MapNode): void {
     const run = this.run!;
     const style = STYLE_BY_ID[run.style];
+    const variant: SpriteVariant = run.style === 'flow' ? 'rin_flow' : run.style === 'ink' ? 'rin_ink' : 'rin';
+    const portrait = portraitDataUrl(variant);
     this.uiRoot.innerHTML = '';
     this.howToOpen = false;
     this.hudEl.classList.remove('is-hidden');
     this.hudEl.innerHTML = `
       <div class="hud-top">
         <div class="hud-player">
-          <div class="hud-name">RIN <span class="hud-style" style="color:${style.color}">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
-          <div class="bar bar-hp"><i id="hud-hp-fill"></i><span id="hud-hp-text">100 / 100</span></div>
-          <div class="bar bar-ink" id="hud-ink-bar"><i id="hud-ink-fill"></i><span id="hud-ink-text">INK 0 / 100</span></div>
+          <div class="hud-portrait"><img src="${portrait}" alt="Rin portrait"></div>
+          <div class="hud-stats">
+            <div class="hud-name">RIN <span class="hud-style" style="color:${style.color}">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
+            <div class="bar bar-hp"><i id="hud-hp-fill"></i><span id="hud-hp-text">100 / 100</span></div>
+            <div class="bar bar-mp" id="hud-ink-bar"><i id="hud-ink-fill"></i><span id="hud-ink-text">MP 50 / 100</span></div>
+            <div class="hud-utility">
+              <div class="hud-item is-off" id="hud-item"><img id="hud-item-icon" alt=""><span id="hud-item-text">ITEM SLOT</span></div>
+              <div class="hud-badge is-off" id="hud-badge"><img src="${itemIconDataUrl('guard_badge')}" alt=""><span>BADGE</span></div>
+            </div>
+          </div>
         </div>
         <div class="hud-boss is-hidden" id="hud-boss">
-          <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">Phase 1</span></div>
+          <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">PHASE 1</span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
         </div>
         <div class="hud-run">
@@ -886,6 +1017,8 @@ export class App {
       bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossPhase: document.getElementById('hud-boss-phase')!,
       comboWrap: document.getElementById('hud-combo')!, comboNum: document.getElementById('hud-combo-num')!,
       hints: document.getElementById('hud-hints')!, banner: document.getElementById('hud-banner')!,
+      itemSlot: document.getElementById('hud-item')!, itemIcon: document.getElementById('hud-item-icon') as HTMLImageElement,
+      itemText: document.getElementById('hud-item-text')!, badge: document.getElementById('hud-badge')!,
     };
     this.updateHudHints();
     this.refreshHud();
@@ -893,25 +1026,21 @@ export class App {
 
   private updateHudHints(): void {
     if (!this.hudRefs) return;
-    const kb = this.input.keyboard;
-    const pad = this.input.gamepad;
-    const isPad = this.input.lastDevice === 'gamepad';
-    const b = (action: Action): string => {
-      if (isPad) {
-        if (action === 'left' || action === 'right' || action === 'up' || action === 'down') return 'STICK';
-        const btn = pad[action as GamepadAction];
-        return PAD_BUTTON_LABELS[btn] ?? `BTN ${btn}`;
-      }
-      const code = kb[action];
-      return code ? keyLabel(code) : '—';
-    };
+    const A = this.actLabel('attack'); const J = this.actLabel('jump'); const D = this.actLabel('defend');
     const hints: Array<[string, string]> = [
-      [b('attack'), 'Attack'], [b('jump'), 'Jump'], [b('dash'), 'Dash'], [b('special'), 'Ink Burst'],
+      [A, 'Attack'], [J, 'Jump x2'], [D, 'Defend'],
     ];
-    const key = this.hudRefs.hints.dataset.key ?? '';
-    if (key === hints.map(([k, l]) => `${k}:${l}`).join('|')) return;
-    this.hudRefs.hints.dataset.key = hints.map(([k, l]) => `${k}:${l}`).join('|');
-    this.hudRefs.hints.innerHTML = hints.map(([k, label]) => `<span class="hint"><kbd>${esc(k)}</kbd>${esc(label)}</span>`).join('');
+    const key = hints.map(([k, l]) => `${k}:${l}`).join('|') + `|${this.heldHintKey()}`;
+    if (this.hudRefs.hints.dataset.key === key) return;
+    this.hudRefs.hints.dataset.key = key;
+    const held = this.sim?.heldItem === 'chroma_bomb';
+    this.hudRefs.hints.innerHTML =
+      hints.map(([k, label]) => `<span class="hint"><kbd>${esc(k)}</kbd>${esc(label)}</span>`).join('') +
+      `<span class="hint hint--tip">${held ? `<b class="hint-alert">${esc(A)}: THROW BOMB</b>` : `${this.kbds([D, '+', A])} SUPERS · ${this.kbds([D, '+', J])} ROLL`}</span>`;
+  }
+
+  private heldHintKey(): string {
+    return this.sim?.heldItem === 'chroma_bomb' ? 'bomb' : 'none';
   }
 
   private refreshHud(): void {
@@ -922,10 +1051,29 @@ export class App {
     const hpPct = Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100));
     refs.hpFill.style.width = `${hpPct}%`;
     refs.hpText.textContent = `${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`;
-    const inkPct = Math.max(0, Math.min(100, (p.ink / BASE_INK_CAP) * 100));
+    const inkPct = Math.max(0, Math.min(100, (p.ink / MP_CAP) * 100));
     refs.inkFill.style.width = `${inkPct}%`;
-    refs.inkText.textContent = p.ink >= BASE_INK_CAP ? 'INK BURST READY' : `INK ${Math.floor(p.ink)} / ${BASE_INK_CAP}`;
-    refs.inkBar.classList.toggle('is-full', p.ink >= BASE_INK_CAP);
+    refs.inkText.textContent = `MP ${Math.floor(p.ink)} / ${MP_CAP}`;
+    refs.inkBar.classList.toggle('is-full', p.ink >= 35);
+    // Item slot + Guard Badge pips
+    const held = sim.heldItem === 'chroma_bomb';
+    if (held) {
+      refs.itemIcon.src = itemIconDataUrl('chroma_bomb');
+      refs.itemText.textContent = 'CHROMA BOMB';
+      refs.itemSlot.classList.add('is-on');
+      refs.itemSlot.classList.remove('is-off');
+    } else {
+      refs.itemIcon.src = itemIconDataUrl('chroma_bomb');
+      refs.itemText.textContent = 'ITEM SLOT';
+      refs.itemSlot.classList.remove('is-on');
+      refs.itemSlot.classList.add('is-off');
+    }
+    refs.badge.classList.toggle('is-on', p.shield > 0);
+    refs.badge.classList.toggle('is-off', p.shield <= 0);
+    if (refs.hints.dataset.bomb !== String(held)) {
+      refs.hints.dataset.bomb = String(held);
+      this.updateHudHints();
+    }
     refs.chroma.textContent = String(this.activeRunChroma(sim));
     const total = sim.totalWaves;
     if (this.activeNode?.type === 'boss') {
@@ -995,16 +1143,27 @@ export class App {
         }
         case 'playerHit': this.sound.play('player_hit'); this.input.rumble(0.55, 0.35, 110); break;
         case 'ko': if (ev.kind === 'curator') { /* bossDown handles */ } else this.sound.play('ko'); this.input.rumble(0.3, 0.2, 60); break;
-        case 'swing': this.sound.play(ev.move === 'finisher' || ev.move === 'cross' ? 'swing_heavy' : 'swing'); break;
-        case 'dash': this.sound.play('dash'); break;
+        case 'swing': this.sound.play(ev.move === 'finisher' || ev.move === 'cross' || ev.move === 'rising_ink' ? 'swing_heavy' : 'swing'); break;
+        case 'dash':
+        case 'roll': this.sound.play('dash'); break;
+        case 'runStart': this.sound.play('dash'); break;
         case 'jump': this.sound.play('jump'); break;
+        case 'doubleJump': this.sound.play('jump'); break;
+        case 'guardStart': this.sound.play('ui_click'); break;
+        case 'guardHit': this.sound.play('block'); this.input.rumble(0.25, 0.15, 40); break;
+        case 'specialStart': break;
+        case 'slam': this.sound.play('shockwave'); this.input.rumble(0.6, 0.4, 90); break;
+        case 'throw': this.sound.play('swing_heavy'); break;
+        case 'pickup': this.sound.play('pickup'); break;
+        case 'pickupDrop': break;
+        case 'noMp': this.sound.play('error'); this.flashMpDenied(); break;
         case 'land':
         case 'thud': this.sound.play('land'); break;
         case 'burstStart': this.sound.play('burst_start'); break;
         case 'burst': this.sound.play('burst'); this.input.rumble(0.6, 0.45, 140); break;
         case 'shockwave': this.sound.play('shockwave'); break;
         case 'puddle': this.sound.play('puddle'); break;
-        case 'puddleBurst': this.sound.play('puddleBurst'); break;
+        case 'puddleBurst': this.sound.play(ev.kind === 'bomb' ? 'blast' : 'puddleBurst'); break;
         case 'blast': this.sound.play('blast'); break;
         case 'wave': this.sound.play('wave'); break;
         case 'bolt': this.sound.play('bolt'); break;
@@ -1149,7 +1308,7 @@ export class App {
             </div>
           </div>
           <div class="result-actions">
-            <button class="btn btn--paper" data-act="results-again">Run again <span class="arrow" aria-hidden="true">→</span></button>
+            <button class="btn btn--paper" data-act="results-again">Run again <span class="arrow" aria-hidden="true">&gt;</span></button>
             <button class="btn btn--outline-yellow" data-act="results-hideout">Hideout</button>
             <button class="btn btn--quiet" data-act="results-title">Return to title</button>
           </div>
@@ -1182,12 +1341,18 @@ export class App {
       <div class="overlay">
         <div class="pause-panel">
           <h2 class="overlay-title">PAUSED</h2>
-          <div class="pause-menu">
-            <button class="btn btn--paper btn--hero" data-act="pause-resume">Resume</button>
-            <button class="btn btn--title" data-act="pause-settings">Options</button>
-            <button class="btn btn--title ${this.pauseAbandonArmed ? 'is-danger' : ''}" data-act="pause-abandon">${this.pauseAbandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+          <div class="pause-layout">
+            <div class="pause-menu">
+              <button class="btn btn--paper btn--hero" data-act="pause-resume">Resume <span class="arrow" aria-hidden="true">&gt;</span></button>
+              <button class="btn btn--title" data-act="pause-settings"><span class="menu-caret">▶</span>Options</button>
+              <button class="btn btn--title ${this.pauseAbandonArmed ? 'is-danger' : ''}" data-act="pause-abandon"><span class="menu-caret">▶</span>${this.pauseAbandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+            </div>
+            <div class="pause-moves">
+              <div class="pause-moves-title">COMMANDS</div>
+              <div class="move-list move-list--compact">${this.moveRowsHtml(false)}</div>
+            </div>
           </div>
-          <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '—')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '—')}</b>`}</div>
+          <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '-')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '-')}</b>`}</div>
         </div>
       </div>`;
   }
@@ -1199,6 +1364,7 @@ export class App {
     this.uiRoot.innerHTML = '';
     this.input.setEnabled(true);
     this.sound.setMusic(this.activeNode?.type === 'boss' ? 'boss' : 'stage', true);
+    this.updateHudHints();
   }
 
   private abandonFromPause(): void {
@@ -1278,19 +1444,18 @@ export class App {
     if (device === 'keyboard') {
       return [
         { action: 'left', label: 'Move Left' }, { action: 'right', label: 'Move Right' },
-        { action: 'up', label: 'Move Up' }, { action: 'down', label: 'Move Down' },
-        { action: 'attack', label: 'Attack', hint: 'Combo: Jab → Cross → Finisher' },
-        { action: 'jump', label: 'Jump', hint: 'Attack in the air = dive kick' },
-        { action: 'dash', label: 'Dash', hint: 'Brief invulnerability' },
-        { action: 'special', label: 'Ink Burst', hint: 'Needs 100 Ink' },
+        { action: 'up', label: 'Move Up', hint: 'Hold with Defend + Attack = Rising Ink' },
+        { action: 'down', label: 'Move Down', hint: 'Hold with Defend + Attack = Paint Slam' },
+        { action: 'attack', label: 'Attack', hint: 'Combo: Jab > Cross > Finisher. Run + Attack = Streak' },
+        { action: 'jump', label: 'Jump', hint: 'Press again in air = Double Jump. Defend + Jump = Evade Roll' },
+        { action: 'defend', label: 'Defend', hint: 'Hold to Block. Hold + Attack = supers; hold + direction chooses the super' },
         { action: 'pause', label: 'Pause', hint: 'Esc always pauses too' },
       ];
     }
     return [
-      { action: 'attack', label: 'Attack', hint: 'Combo: Jab → Cross → Finisher' },
-      { action: 'jump', label: 'Jump', hint: 'Attack in the air = dive kick' },
-      { action: 'dash', label: 'Dash', hint: 'Brief invulnerability' },
-      { action: 'special', label: 'Ink Burst', hint: 'Needs 100 Ink' },
+      { action: 'attack', label: 'Attack (X)', hint: 'Combo: Jab > Cross > Finisher. Run + Attack = Streak' },
+      { action: 'jump', label: 'Jump (A)', hint: 'Press again in air = Double Jump. Defend + Jump = Evade Roll' },
+      { action: 'defend', label: 'Defend (B)', hint: 'Hold to Block. Hold + Attack = supers; D-pad/stick picks the super' },
       { action: 'pause', label: 'Pause', hint: 'Start always pauses too' },
     ];
   }
@@ -1298,10 +1463,10 @@ export class App {
   private bindingDisplay(device: DeviceKind, action: string): string {
     if (device === 'keyboard') {
       const code = (this.input.keyboard as unknown as Record<string, string>)[action] ?? '';
-      return code ? keyLabel(code) : '—';
+      return code ? keyLabel(code) : '-';
     }
     const btn = (this.input.gamepad as unknown as Record<string, number>)[action];
-    if (typeof btn !== 'number' || btn < 0) return '—';
+    if (typeof btn !== 'number' || btn < 0) return '-';
     return PAD_BUTTON_LABELS[btn] ?? `Button ${btn}`;
   }
 
@@ -1318,7 +1483,7 @@ export class App {
       return `
         <div class="bind-row ${isCapturing ? 'is-capturing' : ''}" data-bind-row="${tab}:${action}">
           <div class="bind-action">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</div>
-          <div><span class="kbd-badge ${val === '—' ? 'is-empty' : ''}">${esc(isCapturing ? (tab === 'keyboard' ? 'PRESS A KEY…' : 'PRESS A BUTTON…') : val)}</span></div>
+          <div><span class="kbd-badge ${val === '-' ? 'is-empty' : ''}">${esc(isCapturing ? (tab === 'keyboard' ? 'PRESS A KEY…' : 'PRESS A BUTTON…') : val)}</span></div>
           <button class="btn btn--ghost btn--small" data-act="rebind" data-action="${action}" data-device="${tab}">${isCapturing ? 'Waiting…' : 'Rebind'}</button>
         </div>`;
     }).join('');
@@ -1330,7 +1495,7 @@ export class App {
       </div>` : '';
     const conflictBar = this.conflict ? `
       <div class="conflict-bar">
-        <b class="magenta">${esc(String(this.conflict.value === -1 ? '—' : this.conflict.device === 'keyboard' ? keyLabel(String(this.conflict.value)) : (PAD_BUTTON_LABELS[Number(this.conflict.value)] ?? `Button ${this.conflict.value}`)))}</b> is already used by <b class="yellow">${esc(ACTION_LABEL[this.conflict.other as Action] ?? this.conflict.other)}</b>.
+        <b class="magenta">${esc(String(this.conflict.value === -1 ? '-' : this.conflict.device === 'keyboard' ? keyLabel(String(this.conflict.value)) : (PAD_BUTTON_LABELS[Number(this.conflict.value)] ?? `Button ${this.conflict.value}`)))}</b> is already used by <b class="yellow">${esc(ACTION_LABEL[this.conflict.other as Action] ?? this.conflict.other)}</b>.
         <div class="row">
           <button class="btn btn--small btn--yellow" data-act="conflict-swap">Swap bindings</button>
           <button class="btn btn--small btn--ghost" data-act="conflict-replace">Replace (unbind ${esc(ACTION_LABEL[this.conflict.other as Action] ?? this.conflict.other)})</button>
@@ -1350,8 +1515,8 @@ export class App {
           <h2 class="screen-title">CONTROLS & <em>OPTIONS</em></h2>
           <div class="head-actions">
             <span class="chip chip--cyan">ACTIVE PROFILE <b>${String.fromCharCode(65 + this.settings.activeProfile)}</b></span>
-            <button class="btn btn--quiet btn--small" data-act="open-howto">How to Play</button>
-            <button class="btn btn--paper btn--small" data-act="settings-back">← Back</button>
+            <button class="btn btn--quiet btn--small" data-act="open-howto">Move List &amp; How to Play</button>
+            <button class="btn btn--paper btn--small" data-act="settings-back">&lt; Back</button>
           </div>
         </div>
         <div class="settings-layout">
@@ -1431,7 +1596,7 @@ export class App {
     const connected = this.isPadConnected();
     dot.classList.toggle('is-on', connected);
     label.textContent = connected
-      ? 'Controller connected — press any button to wake it and test a binding.'
+      ? 'Controller connected - press any button to wake it and test a binding.'
       : 'No controller detected. Connect one and press a button; standard-mapping pads show Xbox-style labels.';
   }
 
@@ -1451,7 +1616,7 @@ export class App {
       if (this.closingSettings) return;
       this.capture = null;
       this.captureHandle = null;
-      this.settingsMsg = 'Rebind cancelled — binding unchanged.';
+      this.settingsMsg = 'Rebind cancelled - binding unchanged.';
       this.settingsMsgKind = 'info';
       if (this.screen === 'settings') this.renderSettings();
     });
@@ -1566,9 +1731,11 @@ export class App {
       // title
       case 'noop': break;
       case 'howto-backdrop':
+      case 'close-howto':
         this.sound.play('ui_back');
         this.howToOpen = false;
         if (this.screen === 'settings') this.renderSettings();
+        else if (this.screen === 'title') this.renderTitle();
         break;
       case 'open-howto':
         if (this.screen === 'settings') {
@@ -1577,10 +1744,10 @@ export class App {
           this.renderSettings();
         }
         break;
-      case 'close-howto':
-        this.sound.play('ui_back');
-        this.howToOpen = false;
-        if (this.screen === 'settings') this.renderSettings();
+      case 'open-movelist':
+        this.sound.play('ui_click');
+        this.howToOpen = true;
+        if (this.screen === 'title') this.renderTitle();
         break;
       case 'continue-run': this.continueRun(); break;
       case 'open-style': this.sound.play('ui_click'); this.selectedStyle = this.pickInitialStyle(); this.selectedAscension = 0; this.seedInput = ''; this.renderStyle(); break;
@@ -1910,6 +2077,7 @@ export class App {
 
     if (this.capture) {
       this.input.updateGamepads();
+      return;
     }
     if (this.screen === 'settings') {
       this.input.updateGamepads();
@@ -1918,13 +2086,18 @@ export class App {
         this.lastPadStatus = connected;
       }
       this.updatePadStatusDom();
+      this.handleMenuInput();
       return;
     }
     if (this.paused) {
       if (this.input.pollSystemPause()) this.resumeGame();
+      else this.handleMenuInput();
       return;
     }
-    if (this.screen !== 'combat' || !this.sim) return;
+    if (this.screen !== 'combat' || !this.sim) {
+      this.handleMenuInput();
+      return;
+    }
 
     const sim = this.sim;
     // polling is done once per fixed-step inside advanceTimeFromInput; here drive one render frame's worth of sim
@@ -2032,8 +2205,48 @@ export class App {
       autoPickReward: () => { if (app.run?.reward) app.pickReward(app.run.reward.choices[0]!); },
       /** Debug: auto-win current combat via real outcome summary (for flow tests only). */
       autoWinCombat: () => app.debugAutoWinCombat(),
+      /** Stage a utility pickup in the active combat (for mechanics tests / icon QA). */
+      spawnPickup: (kind: ItemKind, x?: number, y?: number) => app.debugSpawnPickup(kind, x, y),
+      /** QA helper: make living enemies hold off so movement/animation states can be captured cleanly. */
+      calmEnemies: (ms = 60000) => {
+        if (!app.sim) return false;
+        for (const e of app.sim.enemies) { e.ai.cooldownMs = Math.max(e.ai.cooldownMs, ms); e.ai.token = false; }
+        return true;
+      },
+      /** Dev-only item icon contact sheet (world/HUD sizes, grayscale and 8x zoom). */
+      showItemSheet: () => app.debugShowItemSheet(),
       getSavedRun: () => loadSavedRun(),
     };
+  }
+
+  private debugSpawnPickup(kind: ItemKind, x?: number, y?: number): boolean {
+    const sim = this.sim;
+    if (!sim || sim.phase !== 'fighting') return false;
+    sim.spawnPickup(kind, x, y, { z: 0, vz: 0 });
+    return true;
+  }
+
+  private debugShowItemSheet(): void {
+    this.paused = true;
+    const big = (k: ItemKind): string => drawItemIcon(k).toCanvas(8).toDataURL('image/png');
+    const small = (k: ItemKind): string => itemIconDataUrl(k);
+    const cards = ITEM_KINDS.map((k) => {
+      const d = ITEM_DEFS[k];
+      return `
+        <div class="pixel-sheet-row">
+          <img class="px-big" src="${big(k)}" alt="">
+          <div class="px-sil"><img src="${big(k)}" alt=""></div>
+          <div class="px-gray"><img src="${big(k)}" alt=""></div>
+          <img class="px-small" src="${small(k)}" alt="">
+          <div class="px-info"><b style="color:${d.color}">${esc(d.name)}</b><span>${esc(d.description)}</span><small>16x16 logical px · 32x32 on screen · 2x HUD icon · 8x review</small></div>
+        </div>`;
+    }).join('');
+    this.uiRoot.innerHTML = `
+      <div class="pixel-sheet">
+        <div class="pixel-sheet-head"><h2>ITEM ICONS</h2><span>silhouette-first · distinct outer shape · value contrast beyond hue</span></div>
+        ${cards}
+        <div class="pixel-sheet-cols"><span>8x COLOUR</span><span>8x SILHOUETTE</span><span>8x GRAYSCALE</span><span>32 px HUD</span></div>
+      </div>`;
   }
 
   private serializeRun(run: RunState): unknown {

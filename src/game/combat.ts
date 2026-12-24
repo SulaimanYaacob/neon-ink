@@ -10,18 +10,32 @@ import {
 import type { DistrictId, EnemyType, NodeType } from './map';
 import { Rng } from './rng';
 import type { CombatSummary } from './run';
+import type { ItemKind } from './pixelItems';
+import { ITEM_DEFS, ITEM_KINDS } from './pixelItems';
 
 export const STEP_MS = 1000 / 60;
+export const MP_CAP = 100;
+export const MP_START = 50;
+export const WAKE_GRACE_MS = 150;
+export const ENEMY_DOWN_MS = 430;
+export const ENEMY_GETUP_MS = 240;
+export const PLAYER_DOWN_MS = 500;
+export const PLAYER_GETUP_MS = 250;
+export const ROLL_MS = 340;
+export const ROLL_COOLDOWN_MS = 420;
 
 export type EnemyKind = 'dull' | 'rusher' | 'spitter' | 'gilded' | 'neon_rusher' | 'curator';
 export type EntityKind = 'rin' | EnemyKind;
 export type FighterState =
-  | 'idle' | 'move' | 'attack' | 'dash' | 'jump' | 'divekick' | 'landing'
+  | 'idle' | 'move' | 'attack' | 'dash' | 'jump' | 'divekick' | 'landing' | 'run' | 'guard' | 'roll'
   | 'hurt' | 'launched' | 'down' | 'getup' | 'phase' | 'dead' | 'spawn';
 export type SimPhase = 'fighting' | 'victory' | 'defeat';
 export type DamageSource =
   | 'jab' | 'cross' | 'finisher' | 'divekick' | 'burst' | 'wave' | 'bolt'
-  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns';
+  | 'shock' | 'puddle' | 'zone' | 'stain' | 'thorns' | 'streak' | 'bomb' | 'rising' | 'slam';
+
+export type SpecialMoveId = 'burst' | 'chroma_wave' | 'rising_ink' | 'paint_slam';
+export type SpecialDir = 'neutral' | 'left' | 'right' | 'up' | 'down';
 
 export interface SimEvent {
   type: string;
@@ -73,16 +87,21 @@ export interface MoveDef {
   dmgMul: number;
   launch?: boolean;
   armor?: boolean;
-  special?: 'bossSlam' | 'bossRain' | 'spitter' | 'burst';
+  special?: 'bossSlam' | 'bossRain' | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow';
   label?: string;
 }
 
 const MOVES: Record<string, MoveDef> = {
-  jab: { id: 'jab', startup: 80, active: 90, recovery: 160, offset: 64, width: 86, depth: 62, advance: 10, hitstop: 55, hitstun: 260, kbX: 120, dmgMul: 1 },
-  cross: { id: 'cross', startup: 100, active: 100, recovery: 180, offset: 68, width: 94, depth: 66, advance: 14, hitstop: 70, hitstun: 300, kbX: 160, dmgMul: 1 },
-  finisher: { id: 'finisher', startup: 160, active: 140, recovery: 320, offset: 74, width: 120, depth: 76, advance: 20, hitstop: 110, hitstun: 430, kbX: 340, dmgMul: 1, launch: true },
-  divekick: { id: 'divekick', startup: 30, active: 420, recovery: 120, offset: 24, width: 86, depth: 66, hitstop: 90, hitstun: 350, kbX: 180, dmgMul: 1, launch: true },
-  burst: { id: 'burst', startup: 140, active: 160, recovery: 300, offset: 0, width: 0, depth: 0, hitstop: 120, hitstun: 430, kbX: 330, dmgMul: 1, launch: true, special: 'burst' },
+  jab: { id: 'jab', startup: 80, active: 90, recovery: 170, offset: 64, width: 86, depth: 62, advance: 10, hitstop: 55, hitstun: 260, kbX: 120, dmgMul: 1, label: 'Jab' },
+  cross: { id: 'cross', startup: 100, active: 100, recovery: 190, offset: 68, width: 94, depth: 66, advance: 14, hitstop: 70, hitstun: 300, kbX: 160, dmgMul: 1, label: 'Cross' },
+  finisher: { id: 'finisher', startup: 160, active: 140, recovery: 330, offset: 74, width: 120, depth: 76, advance: 20, hitstop: 110, hitstun: 430, kbX: 340, dmgMul: 1, launch: true, label: 'Finisher' },
+  divekick: { id: 'divekick', startup: 30, active: 420, recovery: 120, offset: 24, width: 86, depth: 66, hitstop: 90, hitstun: 350, kbX: 180, dmgMul: 1, launch: true, label: 'Dive Kick' },
+  streak: { id: 'streak', startup: 80, active: 170, recovery: 300, offset: 62, width: 104, depth: 66, advance: 26, hitstop: 80, hitstun: 380, kbX: 270, dmgMul: 1, label: 'Streak' },
+  burst: { id: 'burst', startup: 130, active: 160, recovery: 280, offset: 0, width: 0, depth: 0, hitstop: 110, hitstun: 430, kbX: 330, dmgMul: 1, launch: true, special: 'burst', label: 'Ink Burst' },
+  chroma_wave: { id: 'chroma_wave', startup: 130, active: 90, recovery: 300, offset: 0, width: 0, depth: 0, hitstop: 60, hitstun: 320, kbX: 200, dmgMul: 1, special: 'wave', label: 'Chroma Wave' },
+  rising_ink: { id: 'rising_ink', startup: 100, active: 150, recovery: 330, offset: 34, width: 96, depth: 74, hitstop: 90, hitstun: 430, kbX: 170, dmgMul: 1, launch: true, special: 'rising', label: 'Rising Ink' },
+  paint_slam: { id: 'paint_slam', startup: 150, active: 90, recovery: 380, offset: 0, width: 0, depth: 0, hitstop: 110, hitstun: 430, kbX: 330, dmgMul: 1, launch: true, special: 'slam', label: 'Paint Slam' },
+  item_throw: { id: 'item_throw', startup: 110, active: 60, recovery: 240, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 1, special: 'itemThrow', label: 'Throw' },
 
   dull_swing: { id: 'dull_swing', startup: 440, active: 100, recovery: 520, offset: 64, width: 88, depth: 60, hitstop: 60, hitstun: 360, kbX: 230, dmgMul: 1 },
   rusher_dash: { id: 'rusher_dash', startup: 360, active: 170, recovery: 520, offset: 30, width: 68, depth: 60, moveSpeed: 640, hitstop: 75, hitstun: 380, kbX: 270, dmgMul: 1 },
@@ -178,6 +197,14 @@ export interface Fighter {
   invulnMs: number;
   dead: boolean;
   deathMs: number;
+  /** Remaining free air jumps (player only; reset on landing). */
+  airJumpsLeft: number;
+  /** True from the moment the double jump fires until landing — drives the flip frames. */
+  doubleJumped: boolean;
+  /** One air attack per jump (dive kick). */
+  airAttackUsed: boolean;
+  /** Cooldown before the next Evade Roll. */
+  rollCooldownMs: number;
   // statuses
   stainStacks: number;
   stainMs: number;
@@ -217,11 +244,24 @@ export interface TimedBlast {
   elapsedMs: number;
   damage: number;
   source: 'player' | 'enemy';
-  kind: 'puddle' | 'glob' | 'rain';
+  kind: 'puddle' | 'glob' | 'rain' | 'bomb';
   fromX?: number;
   fromY?: number;
   travelMs?: number;
   exploded: boolean;
+  launch?: boolean;
+}
+
+/** A utility pickup lying in the arena. */
+export interface Pickup {
+  id: number;
+  kind: ItemKind;
+  x: number;
+  y: number;
+  z: number;
+  vz: number;
+  ageMs: number;
+  landed: boolean;
 }
 
 export interface PaintZone {
@@ -237,8 +277,11 @@ export interface PaintZone {
 
 export interface PlayerBuffers {
   attackMs: number;
-  dashMs: number;
   jumpMs: number;
+  /** Short window after pressing Defend so a same-beat Attack/Jump still counts as a command. */
+  defendMs: number;
+  defendDirX: number;
+  defendDirY: number;
 }
 
 export interface CombatDebugSnapshot {
@@ -251,12 +294,16 @@ export interface CombatDebugSnapshot {
     x: number; y: number; z: number; hp: number; maxHp: number; ink: number; state: FighterState;
     facing: number; invulnMs: number; comboCount: number; comboTimerMs: number;
     shield: number; dashCharges: number; maxDashCharges: number; attack: string | null; attackT: number;
+    airJumpsLeft: number; doubleJumped: boolean; rollCooldownMs: number; heldItem: ItemKind | null;
+    attackPhase: string | null;
   };
   enemies: Array<{
     id: number; kind: EnemyKind; x: number; y: number; z: number; hp: number; maxHp: number; state: FighterState;
     facing: number; attack: string | null; attackT: number; token: boolean; dead: boolean; armor: boolean;
-    markedMs: number; stainStacks: number; elite: boolean; isBoss: boolean;
+    markedMs: number; stainStacks: number; elite: boolean; isBoss: boolean; invulnMs: number;
   }>;
+  heldItem: ItemKind | null;
+  pickups: Array<{ id: number; kind: ItemKind; x: number; y: number; z: number; landed: boolean }>;
   waveIndex: number;
   waveCount: number;
   aliveEnemies: number;
@@ -286,6 +333,9 @@ export class CombatSim {
   projectiles: PlayerProjectile[] = [];
   blasts: TimedBlast[] = [];
   zones: PaintZone[] = [];
+  pickups: Pickup[] = [];
+  /** One-slot utility holder: only Chroma Bombs are stored; other pickups apply on touch. */
+  heldItem: ItemKind | null = null;
 
   waves: EnemyType[][];
   waveIndex = 0;
@@ -298,7 +348,7 @@ export class CombatSim {
   private accumulator = 0;
 
   // player mechanics
-  buffered: PlayerBuffers = { attackMs: 0, dashMs: 0, jumpMs: 0 };
+  buffered: PlayerBuffers = { attackMs: 0, jumpMs: 0, defendMs: 0, defendDirX: 0, defendDirY: 0 };
   dashCharges = 1;
   maxDashCharges = 1;
   dashRechargeMs = 0;
@@ -306,9 +356,18 @@ export class CombatSim {
   comboCount = 0;
   comboTimerMs = 0;
   maxComboReached = 0;
-  airAttackUsed = false;
   dashHitSet = new Set<number>();
   secondWindUsed = false;
+  // run detection / input history
+  private prevDefend = false;
+  private prevMoveSign = 0;
+  private runDir: 1 | -1 = 1;
+  private runHoldMs = 0;
+  private lastTapDir: -1 | 0 | 1 = 0;
+  private lastReleaseAt = -9999;
+  private runDustMs = 0;
+  /** Last recognised command label, surfaced for training/debug UI. */
+  lastSpecial: SpecialMoveId | null = null;
 
   // bookkeeping
   private tokenGrantCooldownMs = 0;
@@ -326,12 +385,12 @@ export class CombatSim {
     this.rng = new Rng(init.seed);
     this.secondWindUsed = !!init.loadout.secondWindUsed;
 
-    this.maxDashCharges = 1 + (this.t('double_step') > 0 ? 1 : 0);
-    this.dashCharges = this.maxDashCharges;
+    this.maxDashCharges = 1;
+    this.dashCharges = 1;
     this.dashRechargeDuration = this.dashCooldownMs();
 
     this.player = this.makePlayer();
-    this.player.ink = Math.max(0, Math.min(BASE_INK_CAP, this.loadout.ink + this.roomStartInk()));
+    this.player.ink = Math.max(0, Math.min(MP_CAP, this.loadout.ink + this.roomStartInk()));
     this.spawnWave(0);
   }
 
@@ -353,6 +412,7 @@ export class CombatSim {
       hp: Math.min(this.loadout.hp, this.loadout.maxHp), maxHp: this.loadout.maxHp, ink: 0, damage: 0,
       state: 'idle', stateMs: 0, attack: null, moving: false,
       flashMs: 0, invulnMs: 0, dead: false, deathMs: 0,
+      airJumpsLeft: 1, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: false, shield: 0, shieldMs: 0, chromaValue: 0, elite: false, isBoss: false,
       ai: { token: false, cooldownMs: 0, attackId: null, orbitDir: 1, orbitPhase: 0, spawnMs: 0 },
@@ -369,7 +429,7 @@ export class CombatSim {
   }
 
   private meleeStyleMul(): number {
-    return this.styleIs('ink') ? 0.9 : 1;
+    return 1;
   }
 
   getJabDamage(): number {
@@ -388,16 +448,50 @@ export class CombatSim {
     return 10 * this.meleeStyleMul() * (1 + 0.5 * this.t('skyline')) * this.outMul();
   }
 
+  getStreakDamage(): number {
+    return 10 * this.meleeStyleMul() * this.outMul();
+  }
+
   getBurstDamage(): number {
-    return 20 * (this.styleIs('ink') ? 1.1 : 1) * this.outMul();
+    return 20 * (this.styleIs('ink') ? 1.15 : 1) * this.outMul();
+  }
+
+  getChromaWaveDamage(): number {
+    return 12 * (this.styleIs('ink') ? 1.15 : 1) * this.outMul();
+  }
+
+  getRisingDamage(): number {
+    return 16 * this.outMul();
+  }
+
+  getSlamDamage(): number {
+    return 18 * (this.styleIs('ink') ? 1.15 : 1) * this.outMul();
+  }
+
+  getBombDamage(): number {
+    return 20 * this.outMul();
   }
 
   burstRadius(): number {
-    return 150 * (this.styleIs('ink') ? 1.15 : 1) * (1 + 0.2 * this.t('big_burst'));
+    return 150 * (this.styleIs('ink') ? 1.12 : 1) * (1 + 0.2 * this.t('big_burst'));
+  }
+
+  slamRadius(): number {
+    return 128 * (1 + 0.2 * this.t('big_burst'));
+  }
+
+  /** MP cost of a super; Flow gets Rising Ink cheaper. */
+  specialCost(id: SpecialMoveId): number {
+    switch (id) {
+      case 'chroma_wave': return 25;
+      case 'rising_ink': return this.styleIs('flow') ? 24 : 30;
+      case 'paint_slam': return 30;
+      default: return 35;
+    }
   }
 
   private inkGainMul(): number {
-    return (1 + 0.2 * this.t('quick_dry')) * (1 + 0.15 * this.t('overflow'));
+    return (1 + 0.25 * (this.styleIs('ink') ? 1 : 0)) * (1 + 0.2 * this.t('quick_dry')) * (1 + 0.15 * this.t('overflow'));
   }
 
   private roomStartInk(): number {
@@ -408,13 +502,28 @@ export class CombatSim {
     return 240 * (this.styleIs('flow') ? 1.1 : 1);
   }
 
-  dashCooldownMs(): number {
-    const stackMul = Math.max(0.4, 1 - 0.2 * this.t('slick_steps'));
-    return Math.round(500 * (this.styleIs('flow') ? 0.75 : 1) * stackMul);
+  private runSpeed(): number {
+    return this.moveSpeed() * (this.styleIs('flow') ? 1.6 : 1.5);
   }
 
-  private dashIFrames(): number {
-    return 120 + 40 * this.t('ghost_step');
+  private doubleJumpVz(): number {
+    return this.styleIs('flow') ? 570 : 510;
+  }
+
+  /** Evade-roll cooldown; Double Step removes it. */
+  rollCooldownMs(): number {
+    if (this.t('double_step') > 0) return 0;
+    const stackMul = Math.max(0.4, 1 - 0.2 * this.t('slick_steps'));
+    return Math.round(ROLL_COOLDOWN_MS * (this.styleIs('flow') ? 0.75 : 1) * stackMul);
+  }
+
+  private rollIFrames(): number {
+    return 250 + 40 * this.t('ghost_step') + (this.styleIs('flow') ? 30 : 0);
+  }
+
+  /** Legacy dash helper retained for any external tooling: now reflects roll cooldown. */
+  dashCooldownMs(): number {
+    return this.rollCooldownMs();
   }
 
   private stainMaxStacks(): number {
@@ -454,7 +563,7 @@ export class CombatSim {
     while (this.accumulator >= STEP_MS && steps < maxSteps) {
       const frame: InputFrameLike = first
         ? input
-        : { moveX: input.moveX, moveY: input.moveY, attack: false, jump: false, dash: false, special: false };
+        : { moveX: input.moveX, moveY: input.moveY, attack: false, jump: false, defend: input.defend };
       this.stepFixed(frame);
       this.accumulator -= STEP_MS;
       first = false;
@@ -471,11 +580,25 @@ export class CombatSim {
   stepFixed(input: InputFrameLike): void {
     const dt = STEP_MS;
 
-    // Buffer input edges even during hitstop so combos stay responsive.
+    // Buffer input edges even during hitstop so combo/super commands stay responsive.
     if (this.phase === 'fighting') {
       if (input.attack) this.buffered.attackMs = 200;
-      if (input.dash) this.buffered.dashMs = 160;
       if (input.jump) this.buffered.jumpMs = 140;
+      if (input.defend) {
+        if (!this.prevDefend) {
+          // A fresh Defend press starts a new command buffer with no lingering direction.
+          this.buffered.defendMs = 200;
+          this.buffered.defendDirX = 0;
+          this.buffered.defendDirY = 0;
+        }
+        const dx = Math.abs(input.moveX) > 0.35 ? Math.sign(input.moveX) : 0;
+        const dy = input.moveY < -0.5 ? -1 : input.moveY > 0.5 ? 1 : 0;
+        if (dx !== 0 || dy !== 0) {
+          this.buffered.defendDirX = dx;
+          this.buffered.defendDirY = dy;
+        }
+      }
+      this.prevDefend = input.defend;
     }
 
     if (this.phase !== 'fighting') {
@@ -491,6 +614,7 @@ export class CombatSim {
     if (this.hitstopMs > 0) {
       this.hitstopMs = Math.max(0, this.hitstopMs - dt);
       this.decayBuffers(dt);
+      // Keep the held-defend edge state current so face buttons pressed during hitstop still count.
       return;
     }
 
@@ -502,6 +626,7 @@ export class CombatSim {
     this.updateBlasts(dt);
     this.updateZones(dt);
     this.updateStatuses(dt);
+    this.updatePickups(dt);
     this.resolvePushboxes();
     this.clampAll();
     this.updateWaveFlow(dt);
@@ -509,8 +634,8 @@ export class CombatSim {
 
   private decayBuffers(dt: number): void {
     this.buffered.attackMs = Math.max(0, this.buffered.attackMs - dt);
-    this.buffered.dashMs = Math.max(0, this.buffered.dashMs - dt);
     this.buffered.jumpMs = Math.max(0, this.buffered.jumpMs - dt);
+    this.buffered.defendMs = Math.max(0, this.buffered.defendMs - dt);
   }
 
   private tickGlobalTimers(dt: number): void {
@@ -523,15 +648,7 @@ export class CombatSim {
         this.comboCount = 0;
       }
     }
-    // dash recharge
-    if (this.dashCharges < this.maxDashCharges) {
-      if (this.dashRechargeMs <= 0) this.dashRechargeMs = this.dashRechargeDuration;
-      this.dashRechargeMs -= dt;
-      if (this.dashRechargeMs <= 0) {
-        this.dashCharges += 1;
-        this.dashRechargeMs = this.dashCharges < this.maxDashCharges ? this.dashRechargeDuration : 0;
-      }
-    }
+    if (this.player.rollCooldownMs > 0) this.player.rollCooldownMs = Math.max(0, this.player.rollCooldownMs - dt);
     // common entity timers
     for (const f of [this.player, ...this.enemies]) {
       if (f.flashMs > 0) f.flashMs = Math.max(0, f.flashMs - dt);
@@ -557,30 +674,109 @@ export class CombatSim {
 
   // ── player ───────────────────────────────────────────────────────────────
 
+  private commandDir(input: InputFrameLike): SpecialDir {
+    if (input.moveY < -0.5) return 'up';
+    if (input.moveY > 0.5) return 'down';
+    if (Math.abs(input.moveX) > 0.35) return input.moveX > 0 ? 'right' : 'left';
+    if (this.buffered.defendMs > 0) {
+      if (this.buffered.defendDirY < 0) return 'up';
+      if (this.buffered.defendDirY > 0) return 'down';
+      if (this.buffered.defendDirX > 0) return 'right';
+      if (this.buffered.defendDirX < 0) return 'left';
+    }
+    return 'neutral';
+  }
+
+  private emitNoMp(cost: number): void {
+    const p = this.player;
+    this.emit({ type: 'noMp', x: p.x, y: p.y, amount: cost });
+  }
+
+  private autoFace(): void {
+    const p = this.player;
+    let best: Fighter | null = null;
+    let bestDist = 290;
+    for (const e of this.enemies) {
+      if (e.dead || e.state === 'spawn' || e.state === 'down' || e.state === 'getup' || e.invulnMs > 0) continue;
+      const d = Math.hypot(e.x - p.x, (e.y - p.y) * 1.5);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    if (best) p.facing = best.x >= p.x ? 1 : -1;
+  }
+
   private updatePlayer(dt: number, input: InputFrameLike): void {
     const p = this.player;
     if (p.dead) return;
 
-    // Facing / auto-target helper
-    const autoFace = (): void => {
-      let best: Fighter | null = null;
-      let bestDist = 290;
-      for (const e of this.enemies) {
-        if (e.dead || e.state === 'spawn') continue;
-        const d = Math.hypot(e.x - p.x, (e.y - p.y) * 1.5);
-        if (d < bestDist) {
-          bestDist = d;
-          best = e;
-        }
+    // ── run detection: double-tap a direction, or hold it for 0.35s ──────────
+    const mxSign = Math.abs(input.moveX) > 0.35 ? (input.moveX > 0 ? 1 : -1) : 0;
+    const prevSign = this.prevMoveSign;
+    this.prevMoveSign = mxSign;
+    let runRequested = false;
+    if (mxSign === 0 && prevSign !== 0) {
+      this.lastTapDir = prevSign as -1 | 1;
+      this.lastReleaseAt = this.timeMs;
+      this.runHoldMs = 0;
+    }
+    if ((p.state === 'idle' || p.state === 'move') && p.z <= 0) {
+      if (mxSign !== 0) {
+        if (prevSign === 0 && this.lastTapDir === mxSign && this.timeMs - this.lastReleaseAt <= 300) runRequested = true;
+        if (prevSign === mxSign) this.runHoldMs += dt;
+        else this.runHoldMs = 0;
+        if (this.runHoldMs >= 350) runRequested = true;
+      } else {
+        this.runHoldMs = 0;
       }
-      if (best) p.facing = best.x >= p.x ? 1 : -1;
-    };
+    } else {
+      this.runHoldMs = 0;
+    }
+
+    const specialHeld = input.defend || this.buffered.defendMs > 0;
 
     switch (p.state) {
       case 'idle':
       case 'move': {
         p.armor = false;
-        // movement
+        // command priority: super (Defend + Attack) > roll (Defend + Jump) > block > throw/attack > jump > run > walk
+        if (this.buffered.attackMs > 0 && specialHeld) {
+          this.buffered.attackMs = 0;
+          this.tryStartSpecial(this.commandDir(input), input);
+          return;
+        }
+        if (this.buffered.jumpMs > 0 && input.defend) {
+          this.buffered.jumpMs = 0;
+          this.startRoll(input);
+          return;
+        }
+        if (input.defend) {
+          this.startGuard();
+          return;
+        }
+        if (this.buffered.attackMs > 0) {
+          this.buffered.attackMs = 0;
+          if (Math.abs(input.moveX) > 0.3) p.facing = input.moveX > 0 ? 1 : -1;
+          else this.autoFace();
+          if (this.heldItem === 'chroma_bomb') {
+            this.startItemThrow();
+            return;
+          }
+          this.startPlayerAttack('jab', 0, input);
+          return;
+        }
+        if (this.buffered.jumpMs > 0) {
+          this.buffered.jumpMs = 0;
+          this.startJump(input, false);
+          return;
+        }
+        if (runRequested && mxSign !== 0) {
+          this.startRun(mxSign);
+          return;
+        }
+
+        // free movement
         const speed = this.moveSpeed();
         const mx = input.moveX;
         const my = input.moveY;
@@ -594,45 +790,87 @@ export class CombatSim {
         } else {
           p.moving = false;
           p.state = 'idle';
-          autoFace();
+          this.autoFace();
         }
         p.vx = 0;
         p.vy = 0;
+        break;
+      }
 
-        // Actions: special > dash > jump > attack
-        if (input.special && p.ink >= BASE_INK_CAP) {
-          this.startBurst();
-          return;
-        }
-        if ((this.buffered.dashMs > 0 || input.dash) && this.dashCharges > 0) {
-          this.buffered.dashMs = 0;
-          this.startDash(input);
-          return;
-        }
-        if (this.buffered.jumpMs > 0 || input.jump) {
-          this.buffered.jumpMs = 0;
-          this.startJump(input);
+      case 'run': {
+        p.moving = true;
+        if (input.defend) {
+          this.startGuard();
           return;
         }
         if (this.buffered.attackMs > 0) {
           this.buffered.attackMs = 0;
-          if (Math.abs(input.moveX) > 0.3) p.facing = input.moveX > 0 ? 1 : -1;
-          else autoFace();
-          this.startPlayerAttack('jab', 0, input);
+          p.facing = this.runDir;
+          if (this.heldItem === 'chroma_bomb') {
+            this.startItemThrow();
+            return;
+          }
+          this.startPlayerAttack('streak', 0, input);
+          return;
+        }
+        if (this.buffered.jumpMs > 0) {
+          this.buffered.jumpMs = 0;
+          this.startJump(input, true);
+          return;
+        }
+        if (mxSign !== this.runDir) {
+          p.state = 'idle';
+          p.stateMs = 0;
+          p.moving = false;
+          p.vx = 0;
+          p.vy = 0;
+          break;
+        }
+        p.facing = this.runDir;
+        p.x += this.runDir * this.runSpeed() * (dt / 1000);
+        p.y += input.moveY * this.moveSpeed() * 0.34 * (dt / 1000);
+        this.runDustMs -= dt;
+        if (this.runDustMs <= 0) {
+          this.runDustMs = 120;
+          this.emit({ type: 'runDust', x: p.x - this.runDir * 10, y: p.y });
         }
         break;
       }
 
-      case 'dash': {
+      case 'guard': {
+        p.moving = false;
+        p.vx = 0;
+        p.vy = 0;
+        if (this.buffered.attackMs > 0) {
+          this.buffered.attackMs = 0;
+          this.tryStartSpecial(this.commandDir(input), input);
+          return;
+        }
+        if (this.buffered.jumpMs > 0) {
+          this.buffered.jumpMs = 0;
+          this.startRoll(input);
+          return;
+        }
+        // Releasing Defend drops the guard immediately (the 200 ms buffer only bridges tap commands).
+        if (!input.defend) {
+          p.state = 'idle';
+          p.stateMs = 0;
+        }
+        break;
+      }
+
+      case 'roll': {
         p.moving = true;
         p.attack = null;
         p.x += p.vx * (dt / 1000);
         p.y += p.vy * (dt / 1000);
+        p.vx *= Math.pow(0.16, dt / 1000);
+        p.vy *= Math.pow(0.16, dt / 1000);
         if (this.t('phantom_mark') > 0) {
           for (const e of this.enemies) {
             if (e.dead || e.state === 'spawn') continue;
             if (this.dashHitSet.has(e.id)) continue;
-            if (Math.abs(e.x - p.x) < e.radius + 24 && Math.abs(e.y - p.y) < 34) {
+            if (Math.abs(e.x - p.x) < e.radius + 26 && Math.abs(e.y - p.y) < 36) {
               this.dashHitSet.add(e.id);
               e.markedMs = 3000;
               this.emit({ type: 'mark', x: e.x, y: e.y });
@@ -640,12 +878,15 @@ export class CombatSim {
           }
         }
         p.stateMs += dt;
-        if (p.stateMs >= 180) {
+        if (p.stateMs >= ROLL_MS) {
           p.state = 'idle';
           p.stateMs = 0;
           p.vx = 0;
           p.vy = 0;
           p.moving = false;
+          p.airJumpsLeft = 1;
+          p.doubleJumped = false;
+          p.airAttackUsed = false;
         }
         break;
       }
@@ -661,12 +902,44 @@ export class CombatSim {
           p.vz = 0;
           p.vx = 0;
           p.vy = 0;
-          p.state = 'idle';
+          p.state = 'landing';
+          p.stateMs = 110;
           p.moving = false;
+          p.airJumpsLeft = 1;
+          p.doubleJumped = false;
+          p.airAttackUsed = false;
           this.emit({ type: 'land', x: p.x, y: p.y });
           return;
         }
-        if (this.buffered.attackMs > 0 && !this.airAttackUsed && p.z > 12) {
+        // Air Paint Slam: Defend + Attack while airborne
+        if (this.buffered.attackMs > 0 && specialHeld) {
+          this.buffered.attackMs = 0;
+          const cost = this.specialCost('paint_slam');
+          if (p.ink + 0.001 >= cost) {
+            this.startPaintSlamAir(input);
+            return;
+          }
+          this.emitNoMp(cost);
+          return;
+        }
+        // Double jump (one free air jump; Flow jumps higher)
+        if (this.buffered.jumpMs > 0 && p.airJumpsLeft > 0) {
+          this.buffered.jumpMs = 0;
+          p.airJumpsLeft -= 1;
+          p.doubleJumped = true;
+          p.z = Math.max(p.z, 6);
+          p.vz = this.doubleJumpVz();
+          if (Math.abs(input.moveX) > 0.3) {
+            const d = input.moveX > 0 ? 1 : -1;
+            p.facing = d;
+            p.vx = d * Math.max(Math.abs(p.vx), this.moveSpeed() * 0.9);
+          } else {
+            p.vx *= 0.75;
+          }
+          p.vy = input.moveY * this.moveSpeed() * 0.42;
+          this.emit({ type: 'doubleJump', x: p.x, y: p.y });
+        }
+        if (this.buffered.attackMs > 0 && !p.airAttackUsed && p.z > 10) {
           this.buffered.attackMs = 0;
           this.startDiveKick();
         }
@@ -715,8 +988,8 @@ export class CombatSim {
         p.vx *= Math.pow(0.01, dt / 1000);
         if (p.stateMs <= 0) {
           p.state = 'getup';
-          p.stateMs = 250;
-          p.invulnMs = Math.max(p.invulnMs, 650);
+          p.stateMs = PLAYER_GETUP_MS;
+          p.invulnMs = Math.max(p.invulnMs, PLAYER_GETUP_MS + WAKE_GRACE_MS);
           p.vx = 0;
         }
         break;
@@ -727,6 +1000,7 @@ export class CombatSim {
         if (p.stateMs <= 0) {
           p.state = 'idle';
           p.stateMs = 0;
+          p.invulnMs = Math.max(p.invulnMs, WAKE_GRACE_MS);
         }
         break;
       }
@@ -750,38 +1024,107 @@ export class CombatSim {
     void input;
   }
 
-  private startBurst(): void {
+  private startRun(dir: 1 | -1): void {
     const p = this.player;
-    p.ink = Math.max(0, p.ink - BASE_INK_CAP);
-    p.state = 'attack';
-    p.stateMs = 0;
-    p.moving = false;
-    p.vx = 0;
-    p.vy = 0;
-    p.invulnMs = Math.max(p.invulnMs, 360);
-    const def = MOVES.burst!;
-    p.attack = { id: 'burst', def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
-    this.buffered.attackMs = 0;
-    this.emit({ type: 'burstStart', x: p.x, y: p.y });
-  }
-
-  private startDash(input: InputFrameLike): void {
-    const p = this.player;
-    const dirX = Math.abs(input.moveX) > 0.25 ? (input.moveX > 0 ? 1 : -1) : p.facing;
-    p.facing = dirX as 1 | -1;
-    p.state = 'dash';
+    p.state = 'run';
     p.stateMs = 0;
     p.attack = null;
     p.moving = true;
-    p.vx = dirX * 720;
+    p.vx = 0;
     p.vy = 0;
-    p.invulnMs = Math.max(p.invulnMs, this.dashIFrames());
-    this.dashCharges -= 1;
-    if (this.dashRechargeMs <= 0 && this.dashCharges < this.maxDashCharges) {
-      this.dashRechargeMs = this.dashRechargeDuration;
+    p.facing = dir;
+    this.runDir = dir;
+    this.runHoldMs = 0;
+    this.lastTapDir = 0;
+    this.runDustMs = 30;
+    this.emit({ type: 'runStart', x: p.x, y: p.y, dir });
+  }
+
+  private startGuard(): void {
+    const p = this.player;
+    if (p.state !== 'guard') this.emit({ type: 'guardStart', x: p.x, y: p.y });
+    p.state = 'guard';
+    p.stateMs = 0;
+    p.attack = null;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    p.armor = false;
+  }
+
+  private tryStartSpecial(dir: SpecialDir, input: InputFrameLike): boolean {
+    const p = this.player;
+    let id: SpecialMoveId;
+    if (dir === 'left' || dir === 'right') id = 'chroma_wave';
+    else if (dir === 'up') id = 'rising_ink';
+    else if (dir === 'down') id = 'paint_slam';
+    else id = 'burst';
+    const cost = this.specialCost(id);
+    if (p.ink + 0.001 < cost) {
+      this.emitNoMp(cost);
+      if (input.defend) this.startGuard();
+      return false;
     }
+    p.ink = Math.max(0, p.ink - cost);
+    p.state = 'attack';
+    p.stateMs = 0;
+    p.attack = null;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    p.z = 0;
+    p.vz = 0;
+    if (id === 'chroma_wave') {
+      p.facing = dir === 'left' ? -1 : 1;
+    }
+    if (id === 'burst') {
+      p.invulnMs = Math.max(p.invulnMs, 340);
+      this.emit({ type: 'burstStart', x: p.x, y: p.y });
+    } else if (id === 'rising_ink') {
+      p.invulnMs = Math.max(p.invulnMs, 200);
+    }
+    const def = MOVES[id]!;
+    p.attack = { id, def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
+    this.lastSpecial = id;
+    this.emit({ type: 'specialStart', x: p.x, y: p.y, move: id, text: def.label, amount: cost });
+    return true;
+  }
+
+  private startRoll(input: InputFrameLike): void {
+    const p = this.player;
+    if (p.rollCooldownMs > 0) return;
+    const dirX = Math.abs(input.moveX) > 0.35 ? (input.moveX > 0 ? 1 : -1) : 0;
+    const dirY = input.moveY < -0.5 ? -1 : input.moveY > 0.5 ? 1 : 0;
+    let vx: number;
+    let vy: number;
+    if (dirX === 0 && dirY === 0) {
+      vx = -p.facing;
+      vy = 0;
+    } else {
+      const len = Math.hypot(dirX, dirY);
+      vx = dirX / len;
+      vy = dirY / len;
+    }
+    if (dirX !== 0) p.facing = dirX as 1 | -1;
+    p.state = 'roll';
+    p.stateMs = 0;
+    p.attack = null;
+    p.moving = true;
+    p.vx = vx * 560;
+    p.vy = vy * 430;
+    p.z = 0;
+    p.vz = 0;
+    p.invulnMs = Math.max(p.invulnMs, this.rollIFrames());
+    p.rollCooldownMs = this.rollCooldownMs();
+    p.airJumpsLeft = 1;
+    p.doubleJumped = false;
+    p.airAttackUsed = false;
+    this.buffered.attackMs = 0;
+    this.buffered.jumpMs = 0;
+    this.buffered.defendMs = 0;
+    this.runHoldMs = 0;
     this.dashHitSet.clear();
-    this.emit({ type: 'dash', x: p.x, y: p.y, dir: dirX });
+    this.emit({ type: 'roll', x: p.x, y: p.y, dir: dirX !== 0 ? dirX : -p.facing, text: 'Evade Roll' });
     const stacks = this.t('splat_dash');
     if (stacks > 0) {
       const radius = 85 + 15 * (stacks - 1);
@@ -794,7 +1137,35 @@ export class CombatSim {
     }
   }
 
-  private startJump(input: InputFrameLike): void {
+  private startPaintSlamAir(input: InputFrameLike): void {
+    const p = this.player;
+    const cost = this.specialCost('paint_slam');
+    p.ink = Math.max(0, p.ink - cost);
+    const def = MOVES.paint_slam!;
+    p.state = 'attack';
+    p.stateMs = 0;
+    p.attack = { id: 'paint_slam', def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
+    p.vz = Math.min(p.vz, -760);
+    p.vx = (Math.abs(p.vx) > 40 ? Math.sign(p.vx) : p.facing) * 90;
+    p.vy = input.moveY * 60;
+    this.lastSpecial = 'paint_slam';
+    this.emit({ type: 'specialStart', x: p.x, y: p.y, move: 'paint_slam', text: def.label, amount: cost });
+  }
+
+  private startItemThrow(): void {
+    const p = this.player;
+    this.heldItem = null;
+    p.state = 'attack';
+    p.stateMs = 0;
+    p.moving = false;
+    p.vx = 0;
+    p.vy = 0;
+    const def = MOVES.item_throw!;
+    p.attack = { id: 'item_throw', def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
+    this.buffered.attackMs = 0;
+  }
+
+  private startJump(input: InputFrameLike, fromRun: boolean): void {
     const p = this.player;
     const speed = this.moveSpeed();
     p.state = 'jump';
@@ -802,11 +1173,19 @@ export class CombatSim {
     p.attack = null;
     p.moving = true;
     p.z = 1;
-    p.vz = 520;
-    p.vx = input.moveX * speed * 0.88;
-    p.vy = input.moveY * speed * 0.56;
-    if (Math.abs(input.moveX) > 0.25) p.facing = input.moveX > 0 ? 1 : -1;
-    this.airAttackUsed = false;
+    p.vz = 540;
+    if (fromRun) {
+      p.facing = this.runDir;
+      p.vx = this.runDir * this.runSpeed() * 0.82;
+      p.vy = input.moveY * speed * 0.36;
+    } else {
+      p.vx = input.moveX * speed * 0.88;
+      p.vy = input.moveY * speed * 0.56;
+      if (Math.abs(input.moveX) > 0.25) p.facing = input.moveX > 0 ? 1 : -1;
+    }
+    p.airJumpsLeft = 1;
+    p.doubleJumped = false;
+    p.airAttackUsed = false;
     this.emit({ type: 'jump', x: p.x, y: p.y });
   }
 
@@ -815,7 +1194,7 @@ export class CombatSim {
     p.state = 'divekick';
     p.stateMs = 0;
     p.attack = { id: 'divekick', def: MOVES.divekick!, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false };
-    this.airAttackUsed = true;
+    p.airAttackUsed = true;
     // Soft auto-aim on nearby enemy in facing direction
     let target: Fighter | null = null;
     let best = 999;
@@ -872,6 +1251,8 @@ export class CombatSim {
       p.state = 'landing';
       p.stateMs = 150;
       p.moving = false;
+      p.airJumpsLeft = 1;
+      p.doubleJumped = false;
       this.emit({ type: 'land', x: p.x, y: p.y, heavy: true });
     } else if (a.t >= 700) {
       // safety: end dive if still airborne
@@ -879,7 +1260,19 @@ export class CombatSim {
       p.attack = null;
       p.state = 'landing';
       p.stateMs = 120;
+      p.airJumpsLeft = 1;
+      p.doubleJumped = false;
     }
+  }
+
+  private finishPlayerAttack(): void {
+    const p = this.player;
+    p.state = 'idle';
+    p.stateMs = 0;
+    p.attack = null;
+    p.moving = false;
+    p.z = 0;
+    p.vz = 0;
   }
 
   private updatePlayerAttack(dt: number): void {
@@ -895,22 +1288,93 @@ export class CombatSim {
     const activeEnd = def.startup + def.active;
     const total = def.startup + def.active + def.recovery;
 
+    // ── super: Ink Burst (radial knockback around the fighter) ───────────────
     if (a.id === 'burst') {
-      // Burst: execute once at end of startup, then recover.
       if (a.t >= activeStart && !a.effectDone) {
         a.effectDone = true;
         this.executeBurst(a);
       }
-      if (a.t >= total) {
-        p.state = 'idle';
-        p.stateMs = 0;
-        p.attack = null;
-        p.moving = false;
-      }
+      if (a.t >= total) this.finishPlayerAttack();
       return;
     }
 
-    // Melee moves
+    // ── super: Chroma Wave (piercing crescent projectile) ────────────────────
+    if (a.id === 'chroma_wave') {
+      if (a.t >= activeStart && !a.effectDone) {
+        a.effectDone = true;
+        this.executeChromaWave();
+      }
+      if (a.t >= total) this.finishPlayerAttack();
+      return;
+    }
+
+    // ── held item: Chroma Bomb throw ─────────────────────────────────────────
+    if (a.id === 'item_throw') {
+      if (a.t >= activeStart && !a.effectDone) {
+        a.effectDone = true;
+        this.spawnBomb();
+      }
+      if (a.t >= total) this.finishPlayerAttack();
+      return;
+    }
+
+    // ── super: Paint Slam (ground AoE, also a dive slam from the air) ────────
+    if (a.id === 'paint_slam') {
+      if (p.z > 0) {
+        p.z += p.vz * (dt / 1000);
+        p.vz -= 2400 * (dt / 1000);
+        p.x += p.vx * (dt / 1000);
+        p.moving = true;
+        if (p.z <= 0 || a.t >= activeStart + 220) {
+          p.z = 0;
+          p.vz = 0;
+          p.vx = 0;
+          p.vy = 0;
+          if (!a.effectDone) {
+            a.effectDone = true;
+            this.executeSlam(a);
+          }
+          p.state = 'landing';
+          p.stateMs = 140;
+          p.attack = null;
+          p.moving = false;
+          p.airJumpsLeft = 1;
+          p.doubleJumped = false;
+          p.airAttackUsed = false;
+          this.emit({ type: 'land', x: p.x, y: p.y, heavy: true });
+          return;
+        }
+        return;
+      }
+      if (a.t >= activeStart && !a.effectDone) {
+        a.effectDone = true;
+        this.executeSlam(a);
+      }
+      if (a.t >= total) this.finishPlayerAttack();
+      return;
+    }
+
+    // ── super: Rising Ink (leaping launcher) ─────────────────────────────────
+    if (a.id === 'rising_ink') {
+      if (a.t >= activeStart && !a.effectDone) {
+        a.effectDone = true;
+        a.advanced = true;
+        p.z = Math.max(p.z, 1);
+        p.vz = 430;
+        this.emit({ type: 'swing', move: a.id, x: p.x, y: p.y, dir: p.facing });
+        this.executeRising(a);
+      }
+      if (a.t >= activeStart) {
+        p.z += p.vz * (dt / 1000);
+        p.vz -= 1500 * (dt / 1000);
+        p.x += p.facing * 120 * (dt / 1000);
+        if (p.z < 0) { p.z = 0; p.vz = 0; }
+      }
+      if (a.t >= total) this.finishPlayerAttack();
+      return;
+    }
+
+    // ── normal melee moves (jab / cross / finisher / Streak) ─────────────────
     if (a.t >= activeStart && !a.advanced) {
       a.advanced = true;
       p.x += p.facing * (def.advance ?? 0);
@@ -924,40 +1388,102 @@ export class CombatSim {
 
     if (a.t >= activeStart && a.t < activeEnd) {
       for (const e of this.enemies) {
-        if (e.dead || e.state === 'spawn' || a.hit.has(e.id)) continue;
+        if (a.hit.has(e.id) || !this.hittable(e)) continue;
         if (this.hitboxHitsEnemy(p, def, e)) {
           a.hit.add(e.id);
           a.connected = true;
-          const damage = a.id === 'jab' ? this.getJabDamage() : a.id === 'cross' ? this.getCrossDamage() : this.getFinisherDamage();
+          const damage = a.id === 'jab' ? this.getJabDamage()
+            : a.id === 'cross' ? this.getCrossDamage()
+            : a.id === 'streak' ? this.getStreakDamage()
+            : this.getFinisherDamage();
           this.hitEnemy(e, damage, {
             sourceKind: a.id as DamageSource, hitstop: def.hitstop, hitstun: def.hitstun, kbX: def.kbX,
             launch: !!def.launch, dir: p.facing,
           });
-          // Finisher can hit multiple enemies with reduced falloff on extras; keep full for satisfying clears.
         }
       }
     }
 
-    // Chain to next combo step during recovery
+    // Chain to the next combo step during recovery.
     const stepIndex = MOVE_ORDER.indexOf(a.id as (typeof MOVE_ORDER)[number]);
     const canChain = stepIndex >= 0 && stepIndex < 2 && a.t >= activeEnd + 35 && a.t < activeEnd + def.recovery;
     if (canChain && this.buffered.attackMs > 0) {
       this.buffered.attackMs = 0;
       const nextMove = MOVE_ORDER[stepIndex + 1]!;
-      const vx = p.vx;
-      const vy = p.vy;
-      this.startPlayerAttack(nextMove, stepIndex + 1, { moveX: 0, moveY: 0, attack: false, jump: false, dash: false, special: false });
-      p.vx = vx;
-      p.vy = vy;
+      this.startPlayerAttack(nextMove, stepIndex + 1, { moveX: 0, moveY: 0, attack: false, jump: false, defend: false });
       return;
     }
 
-    if (a.t >= total) {
-      p.state = 'idle';
-      p.stateMs = 0;
-      p.attack = null;
-      p.moving = false;
+    if (a.t >= total) this.finishPlayerAttack();
+  }
+
+  private hittable(e: Fighter): boolean {
+    return !e.dead && e.state !== 'spawn' && e.state !== 'down' && e.state !== 'getup' && e.invulnMs <= 0;
+  }
+
+  private executeChromaWave(): void {
+    const p = this.player;
+    const x = p.x + p.facing * 34;
+    this.projectiles.push({
+      id: this.nextEffectId++, kind: 'wave', x, y: p.y, z: 0.55,
+      vx: p.facing * 720, vy: 0, radius: 34, damage: this.getChromaWaveDamage(),
+      lifeMs: 950, ageMs: 0, hit: new Set(),
+    });
+    this.emit({ type: 'wave', x, y: p.y - 52, dir: p.facing });
+  }
+
+  private executeRising(a: AttackRuntime): void {
+    const p = this.player;
+    const def = a.def;
+    let hits = 0;
+    for (const e of this.enemies) {
+      if (!this.hittable(e) || a.hit.has(e.id)) continue;
+      const dx = (e.x - p.x) * p.facing;
+      if (Math.abs(e.y - p.y) <= def.depth / 2 + e.radius * 0.5 && dx >= -24 && dx <= def.width + e.radius * 0.5) {
+        a.hit.add(e.id);
+        this.hitEnemy(e, this.getRisingDamage(), {
+          sourceKind: 'rising', hitstop: 90, hitstun: 460, kbX: 170, launch: true, launchVz: 640, dir: p.facing,
+        });
+        hits++;
+      }
     }
+    a.connected = hits > 0;
+    if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 90);
+  }
+
+  private executeSlam(a: AttackRuntime): void {
+    const p = this.player;
+    const radius = this.slamRadius();
+    const dmg = this.getSlamDamage();
+    let hits = 0;
+    this.emit({ type: 'slam', x: p.x, y: p.y, radius });
+    for (const e of this.enemies) {
+      if (!this.hittable(e) || a.hit.has(e.id)) continue;
+      if (e.z > 70) continue;
+      const dist = Math.hypot(e.x - p.x, (e.y - p.y) * 1.15);
+      if (dist <= radius + e.radius * 0.5) {
+        a.hit.add(e.id);
+        this.hitEnemy(e, dmg, {
+          sourceKind: 'slam', hitstop: 100, hitstun: 430, kbX: 330, launch: true,
+          dir: e.x >= p.x ? 1 : -1, noInk: true,
+        });
+        hits++;
+      }
+    }
+    a.connected = hits > 0;
+    if (hits > 0) this.hitstopMs = Math.max(this.hitstopMs, 110);
+  }
+
+  private spawnBomb(): void {
+    const p = this.player;
+    const tx = Math.max(ARENA_MIN_X + 24, Math.min(ARENA_MAX_X - 24, p.x + p.facing * 200));
+    const radius = 70;
+    this.blasts.push({
+      id: this.nextEffectId++, x: tx, y: p.y, radius, delayMs: 440, elapsedMs: 0,
+      damage: this.getBombDamage(), source: 'player', kind: 'bomb',
+      fromX: p.x, fromY: p.y - 58, travelMs: 440, exploded: false, launch: true,
+    });
+    this.emit({ type: 'throw', x: p.x, y: p.y, dir: p.facing });
   }
 
   private onMeleeActiveStart(a: AttackRuntime): void {
@@ -1073,7 +1599,11 @@ export class CombatSim {
       f.vz = 0;
       f.vx *= 0.25;
       f.state = 'down';
-      f.stateMs = f.side === 'player' ? 500 : 430;
+      const downMs = f.side === 'player' ? PLAYER_DOWN_MS : ENEMY_DOWN_MS;
+      const getupMs = f.side === 'player' ? PLAYER_GETUP_MS : ENEMY_GETUP_MS;
+      f.stateMs = downMs;
+      // Knockdown immunity begins on ground impact and covers down + getup + 150ms of wake-up grace.
+      f.invulnMs = Math.max(f.invulnMs, downMs + getupMs + WAKE_GRACE_MS);
       this.emit({ type: 'thud', x: f.x, y: f.y, heavy: f.side === 'player' });
     }
   }
@@ -1102,13 +1632,15 @@ export class CombatSim {
     hitstun?: number;
     kbX?: number;
     launch?: boolean;
+    launchVz?: number;
     dir?: 1 | -1;
     noFlinch?: boolean;
     noCombo?: boolean;
     noInk?: boolean;
     noStain?: boolean;
   }): number {
-    if (target.dead || target.state === 'spawn' || target.invulnMs > 0) return 0;
+    // Knockdown immunity: no damage, hitstop, status, sparks or knockback while down / getting up / in wake grace.
+    if (!this.hittable(target)) return 0;
     if (this.phase !== 'fighting') return 0;
     const src = opts.sourceKind;
     const playerSource = src !== 'thorns';
@@ -1129,13 +1661,13 @@ export class CombatSim {
     target.flashMs = Math.max(target.flashMs, 110);
     this.stats.damageDealt += finalDmg;
 
-    const direct = src === 'jab' || src === 'cross' || src === 'finisher' || src === 'divekick';
+    const direct = src === 'jab' || src === 'cross' || src === 'finisher' || src === 'divekick' || src === 'streak';
     const comboOk = !opts.noCombo && playerSource && src !== 'stain' && src !== 'zone' && src !== 'puddle';
     if (comboOk) this.addCombo();
 
+    // LF2-style mana economy: every clean melee hit returns a little MP.
     if (direct && !opts.noInk) {
-      const gain = (10 + (src === 'finisher' ? 15 : 0)) * this.inkGainMul();
-      this.addInk(gain);
+      this.addInk(3 * this.inkGainMul());
     }
     if (!opts.noStain && playerSource && src !== 'stain' && this.t('stain') > 0) {
       this.applyStain(target);
@@ -1184,7 +1716,7 @@ export class CombatSim {
     target.vy = 0;
     if (opts.launch) {
       target.z = Math.max(target.z, 1);
-      target.vz = 440;
+      target.vz = opts.launchVz ?? 440;
     } else {
       target.z = 0;
       target.vz = 0;
@@ -1205,21 +1737,49 @@ export class CombatSim {
     if (p.invulnMs > 0) return false;
     if (p.state === 'down' || p.state === 'getup') return false;
 
-    let dmg = rawDamage;
-    if (p.shield > 0) {
-      const absorbed = Math.min(p.shield, dmg);
-      p.shield -= absorbed;
-      dmg -= absorbed;
-      p.flashMs = 80;
-      this.emit({ type: 'shieldAbsorb', x: p.x, y: p.y, amount: absorbed });
-      if (p.shield <= 0) {
-        p.shield = 0;
-        p.shieldMs = 0;
-        this.emit({ type: 'shieldBreak', x: p.x, y: p.y });
+    const dirIn: 1 | -1 = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
+
+    // ── Block: holding Defend absorbs most of a hit as chip damage, no launch ──
+    if (p.state === 'guard') {
+      let chip = rawDamage * 0.2;
+      const tough = this.t('tough_hide');
+      if (tough > 0) chip *= Math.max(0.5, 1 - 0.1 * tough);
+      chip = Math.max(1, Math.round(chip));
+      p.hp -= chip;
+      p.flashMs = Math.max(p.flashMs, 90);
+      if (attacker && !attacker.dead) p.facing = attacker.x >= p.x ? 1 : -1;
+      if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, Math.min(50, opts.hitstop));
+      this.emit({ type: 'guardHit', x: p.x, y: p.y, amount: chip, dir: dirIn });
+      if (p.hp <= 0) {
+        if (this.t('second_wind') > 0 && !this.secondWindUsed) {
+          this.secondWindUsed = true;
+          p.hp = Math.max(1, Math.round(p.maxHp * 0.3));
+          p.invulnMs = 1500;
+          p.attack = null;
+          p.state = 'idle';
+          p.stateMs = 0;
+          p.vx = 0; p.vy = 0; p.z = 0; p.vz = 0;
+          this.emit({ type: 'secondWind', x: p.x, y: p.y });
+        } else {
+          this.killPlayer();
+        }
       }
-      if (dmg <= 0.001) return true;
+      return true;
     }
 
+    // ── Guard Badge: fully absorbs the next hit and grants 0.5s of invulnerability ──
+    if (p.shield > 0) {
+      p.shield = 0;
+      p.shieldMs = 0;
+      p.flashMs = Math.max(p.flashMs, 80);
+      p.invulnMs = Math.max(p.invulnMs, 500);
+      if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, 60);
+      this.emit({ type: 'shieldAbsorb', x: p.x, y: p.y, amount: Math.round(rawDamage), text: 'GUARD BADGE' });
+      this.emit({ type: 'shieldBreak', x: p.x, y: p.y });
+      return true;
+    }
+
+    let dmg = rawDamage;
     const tough = this.t('tough_hide');
     if (tough > 0) dmg *= Math.max(0.5, 1 - 0.1 * tough);
     dmg = Math.max(1, Math.round(dmg));
@@ -1314,6 +1874,7 @@ export class CombatSim {
     this.stats.kills += 1;
     if (e.elite) this.stats.elitesKilled += 1;
     this.rawChroma += e.chromaValue;
+    this.maybeDropPickup(e);
     this.emit({ type: 'ko', x: e.x, y: e.y, kind: e.kind, elite: e.elite, chroma: e.chromaValue, heavy: e.isBoss });
 
     if (e.kind === 'curator') {
@@ -1338,6 +1899,9 @@ export class CombatSim {
     this.phase = 'victory';
     this.finishTimerMs = 1100;
     this.addCombatVictory(bonusChroma);
+    // Room clear: +20 MP and collect any pickup still lying on the floor.
+    this.addInk(20);
+    this.collectAllPickups();
     this.emit({ type: 'roomClear', x: 640, y: 360 });
   }
 
@@ -1360,7 +1924,8 @@ export class CombatSim {
     const dmg = base.dmg * this.districtDmgMul(this.encounterDistrict) * dmgMul;
     const isBoss = kind === 'curator';
     const ai: FighterAI = {
-      token: false, cooldownMs: kind === 'rusher' || kind === 'neon_rusher' ? 350 : 250,
+      // Short opening grace so the player can read the room and test movement before the first swing.
+      token: false, cooldownMs: kind === 'rusher' || kind === 'neon_rusher' ? 700 : 600,
       attackId: null, orbitDir: this.rng.chance(0.5) ? 1 : -1,
       orbitPhase: this.rng.next() * Math.PI * 2,
       spawnMs: opts.spawnMs ?? 420,
@@ -1385,6 +1950,7 @@ export class CombatSim {
       hp, maxHp: hp, ink: 0, damage: dmg,
       state: 'spawn', stateMs: 0, attack: null, moving: false,
       flashMs: 0, invulnMs: 0, dead: false, deathMs: 0,
+      airJumpsLeft: 0, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: isBoss, shield: 0, shieldMs: 0, chromaValue: base.chroma,
       elite: !!base.elite, isBoss, ai,
@@ -1453,8 +2019,9 @@ export class CombatSim {
           e.vx *= Math.pow(0.01, dt / 1000);
           if (e.stateMs <= 0) {
             e.state = 'getup';
-            e.stateMs = 240;
+            e.stateMs = ENEMY_GETUP_MS;
             e.vx = 0;
+            e.invulnMs = Math.max(e.invulnMs, ENEMY_GETUP_MS + WAKE_GRACE_MS);
           }
           break;
         }
@@ -1464,6 +2031,8 @@ export class CombatSim {
             e.state = 'idle';
             e.stateMs = 0;
             e.armor = e.isBoss;
+            // Wake-up grace: stays invulnerable for 150 ms after fully standing.
+            e.invulnMs = Math.max(e.invulnMs, WAKE_GRACE_MS);
             e.ai.cooldownMs = Math.max(e.ai.cooldownMs, 220);
           }
           break;
@@ -1889,6 +2458,118 @@ export class CombatSim {
     this.tokenGrantCooldownMs = Math.max(this.tokenGrantCooldownMs, 500);
   }
 
+  // ── utility pickups ──────────────────────────────────────────────────────
+
+  private killsSinceDrop = 0;
+
+  /** Spawn a utility pickup (public so tests and QA tools can stage one deterministically). */
+  spawnPickup(kind: ItemKind, x?: number, y?: number, opts: { z?: number; vz?: number } = {}): Pickup {
+    const p = this.player;
+    const pk: Pickup = {
+      id: this.nextEffectId++,
+      kind,
+      x: Math.max(ARENA_MIN_X + 16, Math.min(ARENA_MAX_X - 16, x ?? p.x + p.facing * 60)),
+      y: Math.max(FLOOR_MIN_Y + 14, Math.min(FLOOR_MAX_Y - 12, y ?? p.y)),
+      z: opts.z ?? 16,
+      vz: opts.vz ?? 190,
+      ageMs: 0,
+      landed: false,
+    };
+    this.pickups.push(pk);
+    this.emit({ type: 'pickupDrop', kind, x: pk.x, y: pk.y });
+    return pk;
+  }
+
+  private pickDropKind(): ItemKind {
+    const p = this.player;
+    const weights: Array<[ItemKind, number]> = [
+      ['ink_soda', 28 + (p.ink < 55 ? 18 : 0)],
+      ['paint_carton', 24 + (p.hp < p.maxHp * 0.6 ? 22 : 0)],
+      ['chroma_bomb', this.heldItem === 'chroma_bomb' ? 4 : 28],
+      ['guard_badge', 18],
+    ];
+    const total = weights.reduce((a, [, w]) => a + w, 0);
+    let roll = this.rng.next() * total;
+    for (const [kind, w] of weights) {
+      roll -= w;
+      if (roll <= 0) return kind;
+    }
+    return 'ink_soda';
+  }
+
+  private maybeDropPickup(e: Fighter): void {
+    this.killsSinceDrop += 1;
+    const chance = e.isBoss ? 1 : e.elite ? 0.7 : 0.32;
+    const forced = this.killsSinceDrop >= (e.elite ? 2 : 3);
+    if (!forced && this.rng.next() > chance) return;
+    this.killsSinceDrop = 0;
+    const kind = e.isBoss ? 'paint_carton' : this.pickDropKind();
+    this.spawnPickup(kind, e.x, e.y);
+  }
+
+  private applyPickup(pk: Pickup): void {
+    const p = this.player;
+    const def = ITEM_DEFS[pk.kind];
+    let amount = 0;
+    if (pk.kind === 'ink_soda') {
+      amount = Math.min(35, MP_CAP - p.ink);
+      p.ink = Math.min(MP_CAP, p.ink + 35);
+    } else if (pk.kind === 'paint_carton') {
+      amount = Math.min(30, p.maxHp - p.hp);
+      p.hp = Math.min(p.maxHp, p.hp + 30);
+    } else if (pk.kind === 'guard_badge') {
+      p.shield = 1;
+      p.shieldMs = 0;
+      amount = 1;
+    } else {
+      this.heldItem = 'chroma_bomb';
+      amount = 1;
+    }
+    this.emit({ type: 'pickup', kind: pk.kind, x: p.x, y: p.y - 40, amount, text: def.name });
+  }
+
+  private updatePickups(dt: number): void {
+    if (this.pickups.length === 0) return;
+    const p = this.player;
+    const keep: Pickup[] = [];
+    for (const pk of this.pickups) {
+      pk.ageMs += dt;
+      if (!pk.landed) {
+        pk.vz -= 1200 * (dt / 1000);
+        pk.z += pk.vz * (dt / 1000);
+        if (pk.z <= 0) {
+          pk.z = 0;
+          pk.vz = 0;
+          pk.landed = true;
+        }
+      }
+      let taken = false;
+      if (pk.landed && !p.dead && p.z <= 20) {
+        const dist = Math.hypot(p.x - pk.x, (p.y - pk.y) * 1.3);
+        if (dist <= ITEM_DEFS[pk.kind].pickupRadius) {
+          if (pk.kind === 'chroma_bomb' && this.heldItem === 'chroma_bomb') {
+            // slot is full: leave the bomb on the floor
+          } else {
+            taken = true;
+            this.applyPickup(pk);
+          }
+        }
+      }
+      if (!taken) keep.push(pk);
+    }
+    this.pickups = keep;
+  }
+
+  /** Room clear: leftover pickups are auto-collected so nothing useful is lost to the fade-out. */
+  private collectAllPickups(): void {
+    const left = this.pickups;
+    this.pickups = [];
+    for (const pk of left) {
+      if (pk.kind === 'chroma_bomb' && this.heldItem === 'chroma_bomb') continue;
+      this.applyPickup(pk);
+    }
+  }
+
   // ── projectiles / blasts / zones / statuses ──────────────────────────────
 
   private updatePlayerProjectiles(dt: number): void {
@@ -1899,15 +2580,16 @@ export class CombatSim {
       pr.y += pr.vy * (dt / 1000);
       if (pr.ageMs >= pr.lifeMs || pr.x < -40 || pr.x > 1320 || pr.y < FLOOR_MIN_Y - 60 || pr.y > FLOOR_MAX_Y + 40) continue;
       for (const e of this.enemies) {
-        if (e.dead || e.state === 'spawn' || pr.hit.has(e.id)) continue;
+        // Piercing wave passes through downed / waking enemies without being consumed.
+        if (pr.hit.has(e.id) || !this.hittable(e)) continue;
         if (Math.hypot(e.x - pr.x, (e.y - pr.y) * 1.15) <= e.radius * 0.9 + pr.radius) {
           pr.hit.add(e.id);
-          this.hitEnemy(e, pr.damage, {
+          const dealt = this.hitEnemy(e, pr.damage, {
             sourceKind: pr.kind === 'wave' ? 'wave' : 'bolt',
-            hitstop: pr.kind === 'wave' ? 25 : 0, hitstun: pr.kind === 'wave' ? 220 : 120, kbX: pr.kind === 'wave' ? 160 : 70,
+            hitstop: pr.kind === 'wave' ? 55 : 0, hitstun: pr.kind === 'wave' ? 320 : 120, kbX: pr.kind === 'wave' ? 220 : 70,
             dir: pr.vx >= 0 ? 1 : -1, noCombo: true, noInk: true, noStain: false,
           });
-          if (pr.kind === 'wave') this.emit({ type: 'waveHit', x: e.x, y: e.y });
+          if (pr.kind === 'wave' && dealt > 0) this.emit({ type: 'waveHit', x: e.x, y: e.y });
         }
       }
       next.push(pr);
@@ -1923,17 +2605,24 @@ export class CombatSim {
       if (b.elapsedMs >= b.delayMs && !b.exploded) {
         b.exploded = true;
         if (b.source === 'player') {
-          this.emit({ type: 'puddleBurst', x: b.x, y: b.y, radius: b.radius });
+          const isBomb = b.kind === 'bomb';
+          this.emit({ type: 'puddleBurst', x: b.x, y: b.y, radius: b.radius, kind: b.kind });
           const raw = b.damage * this.outMul();
+          let bombHits = 0;
           for (const e of this.enemies) {
-            if (e.dead || e.state === 'spawn') continue;
+            if (!this.hittable(e)) continue;
             if (Math.hypot(e.x - b.x, (e.y - b.y) * 1.15) <= b.radius + e.radius * 0.5) {
-              this.hitEnemy(e, raw, {
+              this.hitEnemy(e, raw, isBomb ? {
+                sourceKind: 'bomb', hitstop: 80, hitstun: 430, kbX: 330, launch: true,
+                dir: e.x >= b.x ? 1 : -1, noInk: true,
+              } : {
                 sourceKind: 'puddle', hitstop: 35, hitstun: 240, kbX: 180, launch: false,
                 dir: e.x >= b.x ? 1 : -1, noCombo: true, noInk: true,
               });
+              if (isBomb) bombHits++;
             }
           }
+          if (bombHits > 0) this.hitstopMs = Math.max(this.hitstopMs, 90);
         } else {
           this.emit({ type: 'blast', x: b.x, y: b.y, radius: b.radius, kind: b.kind });
           if (p.z <= 40 && Math.hypot(p.x - b.x, (p.y - b.y) * 1.15) <= b.radius + p.radius * 0.35) {
@@ -2007,7 +2696,7 @@ export class CombatSim {
 
   private canPush(f: Fighter): boolean {
     if (f.dead || f.state === 'spawn' || f.state === 'down' || f.state === 'getup' || f.z > 18) return false;
-    if (f.side === 'player' && (f.state === 'dash' || f.state === 'divekick')) return false;
+    if (f.side === 'player' && (f.state === 'roll' || f.state === 'divekick')) return false;
     return true;
   }
 
@@ -2130,16 +2819,21 @@ export class CombatSim {
         hp: Math.round(this.player.hp), maxHp: this.player.maxHp, ink: Math.round(this.player.ink),
         state: this.player.state, facing: this.player.facing, invulnMs: Math.round(this.player.invulnMs),
         comboCount: this.comboCount, comboTimerMs: Math.round(this.comboTimerMs), shield: Math.round(this.player.shield),
-        dashCharges: this.dashCharges, maxDashCharges: this.maxDashCharges,
+        dashCharges: 1, maxDashCharges: 1,
         attack: this.player.attack?.id ?? null, attackT: Math.round(this.player.attack?.t ?? 0),
+        airJumpsLeft: this.player.airJumpsLeft, doubleJumped: this.player.doubleJumped,
+        rollCooldownMs: Math.round(this.player.rollCooldownMs), heldItem: this.heldItem,
+        attackPhase: this.attackPhaseOf(this.player),
       },
       enemies: this.enemies.map((e) => ({
         id: e.id, kind: e.kind as EnemyKind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z),
         hp: Math.round(e.hp), maxHp: e.maxHp, state: e.state, facing: e.facing,
         attack: e.attack?.id ?? null, attackT: Math.round(e.attack?.t ?? 0), token: e.ai.token,
         dead: e.dead, armor: e.armor, markedMs: Math.round(e.markedMs), stainStacks: e.stainStacks,
-        elite: e.elite, isBoss: e.isBoss,
+        elite: e.elite, isBoss: e.isBoss, invulnMs: Math.round(e.invulnMs),
       })),
+      heldItem: this.heldItem,
+      pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, x: Math.round(pk.x), y: Math.round(pk.y), z: Math.round(pk.z), landed: pk.landed })),
       waveIndex: this.waveIndex,
       waveCount: this.waves.length,
       aliveEnemies: this.enemies.filter((e) => !e.dead).length,
@@ -2155,6 +2849,14 @@ export class CombatSim {
       playerProjectiles: this.projectiles.length,
     };
   }
+
+  private attackPhaseOf(f: Fighter): string | null {
+    const a = f.attack;
+    if (!a) return null;
+    if (a.t < a.def.startup) return 'startup';
+    if (a.t < a.def.startup + a.def.active) return 'active';
+    return 'recover';
+  }
 }
 
 /** Minimal input shape accepted by the sim (matches InputFrame). */
@@ -2163,12 +2865,11 @@ export interface InputFrameLike {
   moveY: number;
   attack: boolean;
   jump: boolean;
-  dash: boolean;
-  special: boolean;
+  defend: boolean;
 }
 
 export function emptyFrame(): InputFrameLike {
-  return { moveX: 0, moveY: 0, attack: false, jump: false, dash: false, special: false };
+  return { moveX: 0, moveY: 0, attack: false, jump: false, defend: false };
 }
 
 export const COMBAT_MOVES = MOVES;

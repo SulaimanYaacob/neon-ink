@@ -42,22 +42,23 @@ export function defaultStore(): StorageLike {
   return fallbackStore;
 }
 
+/** LF2-style defaults: arrow keys move, J Attack, K Jump, L Defend. */
 export function defaultKeyBindings(): KeyBindings {
   return {
-    left: 'KeyA',
-    right: 'KeyD',
-    up: 'KeyW',
-    down: 'KeyS',
+    left: 'ArrowLeft',
+    right: 'ArrowRight',
+    up: 'ArrowUp',
+    down: 'ArrowDown',
     attack: 'KeyJ',
     jump: 'KeyK',
-    dash: 'KeyL',
-    special: 'KeyI',
+    defend: 'KeyL',
     pause: 'Escape',
   };
 }
 
+/** Controller: A Jump, X Attack, B Defend (same three-button grammar as LF2). */
 export function defaultPadBindings(): PadBindings {
-  return { attack: 2, jump: 0, dash: 1, special: 3, pause: 9 };
+  return { attack: 2, jump: 0, defend: 1, pause: 9 };
 }
 
 export function defaultProfiles(): InputProfile[] {
@@ -262,7 +263,7 @@ export function isButtonAssignable(button: number): boolean {
 export function keyLabel(code: string): string {
   if (!code) return '—';
   const map: Record<string, string> = {
-    ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+    ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', ArrowUp: 'UP', ArrowDown: 'DOWN',
     Space: 'Space', Enter: 'Enter', Escape: 'Esc', Backspace: 'Backspace',
     ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl',
     AltLeft: 'L-Alt', AltRight: 'R-Alt', Tab: 'Tab', CapsLock: 'Caps',

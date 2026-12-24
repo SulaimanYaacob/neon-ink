@@ -33,7 +33,7 @@ export function makeBotState(): BotState {
 export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): InputFrameLike {
   st.frames++;
   const frame = st.frames;
-  const out: InputFrameLike = { moveX: 0, moveY: 0, attack: false, jump: false, dash: false, special: false };
+  const out: InputFrameLike = { moveX: 0, moveY: 0, attack: false, jump: false, defend: false };
   const p = snap.player;
   if (snap.phase !== 'fighting' || p.hp <= 0) return out;
 
@@ -165,9 +165,10 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
           st.lastJumpFrame = frame;
           return out;
         }
-        // Panic burst as a last resort: invulnerable startup can eat the hit.
-        if (p.ink >= 100 && actionable && d.urgency <= 70) {
-          out.special = true;
+        // Panic super as a last resort: Defend + Attack (neutral) = Ink Burst with invulnerable startup.
+        if (p.ink >= 35 && actionable && d.urgency <= 70) {
+          out.defend = true;
+          out.attack = true;
           out.jump = false;
           return out;
         }
@@ -177,8 +178,9 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
           st.lastJumpFrame = frame;
           return out;
         }
-        if (p.ink >= 100 && actionable && d.urgency <= 80) {
-          out.special = true;
+        if (p.ink >= 35 && actionable && d.urgency <= 80) {
+          out.defend = true;
+          out.attack = true;
           return out;
         }
       }
@@ -192,8 +194,9 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
         st.lastJumpFrame = frame;
         return out;
       }
-      if (p.ink >= 100) {
-        out.special = true;
+      if (p.ink >= 35) {
+        out.defend = true;
+        out.attack = true;
         return out;
       }
     }
@@ -204,8 +207,8 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
   // ── 2. Non-actionable states ─────────────────────────────────────────────
   if (p.state === 'hurt' || p.state === 'launched' || p.state === 'down' || p.state === 'getup' || p.state === 'dead') return out;
   if (p.state === 'jump' || p.state === 'dash' || p.state === 'divekick' || p.state === 'landing') return out;
-  if (p.state === 'attack' && p.attack === 'burst') return out;
-  if (p.state === 'spawn') return out;
+  if (p.state === 'attack' && ['burst', 'chroma_wave', 'rising_ink', 'paint_slam', 'item_throw'].includes(p.attack ?? '')) return out;
+  if (p.state === 'roll' || p.state === 'guard' || p.state === 'spawn') return out;
 
   // ── 3. Target selection ──────────────────────────────────────────────────
   let target: CombatDebugSnapshot['enemies'][number] | null = null;
@@ -250,15 +253,13 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
   const dx = target.x - p.x;
   const dy = target.y - p.y;
 
-  // ── 4. Ink Burst when surrounded / on top of enemies ─────────────────────
+  // ── 4. Ink Burst when in range and MP allows (Defend + Attack, neutral) ───
   const actionable = p.state === 'idle' || p.state === 'move';
-  if (p.ink >= 100 && actionable) {
-    let nearby = 0;
-    for (const e of active) {
-      if (Math.hypot(e.x - p.x, (e.y - p.y) * 1.12) <= 168) nearby++;
-    }
-    if (nearby >= 1) {
-      out.special = true;
+  if (p.ink >= 35 && actionable) {
+    const linedUp = active.some((e) => e.state !== 'down' && e.state !== 'getup' && e.invulnMs <= 0 && Math.hypot(e.x - p.x, (e.y - p.y) * 1.12) <= 150);
+    if (linedUp) {
+      out.defend = true;
+      out.attack = true;
       out.moveX = 0;
       out.moveY = 0;
       return out;
@@ -304,24 +305,6 @@ export function botInputForSnapshot(snap: CombatDebugSnapshot, st: BotState): In
   const ddy = desiredY - p.y;
   out.moveX = Math.abs(ddx) > 5 ? clamp(ddx / 26, -1, 1) : 0;
   out.moveY = Math.abs(ddy) > 4 ? clamp(ddy / 16, -1, 1) : 0;
-
-  // Offensive dash to close gaps when it is safe to do so.
-  const anyoneAttacking = active.some((e) => e.attack && e.attack !== 'spitter_throw' && e.attack !== 'boss_rain');
-  const targetVulnerable = target.state !== 'spawn' && target.state !== 'phase';
-  if (
-    actionable && !anyoneAttacking && targetVulnerable &&
-    Math.abs(dy) < 26 && Math.abs(dx) > 190 &&
-    p.dashCharges >= 1 && frame - st.lastDashFrame > 80
-  ) {
-    // With a single charge, only dash when far or when it will recharge before contact.
-    if (p.maxDashCharges > 1 || Math.abs(dx) > 250) {
-      out.dash = true;
-      out.moveX = side;
-      out.moveY = 0;
-      st.lastDashFrame = frame;
-      return out;
-    }
-  }
 
   return out;
 }

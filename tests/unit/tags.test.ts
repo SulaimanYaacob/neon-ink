@@ -94,19 +94,24 @@ describe('Style & damage formulas', () => {
     expect(street.getBurstDamage()).toBe(20);
     expect(street.burstRadius()).toBe(150);
     expect((street as any).moveSpeed()).toBe(240);
-    expect(street.dashCooldownMs()).toBe(500);
+    expect(street.rollCooldownMs()).toBe(420);
+    expect(street.specialCost('burst')).toBe(35);
 
     const flow = makeSim({ style: 'flow', hp: 90, maxHp: 90 });
     expect((flow as any).moveSpeed()).toBeCloseTo(264, 5);
-    expect(flow.dashCooldownMs()).toBe(375);
+    expect(flow.rollCooldownMs()).toBe(315);
+    expect((flow as any).doubleJumpVz()).toBeGreaterThan((street as any).doubleJumpVz());
+    expect(flow.specialCost('rising_ink')).toBe(24);
     expect(flow.player.maxHp).toBe(90);
 
     const ink = makeSim({ style: 'ink' });
     expect(ink.player.ink).toBe(25);
-    expect(ink.getJabDamage()).toBeCloseTo(5.4, 5);
-    expect(ink.getFinisherDamage()).toBeCloseTo(14 * 0.9, 5);
-    expect(ink.getBurstDamage()).toBeCloseTo(22, 5);
-    expect(ink.burstRadius()).toBeCloseTo(150 * 1.15, 5);
+    // Ink keeps full melee damage and converts its bonus into stronger supers + more MP gain
+    expect(ink.getJabDamage()).toBe(6);
+    expect(ink.getFinisherDamage()).toBeCloseTo(14, 5);
+    expect(ink.getBurstDamage()).toBeCloseTo(23, 5);
+    expect(ink.burstRadius()).toBeCloseTo(150 * 1.12, 5);
+    expect((ink as any).inkGainMul()).toBeCloseTo(1.25, 5);
   });
 
   it('Heavy Line, One-Two, Big Burst, Skyline, Last Stroke and Quick Dry modify values', () => {
@@ -132,25 +137,28 @@ describe('Style & damage formulas', () => {
     expect(sim.player.ink).toBe(100);
     const zero = makeSim({ tags: { overflow: 1 }, style: 'ink', ink: 0 });
     expect(zero.player.ink).toBe(45);
-    // +10 ink per jab hit scaled by (1 + .4) * (1 + .15)
+    // +3 MP per clean melee hit, scaled by (1 + .4) * (1 + .15)
     const s2 = makeSim({ tags: { quick_dry: 2, overflow: 1 }, style: 'street' });
     ready(s2);
     const before = s2.player.ink;
     (s2 as any).hitEnemy(s2.enemies[0]!, 5, { sourceKind: 'jab', dir: 1 });
-    expect(s2.player.ink - before).toBeCloseTo(10 * 1.4 * 1.15, 5);
+    expect(s2.player.ink - before).toBeCloseTo(3 * 1.4 * 1.15, 5);
   });
 
-  it('Dash tags: Slick Steps reduces recharge, Ghost Step extends i-frames, Double Step adds a charge', () => {
+  it('Roll tags: Slick Steps reduces Evade Roll cooldown, Ghost Step extends i-frames, Double Step removes cooldown', () => {
     const base = makeSim({ tags: { slick_steps: 2, ghost_step: 2 } });
-    expect(base.dashCooldownMs()).toBe(300);
-    base.stepFixed({ ...emptyFrame(), dash: true });
-    expect(base.player.state).toBe('dash');
-    expect(base.player.invulnMs).toBeGreaterThanOrEqual(195); // 120 + 40×2 = 200ms i-frames
+    expect(base.rollCooldownMs()).toBe(252);
+    base.stepFixed({ ...emptyFrame(), defend: true, jump: true });
+    expect(base.player.state).toBe('roll');
+    expect(base.player.invulnMs).toBeGreaterThanOrEqual(329); // 250 + 40×2 = 330ms i-frames
+    expect(base.player.rollCooldownMs).toBe(252);
     expect(makeSim().player.invulnMs).toBe(0);
     const flowStack = makeSim({ style: 'flow', tags: { slick_steps: 2, double_step: 1 } });
-    expect(flowStack.maxDashCharges).toBe(2);
-    expect(flowStack.dashCharges).toBe(2);
-    expect(flowStack.dashCooldownMs()).toBe(Math.round(500 * 0.75 * 0.6));
+    expect(flowStack.rollCooldownMs()).toBe(0);
+    // A single roll can fire again immediately once the first roll finishes.
+    advance(flowStack, 420);
+    flowStack.stepFixed({ ...emptyFrame(), defend: true, jump: true });
+    expect(flowStack.player.state).toBe('roll');
   });
 });
 
@@ -226,7 +234,7 @@ describe('Special tag effects', () => {
     ready(sim);
     const e = sim.enemies[0]!;
     e.ai.cooldownMs = 99999; e.armor = false;
-    sim.stepFixed({ ...emptyFrame(), dash: true });
+    sim.stepFixed({ ...emptyFrame(), defend: true, jump: true });
     expect(sim.blasts.length).toBe(1);
     const blast = sim.blasts[0]!;
     expect(blast.damage).toBe(16);

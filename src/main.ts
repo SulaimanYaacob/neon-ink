@@ -4,7 +4,10 @@ import '@fontsource/sora/latin-800.css';
 import '@fontsource/manrope/latin-500.css';
 import '@fontsource/manrope/latin-600.css';
 import '@fontsource/manrope/latin-700.css';
+import '@fontsource/silkscreen/latin-400.css';
+import '@fontsource/silkscreen/latin-700.css';
 import './styles.css';
+import './pixel.css';
 import Phaser from 'phaser';
 import { BattleScene } from './game/GameScene';
 import { App } from './app';
@@ -43,6 +46,8 @@ async function boot(): Promise<void> {
       document.fonts.load('500 16px Manrope'),
       document.fonts.load('600 16px Manrope'),
       document.fonts.load('700 16px Manrope'),
+      document.fonts.load('400 16px Silkscreen'),
+      document.fonts.load('700 16px Silkscreen'),
     ]);
     await document.fonts.ready;
   } catch {
@@ -55,9 +60,10 @@ async function boot(): Promise<void> {
     width: 1280,
     height: 720,
     parent: 'game-root',
-    backgroundColor: '#05050c',
+    backgroundColor: '#080d18',
     banner: false,
-    render: { antialias: true, roundPixels: false, transparent: false, sdfShapes: false },
+    pixelArt: true,
+    render: { antialias: false, roundPixels: true, pixelArt: true, transparent: false, sdfShapes: false },
     scale: { mode: Phaser.Scale.NONE, width: 1280, height: 720 },
     input: { keyboard: false, mouse: false, touch: false, gamepad: false },
     audio: { noAudio: true },

@@ -284,6 +284,15 @@ export class SoundManager {
       case 'shield':
         T({ type: 'sine', f0: 380, f1: 760, dur: 0.16, gain: 0.09 });
         break;
+      case 'block':
+        T({ type: 'square', f0: 150, f1: 90, dur: 0.06, gain: 0.08 });
+        N({ dur: 0.05, gain: 0.12, filter: 'highpass', f0: 2400, f1: 3200 });
+        break;
+      case 'pickup':
+        T({ type: 'square', f0: 660, dur: 0.06, gain: 0.06 });
+        T({ type: 'square', f0: 880, dur: 0.06, gain: 0.06, delay: 0.06 });
+        T({ type: 'triangle', f0: 1320, dur: 0.16, gain: 0.08, delay: 0.12 });
+        break;
       case 'telegraph':
         T({ type: 'triangle', f0: 190, f1: 120, dur: 0.07, gain: 0.035 });
         break;

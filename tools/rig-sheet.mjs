@@ -1,4 +1,4 @@
-// Character contact sheet: all seven rigs in idle/move/attack/hurt, silhouettes and close-ups.
+// Pixel sprite contact sheet: all seven fighters across core states, silhouettes and 3× close-ups.
 // Dev-only QA tool; uses the ?test=1 `rigLineup` hook. Usage: node tools/rig-sheet.mjs [outDir]
 import { chromium } from '@playwright/test';
 import fs from 'node:fs';
@@ -36,10 +36,10 @@ async function lineup(opts) {
 }
 
 const SHEET_CSS = `
-  #ui-root > .sheet-label { position:absolute; transform:translateX(-50%); bottom:44px; font-family:'Sora','Arial',sans-serif; font-weight:600; font-size:10.5px; letter-spacing:0.12em; white-space:nowrap; }
-  #ui-root > .sheet-title { position:absolute; left:34px; top:24px; font-family:'Sora','Arial',sans-serif; font-weight:600; font-size:13px; letter-spacing:0.14em; white-space:nowrap; }
-  #ui-root > .sheet-sub { position:absolute; right:34px; top:26px; font-family:'Manrope','Arial',sans-serif; font-weight:600; font-size:10.5px; letter-spacing:0.08em; white-space:nowrap; opacity:0.65; }
-  #ui-root > .sheet-caption { position:absolute; left:34px; bottom:26px; font-family:'Manrope','Arial',sans-serif; font-weight:600; font-size:10.5px; letter-spacing:0.12em; opacity:0.65; }
+  #ui-root > .sheet-label { position:absolute; transform:translateX(-50%); bottom:44px; font-family:'Silkscreen','Courier New',monospace; font-weight:700; font-size:10px; letter-spacing:0.04em; white-space:nowrap; }
+  #ui-root > .sheet-title { position:absolute; left:34px; top:24px; font-family:'Silkscreen','Courier New',monospace; font-weight:700; font-size:13px; letter-spacing:0.04em; white-space:nowrap; }
+  #ui-root > .sheet-sub { position:absolute; right:34px; top:26px; font-family:'Silkscreen','Courier New',monospace; font-size:10px; letter-spacing:0.02em; white-space:nowrap; opacity:0.65; }
+  #ui-root > .sheet-caption { position:absolute; left:34px; bottom:26px; font-family:'Silkscreen','Courier New',monospace; font-size:10px; letter-spacing:0.04em; opacity:0.65; }
   #ui-root > .sheet-img { position:absolute; inset:0; width:1280px; height:720px; display:block; }
 `;
 
@@ -58,7 +58,7 @@ async function labelSheet(title, sub, color) {
 
 async function captureSheet(file, state) {
   await lineup({ state, backdrop: 'ink' });
-  await labelSheet(`RIG SHEET · ${state.toUpperCase()}`, 'NEON INK · GAMEPLAY SCALE 0.94×', '#97a2ba');
+  await labelSheet(`PIXEL SHEET - ${state.toUpperCase()}`, 'NEON INK - 640x360 GRID x2 - NEAREST NEIGHBOUR', '#97a2ba');
   await page.waitForTimeout(80);
   await page.screenshot({ path: path.join(out, file), timeout: 20000 });
   console.log('saved', file);
@@ -67,7 +67,11 @@ async function captureSheet(file, state) {
 await page.goto(URL, { waitUntil: 'domcontentloaded' });
 await waitReady();
 
-for (const [file, state] of [['idle.png', 'idle'], ['move.png', 'move'], ['attack.png', 'attack'], ['hurt.png', 'hurt']]) {
+for (const [file, state] of [
+  ['idle.png', 'idle'], ['move.png', 'move'], ['run.png', 'run'], ['attack.png', 'attack'],
+  ['burst.png', 'burst'], ['jump.png', 'jump'], ['guard.png', 'guard'], ['roll.png', 'roll'],
+  ['down.png', 'down'], ['hurt.png', 'hurt'],
+]) {
   await captureSheet(file, state);
 }
 
@@ -94,7 +98,7 @@ const silhouette = await page.evaluate(() => {
   return c.toDataURL('image/png');
 });
 fs.writeFileSync(path.join(out, 'idle-silhouette-raw.png'), Buffer.from(silhouette.split(',')[1], 'base64'));
-await labelSheet('SILHOUETTE TEST · IDLE', 'BLACKED OUT · NO COLOUR · NO LABELS IN IMAGE', '#0a0f1c');
+await labelSheet('SILHOUETTE TEST - IDLE', 'BLACKED OUT - NO COLOUR - NO LABELS IN IMAGE', '#0a0f1c');
 await page.evaluate((dataUrl) => {
   // labelSheet cleared the root; put the silhouette image underneath the labels.
   const root = document.getElementById('ui-root');
@@ -109,13 +113,13 @@ console.log('saved', 'idle-silhouette.png');
 
 // Close-ups for detail review.
 for (const k of KINDS) {
-  await lineup({ state: 'idle', backdrop: 'ink', only: [k.id], scale: k.id === 'curator' ? 1.95 : k.id === 'gilded' ? 2.4 : 2.7 });
+  await lineup({ state: 'idle', backdrop: 'ink', only: [k.id], scale: 3 });
   await page.evaluate(({ name, css }) => {
     const root = document.getElementById('ui-root');
     let style = document.getElementById('sheet-style');
     if (!style) { style = document.createElement('style'); style.id = 'sheet-style'; document.head.appendChild(style); }
     style.textContent = css;
-    root.innerHTML = `<div class="sheet-caption" style="color:#97a2ba">${name} · IDLE · CLOSE-UP</div>`;
+    root.innerHTML = `<div class="sheet-caption" style="color:#97a2ba">${name} - IDLE - 3x PIXEL CLOSE-UP</div>`;
   }, { name: k.name, css: SHEET_CSS });
   await page.waitForTimeout(80);
   await page.screenshot({ path: path.join(out, `closeup-${k.id}.png`), timeout: 20000 });

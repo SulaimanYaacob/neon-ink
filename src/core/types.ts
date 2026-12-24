@@ -1,11 +1,11 @@
 import type { StyleId } from '../game/data';
 
-export type Action = 'left' | 'right' | 'up' | 'down' | 'attack' | 'jump' | 'dash' | 'special' | 'pause';
-export type GamepadAction = 'attack' | 'jump' | 'dash' | 'special' | 'pause';
+export type Action = 'left' | 'right' | 'up' | 'down' | 'attack' | 'jump' | 'defend' | 'pause';
+export type GamepadAction = 'attack' | 'jump' | 'defend' | 'pause';
 export type DeviceKind = 'keyboard' | 'gamepad';
 
-export const KEYBOARD_ACTIONS: Action[] = ['left', 'right', 'up', 'down', 'attack', 'jump', 'dash', 'special', 'pause'];
-export const GAMEPAD_ACTIONS: GamepadAction[] = ['attack', 'jump', 'dash', 'special', 'pause'];
+export const KEYBOARD_ACTIONS: Action[] = ['left', 'right', 'up', 'down', 'attack', 'jump', 'defend', 'pause'];
+export const GAMEPAD_ACTIONS: GamepadAction[] = ['attack', 'jump', 'defend', 'pause'];
 
 export const ACTION_LABEL: Record<Action, string> = {
   left: 'Move Left',
@@ -14,8 +14,7 @@ export const ACTION_LABEL: Record<Action, string> = {
   down: 'Move Down',
   attack: 'Attack',
   jump: 'Jump',
-  dash: 'Dash',
-  special: 'Ink Burst',
+  defend: 'Defend',
   pause: 'Pause',
 };
 
@@ -35,16 +34,14 @@ export interface KeyBindings {
   down: string;
   attack: string;
   jump: string;
-  dash: string;
-  special: string;
+  defend: string;
   pause: string;
 }
 
 export interface PadBindings {
   attack: number;
   jump: number;
-  dash: number;
-  special: number;
+  defend: number;
   pause: number;
 }
 
@@ -81,10 +78,10 @@ export interface InputFrame {
   moveY: number;
   attack: boolean;
   jump: boolean;
-  dash: boolean;
-  special: boolean;
+  /** Held while blocking / used as the command modifier for supers and rolls. */
+  defend: boolean;
 }
 
 export function emptyInputFrame(): InputFrame {
-  return { moveX: 0, moveY: 0, attack: false, jump: false, dash: false, special: false };
+  return { moveX: 0, moveY: 0, attack: false, jump: false, defend: false };
 }

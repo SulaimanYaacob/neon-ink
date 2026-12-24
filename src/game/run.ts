@@ -136,7 +136,8 @@ export function startRun(seed: string, style: StyleId, ascension: number, meta: 
     path: [],
     hp: maxHp,
     maxHp,
-    ink: startInk,
+    // Every fighter starts with 50 MP; the Fresh Can Hideout perk adds +25.
+    ink: Math.min(100, 50 + startInk),
     chroma: 0,
     tags: {},
     unlocks: [...meta.unlocks],

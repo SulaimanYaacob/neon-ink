@@ -1,42 +1,42 @@
 {
   "name": "NEON INK",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "created": "2026-12-23",
   "updated": "2026-12-24",
-  "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and two open-source (SIL OFL) font families bundled by Vite.",
+  "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and three open-source (SIL OFL) font families bundled by Vite.",
   "assets": [
     {
-      "id": "art-character-rigs",
+      "id": "art-pixel-fighters",
       "kind": "code-generated",
-      "description": "Silhouette-tested character and enemy rig part textures, drawn with Canvas 2D at boot: Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator as flat-filled shapes with baked darker back-limb textures, one ink outline and one signature prop/accessory each, plus a soft shadow texture.",
-      "source": "src/game/rigs.ts",
+      "description": "Native-low-res pixel fighters rasterised at boot on a 72x80 logical grid (2x nearest-neighbour to screen): a tiny software pixel buffer with hard primitives and a 1 px auto outline bakes every frame for Rin (Street / Flow / Ink palettes), Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator. Discrete animation sets cover idle, walk, run, jump, double-jump flip, land, 3-hit combo, Streak, Dive Kick, Guard, Evade Roll, Ink Burst, Chroma Wave, Rising Ink, Paint Slam, enemy attacks, hurt, launch, knockdown (with pale-blue rim frames), getup and KO.",
+      "source": "src/game/pixelCore.ts, src/game/pixelChars.ts",
       "license": "Original project code"
     },
     {
-      "id": "art-backgrounds",
+      "id": "art-utility-items",
       "kind": "code-generated",
-      "description": "Six sparse 1280x720 district backdrops (drained + lit for Lantern Market, Arcade Alley, Rooftop Marquee), baked with Canvas 2D at boot: 2-3 flat building masses, one neon landmark and at most six lit accents each.",
-      "source": "src/game/backgrounds.ts",
+      "description": "Four 16x16 logical-pixel utility item icons (32x32 on screen and in the HUD) drawn with the pixel rasteriser: Ink Soda can with droplet label, Paint Carton gable carton with heart stamp, Chroma Bomb round bomb with fuse and spark, Guard Badge shield with star. Designed silhouette-first and checked in colour, silhouette, grayscale and 8x zoom via the dev item sheet.",
+      "source": "src/game/pixelItems.ts, src/game/pixelCore.ts",
       "license": "Original project code"
     },
     {
-      "id": "art-pose-animation",
+      "id": "art-pixel-backgrounds",
       "kind": "code-generated",
-      "description": "Procedural keyframe poses, body tilt and squash/stretch for every rig (idle, walk, attacks, dash, jump, dive kick, hurt, launch, getup, KO, boss moves).",
-      "source": "src/game/pose.ts",
+      "description": "Six pixel arenas (drained + lit for Lantern Market, Arcade Alley, Rooftop Marquee) on a 640x360 logical grid upscaled 2x: three sky bands, pixel skyline, two or three near masses, one landmark with 5x7 bitmap signage (LANTERN / ARCADE / INK marquee), flat floor and flat lit accents/reflections.",
+      "source": "src/game/backgrounds.ts, src/game/pixelCore.ts",
       "license": "Original project code"
     },
     {
       "id": "vfx",
       "kind": "code-generated",
-      "description": "Runtime Graphics-based effects on a strict budget: single-shape telegraphs, timed-blast markers, one-outline paint zones, thin rings, one clean slash arc, 3-6 sparks per hit, coalesced damage numbers, soft rare flashes and camera shake. No rain or ambient particles.",
+      "description": "Pixel effects: square-particle sparks, chunky dotted rings, blocky slash arcs, pixel bomb/glob/rain shapes, flat-colour warning rectangles and telegraphs, coalesced Silkscreen damage numbers and command callouts. No gradients, anti-aliased particles, rain or ambient noise.",
       "source": "src/game/GameScene.ts",
       "license": "Original project code"
     },
     {
       "id": "audio-sfx",
       "kind": "code-generated",
-      "description": "All 50+ sound effects are synthesized at runtime with the Web Audio API (oscillator + filtered noise patches).",
+      "description": "All 50+ sound effects are synthesized at runtime with the Web Audio API (oscillator + filtered noise patches), including new block and pickup cues.",
       "source": "src/core/audio.ts",
       "license": "Original project code"
     },
@@ -50,15 +50,27 @@
     {
       "id": "ui",
       "kind": "code-generated",
-      "description": "Typography-led minimal neon-noir DOM/CSS interface: title (wordmark + 3 actions + stats line), style list, 3-panel intro, single-route map, unframed HUD, hairline reward/shop/refuge rows, pause, results, Hideout list, Options, and How to Play overlay.",
-      "source": "src/app.ts, src/styles.css, index.html",
+      "description": "Pixel DOM/CSS interface layered over the canvas: bitmap Silkscreen typography, chunky 2-3 px borders, square corners, hard offset shadows, compact portrait HP/MP HUD with item slot and badge, Move List overlay using live bindings, command-reference pause sheet, arrow-key/gamepad focus navigation, reward/shop/refuge/results/Hideout/Options screens.",
+      "source": "src/app.ts, src/styles.css, src/pixel.css, src/main.ts, index.html",
       "license": "Original project code"
+    },
+    {
+      "id": "font-silkscreen",
+      "kind": "open-source-font",
+      "package": "@fontsource/silkscreen@5.3.1",
+      "family": "Silkscreen (400, 700)",
+      "license": "SIL Open Font License 1.1",
+      "files": [
+        "node_modules/@fontsource/silkscreen/LICENSE",
+        "node_modules/@fontsource/silkscreen/latin-400.css",
+        "node_modules/@fontsource/silkscreen/latin-700.css"
+      ]
     },
     {
       "id": "font-sora",
       "kind": "open-source-font",
       "package": "@fontsource/sora@5.3.1",
-      "family": "Sora (600, 700, 800)",
+      "family": "Sora (600, 700, 800) - retained in bundle, used as fallback only",
       "license": "SIL Open Font License 1.1",
       "files": [
         "node_modules/@fontsource/sora/LICENSE",
@@ -71,7 +83,7 @@
       "id": "font-manrope",
       "kind": "open-source-font",
       "package": "@fontsource/manrope@5.3.2",
-      "family": "Manrope (500, 600, 700)",
+      "family": "Manrope (500, 600, 700) - retained in bundle, used as fallback only",
       "license": "SIL Open Font License 1.1",
       "files": [
         "node_modules/@fontsource/manrope/LICENSE",
