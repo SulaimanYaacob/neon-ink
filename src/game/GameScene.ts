@@ -306,9 +306,10 @@ interface FlashFx {
 /** Global display scale for fighter rigs — makes silhouettes read better on the 1280×720 stage. */
 const VISUAL_SCALE = 1.16;
 
+// Restrained neo-noir effects palette (matches the CSS design tokens and rig accents).
 const COLORS = {
-  ink: 0x080812, midnight: 0x0b1026, magenta: 0xff2e88, cyan: 0x22e6ff, yellow: 0xffe14a,
-  paper: 0xfff4e0, green: 0x63ffb0, violet: 0x8f6bff, orange: 0xff8a3d, red: 0xff4d5e, white: 0xffffff,
+  ink: 0x080c17, midnight: 0x0b1120, magenta: 0xe89ab0, cyan: 0x9ce6ff, yellow: 0xf2d79a,
+  paper: 0xf1ece2, green: 0xa8dcc4, violet: 0xb3bfe6, orange: 0xf0b784, red: 0xe88a96, white: 0xffffff,
 };
 
 function sourceColor(src?: string): number {
@@ -381,34 +382,35 @@ export class BattleScene extends Phaser.Scene {
     ensureBackground(this, 1);
     ensureBackground(this, 2);
     ensureBackground(this, 3);
-    this.cameras.main.setBackgroundColor('#05050c');
+    this.cameras.main.setBackgroundColor('#060911');
     this.cameras.main.setZoom(1.015);
     this.bgBase = this.add.image(0, 0, bgKey(1, false)).setOrigin(0, 0).setDepth(0);
     this.bgLit = this.add.image(0, 0, bgKey(1, true)).setOrigin(0, 0).setDepth(1).setAlpha(1);
     this.groundFx = this.add.graphics().setDepth(100);
     this.airFx = this.add.graphics().setDepth(9000);
 
-    // floating text pool
-    for (let i = 0; i < 28; i++) {
+    // floating text pool — quiet Sora numerals with a slim ink outline
+    for (let i = 0; i < 20; i++) {
       const t = this.add.text(0, 0, '', {
-        fontFamily: 'Bungee, Arial Black, sans-serif',
-        fontSize: '26px',
-        color: '#fff4e0',
-        stroke: '#080812',
-        strokeThickness: 6,
+        fontFamily: '"Sora", "Helvetica Neue", Arial, sans-serif',
+        fontStyle: '600',
+        fontSize: '20px',
+        color: '#f1ece2',
+        stroke: '#080c17',
+        strokeThickness: 4,
       }).setOrigin(0.5, 0.5).setDepth(9010).setVisible(false);
       this.floaterPool.push(t);
     }
 
-    // rain drops
+    // sparse, slow rain — texture rather than noise
     this.drops = [];
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < 34; i++) {
       this.drops.push({
         x: this.dropRng.next() * (VIEW_W + 260) - 150,
         y: this.dropRng.next() * (VIEW_H + 80),
-        len: 12 + this.dropRng.next() * 20,
-        speed: 720 + this.dropRng.next() * 560,
-        alpha: 0.10 + this.dropRng.next() * 0.22,
+        len: 10 + this.dropRng.next() * 14,
+        speed: 520 + this.dropRng.next() * 380,
+        alpha: 0.05 + this.dropRng.next() * 0.09,
       });
     }
 
@@ -527,151 +529,152 @@ export class BattleScene extends Phaser.Scene {
         const zy = y - (ev.z ?? 70);
         const col = sourceColor(ev.kind);
         const heavy = !!ev.heavy;
-        this.sparkBurst(x, zy, heavy ? 13 : 7, [col, COLORS.paper, COLORS.yellow], heavy ? 430 : 290, heavy ? 2.6 : 1.8);
+        this.sparkBurst(x, zy, heavy ? 8 : 4, [col, COLORS.paper, COLORS.yellow], heavy ? 300 : 200, heavy ? 2.0 : 1.4);
         if (heavy) {
-          this.addRing(x, y - 36, 18, 118, 200, COLORS.paper, 5);
-          this.shake(ev.amount && ev.amount >= 14 ? 2.2 : 1.3, 95);
-          this.flashes.push({ color: COLORS.white, alpha: 0.16, life: 70, maxLife: 70 });
+          this.addRing(x, y - 36, 18, 104, 200, COLORS.paper, 3);
+          this.shake(ev.amount && ev.amount >= 14 ? 1.6 : 0.9, 90);
+          this.flashes.push({ color: COLORS.white, alpha: 0.06, life: 60, maxLife: 60 });
         } else {
-          this.shake(0.6, 55);
+          this.shake(0.4, 45);
         }
-        this.addFloater(String(ev.amount ?? ''), x + (Math.random() * 26 - 13), zy - 20, heavy ? '#ffe14a' : '#fff4e0', heavy ? 34 : 25);
+        this.addFloater(String(ev.amount ?? ''), x + (Math.random() * 20 - 10), zy - 18, heavy ? '#f2d79a' : '#f1ece2', heavy ? 24 : 19);
         break;
       }
       case 'playerHit': {
         const col = COLORS.red;
-        this.sparkBurst(x, y - 66, ev.heavy ? 16 : 10, [col, COLORS.paper, COLORS.magenta], 380, 2.4);
-        this.addRing(x, y - 40, 18, 96, 200, col, 4);
-        this.addFloater(`-${ev.amount ?? ''}`, x, y - 128, '#ff4d5e', 32);
-        this.shake(ev.heavy ? 3 : 2, 160);
-        this.flashes.push({ color: COLORS.red, alpha: 0.24, life: 150, maxLife: 150 });
+        this.sparkBurst(x, y - 66, ev.heavy ? 10 : 6, [col, COLORS.paper, COLORS.magenta], 260, 1.9);
+        this.addRing(x, y - 40, 18, 88, 200, col, 3);
+        this.addFloater(`-${ev.amount ?? ''}`, x, y - 128, '#e88a96', 24);
+        this.shake(ev.heavy ? 2.2 : 1.5, 140);
+        this.flashes.push({ color: COLORS.red, alpha: 0.1, life: 140, maxLife: 140 });
         break;
       }
       case 'ko': {
         const col = enemyInkColor(ev.kind);
-        this.addRing(x, y - 40, 20, ev.elite || ev.kind === 'curator' ? 170 : 104, 320, col, ev.elite ? 8 : 5);
-        this.sparkBurst(x, y - 62, ev.elite || ev.kind === 'curator' ? 24 : 12, [col, COLORS.paper, COLORS.magenta], 420, 2.6);
-        this.sparkBurst(x, y - 12, 10, [col, col, COLORS.ink], 260, 2.0, 0.67);
-        if (ev.chroma) this.addFloater(`+${ev.chroma}`, x, y - 136, '#ffe14a', 22);
-        this.shake(ev.elite || ev.kind === 'curator' ? 2.6 : 1.2, 140);
+        const big = ev.elite || ev.kind === 'curator';
+        this.addRing(x, y - 40, 20, big ? 150 : 96, 300, col, big ? 4 : 3);
+        this.sparkBurst(x, y - 62, big ? 14 : 7, [col, COLORS.paper, COLORS.magenta], 300, 2.0);
+        this.sparkBurst(x, y - 12, 5, [col, col, COLORS.ink], 190, 1.6, 0.67);
+        if (ev.chroma) this.addFloater(`+${ev.chroma}`, x, y - 136, '#f2d79a', 17);
+        this.shake(big ? 1.8 : 0.8, 120);
         break;
       }
       case 'swing': {
         const move = ev.move ?? 'jab';
         const dir = ev.dir ?? 1;
         const col = move === 'finisher' ? COLORS.yellow : move === 'cross' ? COLORS.cyan : COLORS.paper;
-        const radius = move === 'finisher' ? 86 : move === 'cross' ? 72 : 62;
-        const width = move === 'finisher' ? 12 : 8;
+        const radius = move === 'finisher' ? 84 : move === 'cross' ? 70 : 60;
+        const width = move === 'finisher' ? 8 : 5;
         this.slashes.push({
           x, y: y - 64, dir, radius, start: move === 'finisher' ? -1.25 : -0.8, end: move === 'finisher' ? 0.85 : 0.7,
-          life: 150, maxLife: 150, color: col, width,
+          life: 140, maxLife: 140, color: col, width,
         });
-        if (move === 'finisher') this.shake(0.8, 60);
+        if (move === 'finisher') this.shake(0.5, 50);
         break;
       }
       case 'shockwave': {
         const r = ev.radius ?? 130;
-        this.addRing(x, y - 30, 24, r + 16, 300, COLORS.yellow, 7);
-        this.addRing(x, y - 30, 10, r * 0.8, 230, COLORS.paper, 3);
-        this.shake(1.6, 120);
+        this.addRing(x, y - 30, 24, r + 16, 300, COLORS.yellow, 4);
+        this.addRing(x, y - 30, 10, r * 0.8, 230, COLORS.paper, 2);
+        this.shake(1.1, 100);
         break;
       }
       case 'burstStart': {
-        this.addRing(x, y - 36, 16, 72, 240, COLORS.cyan, 5);
-        this.addRing(x, y - 36, 8, 116, 260, COLORS.magenta, 3);
+        this.addRing(x, y - 36, 16, 72, 240, COLORS.cyan, 3);
+        this.addRing(x, y - 36, 8, 112, 260, COLORS.magenta, 2);
         break;
       }
       case 'burst': {
         const r = ev.radius ?? 150;
-        this.addRing(x, y - 28, 24, r + 28, 330, COLORS.magenta, 10);
-        this.addRing(x, y - 28, 16, r * 0.82, 280, COLORS.cyan, 6);
-        this.addRing(x, y - 28, 10, r * 0.55, 220, COLORS.paper, 4);
-        this.sparkBurst(x, y - 44, 30, [COLORS.magenta, COLORS.cyan, COLORS.yellow, COLORS.paper], 600, 3.0);
-        this.flashes.push({ color: COLORS.magenta, alpha: 0.2, life: 130, maxLife: 130 });
-        this.shake(2.6, 190);
+        this.addRing(x, y - 28, 24, r + 24, 320, COLORS.magenta, 5);
+        this.addRing(x, y - 28, 16, r * 0.82, 270, COLORS.cyan, 3);
+        this.addRing(x, y - 28, 10, r * 0.55, 210, COLORS.paper, 2);
+        this.sparkBurst(x, y - 44, 16, [COLORS.magenta, COLORS.cyan, COLORS.yellow, COLORS.paper], 400, 2.2);
+        this.flashes.push({ color: COLORS.magenta, alpha: 0.08, life: 120, maxLife: 120 });
+        this.shake(1.8, 160);
         break;
       }
       case 'puddleBurst':
       case 'blast': {
         const r = ev.radius ?? 80;
         const col = ev.type === 'puddleBurst' ? COLORS.cyan : ev.kind === 'glob' ? COLORS.green : COLORS.magenta;
-        this.addRing(x, y - 22, 16, r + 14, 240, col, 6);
-        this.sparkBurst(x, y - 30, 13, [col, COLORS.paper, col], 340, 2.4);
-        this.shake(1.2, 100);
+        this.addRing(x, y - 22, 16, r + 12, 230, col, 3);
+        this.sparkBurst(x, y - 30, 8, [col, COLORS.paper, col], 250, 1.8);
+        this.shake(0.8, 80);
         break;
       }
       case 'mark': {
-        this.addFloater('MARK', x, y - 112, '#ff2e88', 20);
-        this.sparkBurst(x, y - 56, 5, [COLORS.magenta, COLORS.paper], 150, 1.6);
+        this.addFloater('MARK', x, y - 112, '#e89ab0', 15);
+        this.sparkBurst(x, y - 56, 3, [COLORS.magenta, COLORS.paper], 120, 1.2);
         break;
       }
       case 'markBurst': {
-        this.addRing(x, y - 50, 12, 74, 190, COLORS.magenta, 4);
-        this.addFloater('CRIT', x, y - 148, '#ff2e88', 26);
+        this.addRing(x, y - 50, 12, 68, 180, COLORS.magenta, 2);
+        this.addFloater('CRIT', x, y - 148, '#e89ab0', 19);
         break;
       }
       case 'heal': {
-        this.addFloater(`+${ev.amount ?? 5}`, x, y - 130, '#63ffb0', 28);
-        this.sparkBurst(x, y - 70, 8, [COLORS.green, COLORS.paper], 140, 1.8, -0.3);
+        this.addFloater(`+${ev.amount ?? 5}`, x, y - 130, '#a8dcc4', 20);
+        this.sparkBurst(x, y - 70, 5, [COLORS.green, COLORS.paper], 110, 1.4, -0.3);
         break;
       }
       case 'shieldAbsorb': {
-        this.addFloater('GUARD', x, y - 128, '#22e6ff', 24);
+        this.addFloater('GUARD', x, y - 128, '#9ce6ff', 17);
         break;
       }
       case 'shieldBreak': {
-        this.addRing(x, y - 52, 20, 76, 180, COLORS.cyan, 4);
+        this.addRing(x, y - 52, 20, 72, 180, COLORS.cyan, 3);
         break;
       }
       case 'secondWind': {
-        this.addRing(x, y - 30, 20, 170, 420, COLORS.yellow, 9);
-        this.addRing(x, y - 30, 10, 110, 320, COLORS.paper, 5);
-        this.addFloater('SECOND WIND', x, y - 146, '#ffe14a', 34);
-        this.flashes.push({ color: COLORS.yellow, alpha: 0.26, life: 200, maxLife: 200 });
-        this.shake(2.4, 200);
+        this.addRing(x, y - 30, 20, 160, 400, COLORS.yellow, 4);
+        this.addRing(x, y - 30, 10, 104, 300, COLORS.paper, 2);
+        this.addFloater('SECOND WIND', x, y - 146, '#f2d79a', 24);
+        this.flashes.push({ color: COLORS.yellow, alpha: 0.1, life: 180, maxLife: 180 });
+        this.shake(1.6, 160);
         break;
       }
       case 'stainTick': {
-        this.addFloater(String(ev.amount ?? 2), x - 14 + Math.random() * 28, y - 92, '#9bff8a', 20);
+        this.addFloater(String(ev.amount ?? 2), x - 12 + Math.random() * 24, y - 92, '#a8dcc4', 15);
         break;
       }
       case 'bossSlam': {
         const r = ev.radius ?? 165;
-        this.addRing(x, y - 26, 30, r + 30, 380, COLORS.magenta, 10);
-        this.addRing(x, y - 26, 16, r, 320, COLORS.yellow, 5);
-        this.sparkBurst(x, y - 18, 22, [COLORS.magenta, COLORS.yellow, COLORS.paper], 520, 3.0, 0.8);
-        this.shake(3.2, 240);
-        this.flashes.push({ color: COLORS.magenta, alpha: 0.2, life: 130, maxLife: 130 });
+        this.addRing(x, y - 26, 30, r + 26, 360, COLORS.magenta, 5);
+        this.addRing(x, y - 26, 16, r, 300, COLORS.yellow, 3);
+        this.sparkBurst(x, y - 18, 13, [COLORS.magenta, COLORS.yellow, COLORS.paper], 380, 2.2, 0.8);
+        this.shake(2.2, 190);
+        this.flashes.push({ color: COLORS.magenta, alpha: 0.08, life: 120, maxLife: 120 });
         break;
       }
       case 'bossPhase': {
-        this.addRing(x, y - 40, 30, 240, 520, COLORS.magenta, 12);
-        this.addRing(x, y - 40, 20, 160, 420, COLORS.yellow, 6);
-        this.addFloater('PHASE 2', x, y - 270, '#ff2e88', 46);
-        this.flashes.push({ color: COLORS.magenta, alpha: 0.32, life: 260, maxLife: 260 });
-        this.shake(3.6, 300);
+        this.addRing(x, y - 40, 30, 220, 480, COLORS.magenta, 5);
+        this.addRing(x, y - 40, 20, 150, 400, COLORS.yellow, 3);
+        this.addFloater('PHASE 2', x, y - 270, '#e89ab0', 32);
+        this.flashes.push({ color: COLORS.magenta, alpha: 0.12, life: 240, maxLife: 240 });
+        this.shake(2.4, 240);
         break;
       }
       case 'bossDown':
       case 'roomClear': {
-        this.flashes.push({ color: COLORS.paper, alpha: 0.32, life: 260, maxLife: 260 });
-        this.addRing(x, y - 40, 30, 300, 520, COLORS.yellow, 10);
-        this.shake(2.8, 260);
+        this.flashes.push({ color: COLORS.paper, alpha: 0.1, life: 260, maxLife: 260 });
+        this.addRing(x, y - 40, 30, 280, 500, COLORS.yellow, 4);
+        this.shake(1.8, 220);
         break;
       }
       case 'bossWallHit': {
-        this.shake(2.6, 180);
-        this.sparkBurst(x, y - 60, 14, [COLORS.yellow, COLORS.paper, COLORS.magenta], 360, 2.6);
+        this.shake(1.8, 140);
+        this.sparkBurst(x, y - 60, 8, [COLORS.yellow, COLORS.paper, COLORS.magenta], 260, 2.0);
         break;
       }
       case 'bossRain': {
-        this.addFloater('PAINT RAIN', 840, 150, '#ff2e88', 34);
-        this.shake(1.2, 140);
+        this.addFloater('PAINT RAIN', 840, 150, '#e89ab0', 24);
+        this.shake(0.8, 120);
         break;
       }
       case 'playerDown': {
-        this.flashes.push({ color: COLORS.red, alpha: 0.34, life: 380, maxLife: 380 });
-        this.shake(3.4, 320);
+        this.flashes.push({ color: COLORS.red, alpha: 0.14, life: 360, maxLife: 360 });
+        this.shake(2.4, 260);
         break;
       }
       case 'thud': {
@@ -702,12 +705,12 @@ export class BattleScene extends Phaser.Scene {
         gravity: 900 * gravity,
         life: 220 + Math.random() * 200,
         maxLife: 420,
-        size: (2 + Math.random() * 2.6) * size,
+        size: (1.8 + Math.random() * 2.2) * size,
         color: colors[Math.floor(Math.random() * colors.length)]!,
-        kind: Math.random() < 0.4 ? 'streak' : 'dot',
+        kind: Math.random() < 0.32 ? 'streak' : 'dot',
       });
     }
-    if (this.sparks.length > 260) this.sparks.splice(0, this.sparks.length - 260);
+    if (this.sparks.length > 150) this.sparks.splice(0, this.sparks.length - 150);
   }
 
   private addRing(x: number, y: number, radius: number, maxRadius: number, lifeMs: number, color: number, width: number): void {
@@ -785,11 +788,11 @@ export class BattleScene extends Phaser.Scene {
       armor: false, elite: false, isBoss: false,
     };
     this.showcaseActor.update(fake, 16.7, this.clockMs);
-    // soft cyan ground ring under the hero
-    this.groundFx.fillStyle(COLORS.cyan, 0.08);
-    this.groundFx.fillEllipse(fake.x, fake.y + 4, 150, 30);
-    this.groundFx.lineStyle(2, COLORS.cyan, 0.28);
-    this.groundFx.strokeEllipse(fake.x, fake.y + 4, 150, 30);
+    // soft, quiet ground ring under the hero
+    this.groundFx.fillStyle(COLORS.cyan, 0.045);
+    this.groundFx.fillEllipse(fake.x, fake.y + 4, 140, 26);
+    this.groundFx.lineStyle(1.5, COLORS.cyan, 0.2);
+    this.groundFx.strokeEllipse(fake.x, fake.y + 4, 140, 26);
   }
 
   // ── ground layer ─────────────────────────────────────────────────────────
@@ -798,13 +801,13 @@ export class BattleScene extends Phaser.Scene {
     const g = this.groundFx;
     const pulse = 0.5 + 0.5 * Math.sin(this.clockMs * 0.012);
 
-    // player ground ring for readability
+    // player ground ring for readability — one slim line
     const p = sim.player;
     if (!p.dead && p.z < 20) {
-      g.lineStyle(2, COLORS.cyan, 0.34);
-      g.strokeEllipse(p.x, p.y + 3, 70, 17);
-      g.lineStyle(1, COLORS.cyan, 0.16);
-      g.strokeEllipse(p.x, p.y + 3, 84, 22);
+      g.lineStyle(1.5, COLORS.cyan, 0.26);
+      g.strokeEllipse(p.x, p.y + 3, 68, 16);
+      g.lineStyle(1, COLORS.cyan, 0.09);
+      g.strokeEllipse(p.x, p.y + 3, 82, 21);
     }
 
     // lingering paint zones
@@ -819,8 +822,8 @@ export class BattleScene extends Phaser.Scene {
       if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
         this.drawTelegraph(g, e, e.attack.id, e.attack.def.startup, e.attack.t, pulse);
       } else if (e.state === 'phase') {
-        g.lineStyle(4, COLORS.magenta, 0.35 + 0.3 * pulse);
-        g.strokeEllipse(e.x, e.y + 4, 190 + pulse * 24, 52 + pulse * 6);
+        g.lineStyle(2, COLORS.magenta, 0.22 + 0.16 * pulse);
+        g.strokeEllipse(e.x, e.y + 4, 182 + pulse * 16, 50 + pulse * 4);
       }
     }
   }
@@ -829,16 +832,16 @@ export class BattleScene extends Phaser.Scene {
     const rx = z.radius;
     const ry = z.radius * 0.43;
     const a = Math.min(1, z.msLeft / 350);
-    g.fillStyle(COLORS.magenta, 0.13 * a + 0.03);
+    g.fillStyle(COLORS.magenta, 0.07 * a + 0.02);
     g.fillEllipse(z.x, z.y, rx * 2, ry * 2);
-    g.lineStyle(4, COLORS.cyan, 0.6 * a);
+    g.lineStyle(2, COLORS.cyan, 0.42 * a);
     g.strokeEllipse(z.x, z.y, rx * 2, ry * 2);
-    // paint blotches
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + this.clockMs * 0.001;
-      const rr = 0.3 + 0.22 * ((i * 37) % 10) / 10;
-      g.fillStyle(i % 2 === 0 ? COLORS.magenta : COLORS.cyan, (0.24 + 0.1 * pulse) * a);
-      g.fillEllipse(z.x + Math.cos(ang) * rx * rr, z.y + Math.sin(ang) * ry * rr, rx * 0.34, ry * 0.34);
+    // two quiet paint pools instead of a field of blotches
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2 + this.clockMs * 0.0006;
+      const rr = 0.28 + 0.12 * ((i * 37) % 10) / 10;
+      g.fillStyle(i % 2 === 0 ? COLORS.magenta : COLORS.cyan, (0.12 + 0.05 * pulse) * a);
+      g.fillEllipse(z.x + Math.cos(ang) * rx * rr, z.y + Math.sin(ang) * ry * rr, rx * 0.3, ry * 0.3);
     }
   }
 
@@ -848,21 +851,21 @@ export class BattleScene extends Phaser.Scene {
     const progress = Math.min(1, b.elapsedMs / b.delayMs);
     const rx = b.radius;
     const ry = b.radius * 0.43;
-    g.fillStyle(col, isPlayer ? 0.08 + 0.06 * pulse : 0.09 + 0.10 * progress);
+    g.fillStyle(col, isPlayer ? 0.05 + 0.04 * pulse : 0.06 + 0.08 * progress);
     g.fillEllipse(b.x, b.y, rx * 2, ry * 2);
-    g.lineStyle(3, col, isPlayer ? 0.55 : 0.55 + 0.35 * pulse);
+    g.lineStyle(2, col, isPlayer ? 0.42 : 0.42 + 0.3 * progress);
     g.strokeEllipse(b.x, b.y, rx * 2, ry * 2);
     if (!isPlayer) {
       // shrinking inner ring: fills as the blast approaches
       const inner = 1 - progress * 0.94;
-      g.lineStyle(2, COLORS.paper, 0.35 + 0.35 * progress);
+      g.lineStyle(1.5, COLORS.paper, 0.28 + 0.3 * progress);
       g.strokeEllipse(b.x, b.y, rx * 2 * inner, ry * 2 * inner);
       // crosshair ticks
-      g.lineStyle(2, col, 0.8);
-      g.lineBetween(b.x - 8, b.y, b.x + 8, b.y);
+      g.lineStyle(1.5, col, 0.7);
+      g.lineBetween(b.x - 7, b.y, b.x + 7, b.y);
       g.lineBetween(b.x, b.y - 4, b.x, b.y + 4);
     } else {
-      g.fillStyle(col, 0.16 + 0.1 * pulse);
+      g.fillStyle(col, 0.1 + 0.06 * pulse);
       g.fillEllipse(b.x, b.y, rx * 2 * (0.35 + 0.5 * progress), ry * 2 * (0.35 + 0.5 * progress));
     }
   }
@@ -871,29 +874,30 @@ export class BattleScene extends Phaser.Scene {
     const k = Math.min(1, t / startup);
     const def = COMBAT_MOVES[moveId];
     if (!def) return;
-    const alpha = 0.1 + 0.16 * k + 0.05 * pulse;
+    // Restrained fill, but a firm outline: readability is never sacrificed for calm.
+    const alpha = 0.08 + 0.13 * k + 0.03 * pulse;
     const dir = e.facing;
     const drawRectWarn = (cx: number, cy: number, w: number, h: number, col: number): void => {
       g.fillStyle(col, alpha);
       g.fillRect(cx - w / 2, cy - h / 2, w, h);
-      g.lineStyle(3, col, 0.4 + 0.35 * k);
+      g.lineStyle(2.5, col, 0.52 + 0.32 * k);
       g.strokeRect(cx - w / 2, cy - h / 2, w, h);
       // progress fill
-      g.fillStyle(col, 0.12 + 0.14 * k);
+      g.fillStyle(col, 0.09 + 0.12 * k);
       g.fillRect(cx - w / 2, cy - h / 2, w * k, h);
     };
     const drawEllipseWarn = (cx: number, cy: number, rx: number, ry: number, col: number): void => {
       g.fillStyle(col, alpha);
       g.fillEllipse(cx, cy, rx * 2, ry * 2);
-      g.lineStyle(3, col, 0.4 + 0.35 * k);
+      g.lineStyle(2.5, col, 0.52 + 0.32 * k);
       g.strokeEllipse(cx, cy, rx * 2, ry * 2);
-      g.fillStyle(col, 0.12 + 0.12 * k);
+      g.fillStyle(col, 0.09 + 0.11 * k);
       g.fillEllipse(cx, cy, rx * 2 * k, ry * 2 * k);
       // direction arrow
-      g.fillStyle(col, 0.75);
+      g.fillStyle(col, 0.82);
       const ax = cx + dir * rx * 0.55;
       const ay = cy;
-      g.fillTriangle(ax + dir * 14, ay, ax - dir * 6, ay - 8, ax - dir * 6, ay + 8);
+      g.fillTriangle(ax + dir * 12, ay, ax - dir * 5, ay - 7, ax - dir * 5, ay + 7);
     };
 
     switch (moveId) {
@@ -949,27 +953,20 @@ export class BattleScene extends Phaser.Scene {
       const meta = RIG_META[e.kind];
       const height = (meta.legUpper + meta.legLower + meta.torsoH + meta.headSize * 0.72) * e.scale * VISUAL_SCALE;
       const topY = e.y - e.z - height - 18;
-      const w = (e.isBoss ? 92 : e.elite ? 58 : 42) * 1;
+      const w = e.isBoss ? 84 : e.elite ? 46 : 36;
 
-      // health bar (skip boss: HUD has the big one)
+      // slim health bar (skip boss: HUD has the big one)
       if (!e.isBoss && (e.hp < e.maxHp || e.elite)) {
         const x = e.x - w / 2;
-        g.fillStyle(COLORS.ink, 0.82);
-        g.fillRect(x - 2, topY - 2, w + 4, 9);
-        g.fillStyle(COLORS.magenta, 1);
-        if (e.elite) g.fillStyle(COLORS.yellow, 1);
-        g.fillRect(x, topY, Math.max(0, w * (e.hp / e.maxHp)), 5);
-        g.fillStyle(COLORS.paper, 0.35);
-        g.fillRect(x, topY, Math.max(0, w * (e.hp / e.maxHp)), 1.5);
-        if (e.elite) {
-          g.lineStyle(1.5, COLORS.paper, 0.5);
-          g.strokeRect(x - 1, topY - 1, w + 2, 7);
-        }
+        g.fillStyle(COLORS.ink, 0.62);
+        g.fillRect(x - 1, topY - 1, w + 2, 6);
+        g.fillStyle(e.elite ? COLORS.yellow : COLORS.magenta, 0.95);
+        g.fillRect(x, topY, Math.max(0, w * (e.hp / e.maxHp)), 4);
       }
       // marked icon
       if (e.markedMs > 0) {
-        const my = topY - 18 - Math.sin(this.clockMs * 0.008) * 3;
-        const s = 11;
+        const my = topY - 16 - Math.sin(this.clockMs * 0.008) * 2;
+        const s = 9;
         g.fillStyle(COLORS.magenta, 0.95);
         g.fillTriangle(e.x, my - s, e.x + s * 0.8, my, e.x, my + s);
         g.fillTriangle(e.x, my - s, e.x - s * 0.8, my, e.x, my + s);
@@ -977,12 +974,12 @@ export class BattleScene extends Phaser.Scene {
         g.fillTriangle(e.x, my - s * 0.42, e.x + s * 0.34, my, e.x - s * 0.34, my);
         g.fillTriangle(e.x, my + s * 0.42, e.x + s * 0.34, my, e.x - s * 0.34, my);
       }
-      // stain bubbles
+      // stain dots — a compact arc of small pips
       if (e.stainStacks > 0) {
-        for (let i = 0; i < Math.min(e.stainStacks, 7); i++) {
-          const ang = (i / 7) * Math.PI * 2 + this.clockMs * 0.002;
-          g.fillStyle(i % 2 === 0 ? COLORS.green : COLORS.violet, 0.8);
-          g.fillCircle(e.x + Math.cos(ang) * 24, topY + 16 + Math.sin(ang) * 8, 3.2);
+        for (let i = 0; i < Math.min(e.stainStacks, 6); i++) {
+          const ang = (i / 6) * Math.PI * 2 + this.clockMs * 0.0014;
+          g.fillStyle(i % 2 === 0 ? COLORS.green : COLORS.violet, 0.65);
+          g.fillCircle(e.x + Math.cos(ang) * 19, topY + 13 + Math.sin(ang) * 6, 2.3);
         }
       }
     }
@@ -996,22 +993,22 @@ export class BattleScene extends Phaser.Scene {
         const dir = pr.vx >= 0 ? 1 : -1;
         const col = COLORS.cyan;
         // fading trail
-        g.fillStyle(col, 0.25);
-        g.fillTriangle(pr.x - dir * 26, sy - 17, pr.x - dir * 68, sy, pr.x - dir * 26, sy + 17);
-        g.fillStyle(col, 0.95);
-        g.fillTriangle(pr.x + dir * 24, sy, pr.x - dir * 14, sy - 23, pr.x - dir * 6, sy);
-        g.fillTriangle(pr.x + dir * 24, sy, pr.x - dir * 14, sy + 23, pr.x - dir * 6, sy);
-        g.fillStyle(COLORS.paper, 0.95);
-        g.fillTriangle(pr.x + dir * 14, sy, pr.x - dir * 6, sy - 11, pr.x - dir * 2, sy);
-        g.fillTriangle(pr.x + dir * 14, sy, pr.x - dir * 6, sy + 11, pr.x - dir * 2, sy);
+        g.fillStyle(col, 0.16);
+        g.fillTriangle(pr.x - dir * 24, sy - 15, pr.x - dir * 60, sy, pr.x - dir * 24, sy + 15);
+        g.fillStyle(col, 0.86);
+        g.fillTriangle(pr.x + dir * 22, sy, pr.x - dir * 12, sy - 20, pr.x - dir * 6, sy);
+        g.fillTriangle(pr.x + dir * 22, sy, pr.x - dir * 12, sy + 20, pr.x - dir * 6, sy);
+        g.fillStyle(COLORS.paper, 0.82);
+        g.fillTriangle(pr.x + dir * 12, sy, pr.x - dir * 5, sy - 9, pr.x - dir * 1, sy);
+        g.fillTriangle(pr.x + dir * 12, sy, pr.x - dir * 5, sy + 9, pr.x - dir * 1, sy);
       } else {
         const col = COLORS.green;
-        g.lineStyle(4, col, 0.35);
-        g.lineBetween(pr.x, sy, pr.x - pr.vx * 0.045, sy - pr.vy * 0.03);
-        g.fillStyle(col, 0.95);
-        g.fillCircle(pr.x, sy, 9);
-        g.fillStyle(COLORS.paper, 0.95);
-        g.fillCircle(pr.x - 2, sy - 2, 4);
+        g.lineStyle(2.5, col, 0.24);
+        g.lineBetween(pr.x, sy, pr.x - pr.vx * 0.04, sy - pr.vy * 0.026);
+        g.fillStyle(col, 0.92);
+        g.fillCircle(pr.x, sy, 8);
+        g.fillStyle(COLORS.paper, 0.82);
+        g.fillCircle(pr.x - 2, sy - 2, 3);
       }
     }
   }
@@ -1024,24 +1021,24 @@ export class BattleScene extends Phaser.Scene {
         const p = 1 - remaining / b.travelMs;
         const sx = b.fromX + (b.x - b.fromX) * p;
         const sy = (b.fromY - 30) + ((b.y - 44) - (b.fromY - 30)) * p - Math.sin(Math.PI * p) * 96;
-        g.fillStyle(COLORS.green, 0.3);
-        g.fillCircle(sx - 6, sy + 4, 13);
-        g.fillStyle(COLORS.green, 1);
-        g.fillCircle(sx, sy, 12);
-        g.lineStyle(2.5, COLORS.ink, 0.8);
-        g.strokeCircle(sx, sy, 12);
-        g.fillStyle(COLORS.paper, 0.8);
-        g.fillCircle(sx - 4, sy - 4, 3.6);
+        g.fillStyle(COLORS.green, 0.16);
+        g.fillCircle(sx - 5, sy + 3, 11);
+        g.fillStyle(COLORS.green, 0.96);
+        g.fillCircle(sx, sy, 10);
+        g.lineStyle(2, COLORS.ink, 0.7);
+        g.strokeCircle(sx, sy, 10);
+        g.fillStyle(COLORS.paper, 0.7);
+        g.fillCircle(sx - 3, sy - 3, 2.8);
       } else if (b.kind === 'rain' && remaining <= 420) {
         const p = 1 - remaining / 420;
         const sy = -30 + (b.y - 14 + 30) * p;
         const sx = b.x;
-        g.fillStyle(COLORS.magenta, 0.35);
-        g.fillTriangle(sx, sy - 26, sx - 12, sy + 6, sx + 12, sy + 6);
-        g.fillStyle(COLORS.magenta, 1);
-        g.fillCircle(sx, sy, 10);
-        g.fillStyle(COLORS.yellow, 0.85);
-        g.fillCircle(sx - 3, sy - 3, 3.4);
+        g.fillStyle(COLORS.magenta, 0.22);
+        g.fillTriangle(sx, sy - 22, sx - 10, sy + 6, sx + 10, sy + 6);
+        g.fillStyle(COLORS.magenta, 0.92);
+        g.fillCircle(sx, sy, 8.5);
+        g.fillStyle(COLORS.yellow, 0.75);
+        g.fillCircle(sx - 2.5, sy - 2.5, 2.6);
       }
     }
   }
@@ -1096,7 +1093,7 @@ export class BattleScene extends Phaser.Scene {
     // slashes
     for (const s of this.slashes) {
       const k = 1 - s.life / s.maxLife;
-      const alpha = (1 - k) * 0.9;
+      const alpha = (1 - k) * 0.58;
       const r = s.radius * (0.85 + 0.2 * k);
       const start = s.dir > 0 ? -s.end : Math.PI + s.start;
       const end = s.dir > 0 ? -s.start : Math.PI + s.end;
@@ -1104,7 +1101,7 @@ export class BattleScene extends Phaser.Scene {
       g.beginPath();
       g.arc(s.x, s.y, r, start, end, false);
       g.strokePath();
-      g.lineStyle(Math.max(2, s.width * 0.35), COLORS.paper, alpha * 0.9);
+      g.lineStyle(Math.max(1.2, s.width * 0.3), COLORS.paper, alpha * 0.55);
       g.beginPath();
       g.arc(s.x, s.y, r, start, end, false);
       g.strokePath();
@@ -1114,11 +1111,11 @@ export class BattleScene extends Phaser.Scene {
       const k = 1 - r.life / r.maxLife;
       const ease = 1 - Math.pow(1 - k, 2.4);
       const rad = r.radius + (r.maxRadius - r.radius) * ease;
-      const alpha = (1 - k) * 0.9;
+      const alpha = (1 - k) * 0.55;
       g.lineStyle(Math.max(1, r.width * (1 - k * 0.7)), r.color, alpha);
       g.strokeCircle(r.x, r.y, rad);
-      if (r.width > 5) {
-        g.lineStyle(Math.max(1, r.width * 0.3), COLORS.paper, alpha * 0.7);
+      if (r.width > 3.5) {
+        g.lineStyle(Math.max(1, r.width * 0.28), COLORS.paper, alpha * 0.4);
         g.strokeCircle(r.x, r.y, rad);
       }
     }
@@ -1145,8 +1142,9 @@ export class BattleScene extends Phaser.Scene {
 
   private drawRain(dt: number): void {
     const g = this.airFx;
-    const count = this.district === 3 ? this.drops.length : this.district === 2 ? 70 : 52;
-    const speedScale = this.district === 1 ? 0.75 : 1;
+    const count = this.district === 3 ? this.drops.length : this.district === 2 ? 26 : 18;
+    const speedScale = this.district === 1 ? 0.72 : 1;
+    const visibility = this.district === 1 ? 0.6 : 1;
     for (let i = 0; i < count; i++) {
       const d = this.drops[i]!;
       d.y += d.speed * speedScale * (dt / 1000);
@@ -1156,7 +1154,7 @@ export class BattleScene extends Phaser.Scene {
         d.x = this.dropRng.next() * (VIEW_W + 260) - 60;
       }
       if (d.x < -60) d.x += VIEW_W + 200;
-      g.lineStyle(2, 0xbfe6ff, d.alpha * (this.district === 1 ? 0.7 : 1));
+      g.lineStyle(1.2, 0xbfd9ec, d.alpha * visibility);
       g.lineBetween(d.x, d.y, d.x - d.len * 0.2, d.y + d.len);
     }
   }
@@ -1186,11 +1184,11 @@ export class BattleScene extends Phaser.Scene {
         free.setText(f.text);
         free.setColor(f.color);
         free.setFontSize(f.size);
-        free.setStroke('#080812', 6);
+        free.setStroke('#080c17', 4);
         free.setVisible(true);
       }
       const k = f.life / f.maxLife;
-      const pop = f.life > f.maxLife - 110 ? 1.35 - 0.35 * ((f.maxLife - f.life) / 110) : 1;
+      const pop = f.life > f.maxLife - 100 ? 1.16 - 0.16 * ((f.maxLife - f.life) / 100) : 1;
       f.obj.setPosition(f.x, f.y);
       f.obj.setAlpha(Math.min(1, k * 2.4));
       f.obj.setScale(pop);

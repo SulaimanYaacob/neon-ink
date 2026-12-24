@@ -61,10 +61,10 @@
 
 ### Presentation & audio
 
-- **Art:** 100% code-drawn. 7 rigs, 3×2 backdrops (drained + lit), UI/HUD, effects. Palette: ink `#080812`, midnight `#0B1026`, indigo `#221A4D`, hot magenta `#FF2E88`, electric cyan `#22E6FF`, acid yellow `#FFE14A`, paper white `#FFF4E0`.
-- **Typography:** Bungee (display), Rajdhani (body), bundled locally.
+- **Art:** 100% code-drawn, **minimal neo-noir** direction (restyled after v1.0 feedback): 7 rigs, 3×2 sparse backdrops (drained + lit), hairline UI/HUD, restrained effects. Palette: ink `#0A0F1C`, stage `#060911`, paper `#F1ECE2`, muted `#97A2BA`, cyan `#9CE6FF`, rose `#EB9CB5` (scene `#E89AB0`), gold `#F2D79A`, mint `#A8DCC4`, amber `#F0B784`, red `#E88A96`, periwinkle `#B3BFE6`.
+- **Typography:** Sora (display), Manrope (body), bundled locally. (v1.1 polish pass: minimal neo-noir restyle — see `docs/art-bible.md`.)
 - **Audio:** 50+ synthesized SFX; two original procedural music loops (stage 108 BPM, boss 132 BPM); no audio files.
-- **Juice:** hitstop, hit flash (WebGL), directional shake, sparks, slashes, shockwave rings, boss telegraphs/floor markers, damage numbers, combo counter, wave/boss banners, color-return crossfade, rain and ambient background drift.
+- **Juice (quietly tuned):** hitstop, soft hit flash (WebGL), directional shake, fewer/smaller sparks, thin slashes and rings, firm boss telegraphs/floor markers, pooled damage numbers, combo counter, clean wave/boss banners, color-return crossfade, sparse rain and ambient background drift. No scanlines or grain.
 
 ### Out of scope (post-launch backlog)
 

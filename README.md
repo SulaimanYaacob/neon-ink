@@ -50,7 +50,8 @@ The `dist/` folder is a self-contained static site — deploy it to itch.io (HTM
   - **No lockouts:** `Esc` and controller `Start` always pause/resume and cancel menus, even when Pause is rebound. Menus always use fixed arrow/D-pad + Enter/A navigation.
   - HUD hints and the pause screen update to show your active bindings and device.
   - Settings are versioned in `localStorage` with safe fallback defaults; corrupt settings never brick input.
-- **Responsive juice:** hitstop, directional screen shake, hit flashes (WebGL), ink sparks, slashes, shockwave rings, telegraph footprints, floating damage, combo counter, boss phase transitions, color-return crossfade when a room is cleared, and synthesized SFX + two music loops.
+- **Minimal neo-noir presentation:** calm matte backdrops, restrained cyan/rose/gold accents, Sora + Manrope typography, hairline panels and sparse effects. Color returns to each district as you clear rooms.
+- **Responsive feel, quietly tuned:** hitstop, directional screen shake, soft hit flashes (WebGL), fewer/smaller ink sparks, slashes, shockwave rings, firm telegraph outlines, pooled floating numbers, combo counter, boss phase transitions, and synthesized SFX + two music loops.
 
 | | |
 |---|---|
@@ -111,7 +112,7 @@ D:\beat-em-up
 ├─ src/
 │  ├─ main.ts                  boot, fonts, renderer auto-selection, Phaser config
 │  ├─ app.ts                   screen state machine, DOM UI, HUD, debug/bot hooks
-│  ├─ styles.css               Neon Ink UI system
+│  ├─ styles.css               Minimal neo-noir UI system (tokens, screens, HUD)
 │  ├─ core/
 │  │  ├─ types.ts              input / settings / meta types
 │  │  ├─ input.ts              action-based InputManager (keyboard + gamepad + rebinding)
@@ -142,7 +143,7 @@ D:\beat-em-up
 
 - **Simulation is pure and deterministic.** `CombatSim` has no Phaser, DOM, or wall-clock dependencies. It runs at a fixed 60 Hz step with seeded RNG; rendering reads its state and consumes events. The same simulation is used by the game loop, unit tests, and the bot.
 - **Controls are action-based.** Gameplay never reads raw key codes or button numbers; it consumes `InputFrame` values produced by `InputManager` from the active profile. That is what makes arbitrary rebinding and profile switching safe.
-- **Rendering is cheap by design.** Character parts and backdrops are baked once at boot into Canvas textures; each frame only updates a handful of Images, two Graphics layers (ground FX + overlay FX), DOM HUD text on change, and pooled Phaser Text objects for damage numbers.
+- **Rendering is cheap by design.** Character parts and backdrops are baked once at boot into Canvas textures; each frame only updates a handful of Images, two Graphics layers (ground FX + overlay FX), DOM HUD text on change, and a small pool of Phaser Text objects for damage numbers. The minimal art direction also cuts draw work: fewer backdrop shapes, sparse rain and smaller spark budgets.
 - **Adaptive renderer for speed.** Real GPUs use Phaser WebGL (`sdfShapes: false` avoids the slow SDF path and keeps draw calls batched). Software WebGL stacks like SwiftShader are detected automatically and switched to Phaser Canvas — in headless Chromium this moved the game from **~10 fps to ~59 fps**. `window.FORCE_CANVAS = true` / `window.FORCE_WEBGL = true` override the choice. Hit flashes and back-limb tint shading are WebGL-only; all gameplay and feedback still work in Canvas.
 - **No runtime asset files.** No image, audio, or audio-sprite downloads. `public/assets/manifest.json` lists the seven code-generated asset groups (rigs, backdrops, poses, VFX, SFX, music, UI) plus Phaser and the two OFL fonts.
 - **Fixed stage scaling.** A 1280×720 stage is scaled with one CSS transform to fit any window; Phaser renders at 1280×720; menus, HUD, and canvas stay pixel-aligned.
@@ -202,7 +203,7 @@ node tools/fps.mjs
 
 ## Credits & licenses
 
-See [CREDITS.md](CREDITS.md). In short: Phaser 4.3.0 (MIT), Bungee and Rajdhani (SIL OFL 1.1 via Fontsource), all other art/audio/UI original and code-generated. Asset and license metadata live in [public/assets/manifest.json](public/assets/manifest.json) and are checked by `npm run validate`.
+See [CREDITS.md](CREDITS.md). In short: Phaser 4.3.0 (MIT), Sora and Manrope (SIL OFL 1.1 via Fontsource), all other art/audio/UI original and code-generated. Asset and license metadata live in [public/assets/manifest.json](public/assets/manifest.json) and are checked by `npm run validate`.
 
 ## More docs
 

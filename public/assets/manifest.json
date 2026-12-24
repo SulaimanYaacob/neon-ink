@@ -2,6 +2,7 @@
   "name": "NEON INK",
   "version": "1.0.0",
   "created": "2026-12-23",
+  "updated": "2026-12-24",
   "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and two open-source (SIL OFL) font families bundled by Vite.",
   "assets": [
     {
@@ -28,7 +29,7 @@
     {
       "id": "vfx",
       "kind": "code-generated",
-      "description": "Runtime Graphics-based effects: rain, telegraphs, timed-blast markers, paint zones, shockwave rings, slashes, sparks, floating damage text, screen flashes, camera shake.",
+      "description": "Runtime Graphics-based effects in a restrained palette: sparse rain, telegraphs, timed-blast markers, paint zones, shockwave rings, slashes, sparks, floating damage text, muted screen flashes, camera shake.",
       "source": "src/game/GameScene.ts",
       "license": "Original project code"
     },
@@ -49,32 +50,34 @@
     {
       "id": "ui",
       "kind": "code-generated",
-      "description": "DOM/CSS interface: title, style select, intro comic panels, map, HUD, reward cards, shop, refuge, pause, results, hideout, controls & options.",
+      "description": "Minimal neo-noir DOM/CSS interface: title, style select, intro panels, map, HUD, reward cards, shop, refuge, pause, results, hideout, controls & options.",
       "source": "src/app.ts, src/styles.css, index.html",
       "license": "Original project code"
     },
     {
-      "id": "font-bungee",
+      "id": "font-sora",
       "kind": "open-source-font",
-      "package": "@fontsource/bungee@5.3.1",
-      "family": "Bungee",
+      "package": "@fontsource/sora@5.3.1",
+      "family": "Sora (600, 700, 800)",
       "license": "SIL Open Font License 1.1",
       "files": [
-        "node_modules/@fontsource/bungee/LICENSE",
-        "node_modules/@fontsource/bungee/latin-400.css"
+        "node_modules/@fontsource/sora/LICENSE",
+        "node_modules/@fontsource/sora/latin-600.css",
+        "node_modules/@fontsource/sora/latin-700.css",
+        "node_modules/@fontsource/sora/latin-800.css"
       ]
     },
     {
-      "id": "font-rajdhani",
+      "id": "font-manrope",
       "kind": "open-source-font",
-      "package": "@fontsource/rajdhani@5.3.1",
-      "family": "Rajdhani (500, 600, 700)",
+      "package": "@fontsource/manrope@5.3.2",
+      "family": "Manrope (500, 600, 700)",
       "license": "SIL Open Font License 1.1",
       "files": [
-        "node_modules/@fontsource/rajdhani/LICENSE",
-        "node_modules/@fontsource/rajdhani/latin-500.css",
-        "node_modules/@fontsource/rajdhani/latin-600.css",
-        "node_modules/@fontsource/rajdhani/latin-700.css"
+        "node_modules/@fontsource/manrope/LICENSE",
+        "node_modules/@fontsource/manrope/latin-500.css",
+        "node_modules/@fontsource/manrope/latin-600.css",
+        "node_modules/@fontsource/manrope/latin-700.css"
       ]
     },
     {

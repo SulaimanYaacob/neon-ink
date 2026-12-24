@@ -8,19 +8,19 @@ export const ARENA_MIN_X = 62;
 export const ARENA_MAX_X = 1218;
 
 export const PALETTE = {
-  ink: 0x080812,
-  midnight: 0x0b1026,
-  indigo: 0x221a4d,
-  magenta: 0xff2e88,
-  cyan: 0x22e6ff,
-  yellow: 0xffe14a,
-  paper: 0xfff4e0,
-  violet: 0x6c4cff,
-  green: 0x63ffb0,
-  orange: 0xff8a3d,
-  red: 0xff4d5e,
-  slate: 0x3b3f5c,
-  steel: 0x8c93b8,
+  ink: 0x080c17,
+  midnight: 0x0b1120,
+  indigo: 0x1a2438,
+  magenta: 0xe89ab0,
+  cyan: 0x9ce6ff,
+  yellow: 0xf2d79a,
+  paper: 0xf1ece2,
+  violet: 0xb3bfe6,
+  green: 0xa8dcc4,
+  orange: 0xf0b784,
+  red: 0xe88a96,
+  slate: 0x3b4460,
+  steel: 0x8e99b6,
   white: 0xffffff,
 } as const;
 
@@ -52,6 +52,18 @@ export interface StyleDef {
   glyph: string;
 }
 
+/** Restrained UI accent colors (keep in sync with CSS variables). */
+export const UI_ACCENTS = {
+  cyan: '#9ce6ff',
+  rose: '#eb9cb5',
+  gold: '#f2d79a',
+  mint: '#a8dcc4',
+  amber: '#f0b784',
+  periwinkle: '#b3bfe6',
+  paper: '#f6efe2',
+  muted: '#97a1bd',
+} as const;
+
 export interface UnlockDef {
   id: string;
   name: string;
@@ -74,7 +86,7 @@ export const STYLES: StyleDef[] = [
     tagline: 'Balanced brawler',
     description: 'Finishers deal +15% damage. A little bit of everything.',
     unlockId: null,
-    color: '#22e6ff',
+    color: '#9ce6ff',
     glyph: 'ST',
   },
   {
@@ -83,7 +95,7 @@ export const STYLES: StyleDef[] = [
     tagline: 'Fast and slippery',
     description: 'Move speed +10%, dash cooldown −25%, max HP −10.',
     unlockId: 'style_flow',
-    color: '#63ffb0',
+    color: '#a8dcc4',
     glyph: 'FL',
   },
   {
@@ -92,7 +104,7 @@ export const STYLES: StyleDef[] = [
     tagline: 'Paint-fueled special',
     description: 'Start rooms with +25 Ink, Ink Burst radius +15% and damage +10%, melee damage −10%.',
     unlockId: 'style_ink',
-    color: '#ff2e88',
+    color: '#eb9cb5',
     glyph: 'IN',
   },
 ];
@@ -241,9 +253,9 @@ export const RARITY_WEIGHT: Record<'normal' | 'elite', Record<Rarity, number>> =
 };
 
 export const RARITY_COLOR: Record<Rarity, string> = {
-  common: '#22e6ff',
-  rare: '#ffe14a',
-  epic: '#ff2e88',
+  common: '#9ce6ff',
+  rare: '#f2d79a',
+  epic: '#eb9cb5',
 };
 
 export const RARITY_PRICE: Record<Rarity, number> = {
@@ -253,10 +265,10 @@ export const RARITY_PRICE: Record<Rarity, number> = {
 };
 
 export const ARCHETYPE_COLOR: Record<Archetype, string> = {
-  fists: '#ff8a3d',
-  flow: '#63ffb0',
-  ink: '#ff2e88',
-  grit: '#ffe14a',
+  fists: '#f0b784',
+  flow: '#a8dcc4',
+  ink: '#eb9cb5',
+  grit: '#f2d79a',
 };
 
 export const ARCHETYPE_LABEL: Record<Archetype, string> = {

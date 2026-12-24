@@ -20,8 +20,8 @@ No third-party images, sprite packs, music, sound effects, or 3D models are bund
 | Package | Version | License | Use |
 |---|---|---|---|
 | [Phaser](https://phaser.io/) | 4.3.0 | MIT | 2D game framework (scene, rendering, camera) |
-| [@fontsource/bungee](https://fontsource.org/fonts/bungee) | 5.3.1 | SIL Open Font License 1.1 | Display typography (Bungee by David Jonathan Ross) |
-| [@fontsource/rajdhani](https://fontsource.org/fonts/rajdhani) | 5.3.1 | SIL Open Font License 1.1 | UI/body typography (Rajdhani by Indian Type Foundry) |
+| [@fontsource/sora](https://fontsource.org/fonts/sora) | 5.3.1 | SIL Open Font License 1.1 | Display typography (Sora; 600 / 700 / 800) |
+| [@fontsource/manrope](https://fontsource.org/fonts/manrope) | 5.3.2 | SIL Open Font License 1.1 | UI/body typography (Manrope; 500 / 600 / 700) |
 
 Font subsets are bundled by Vite from `node_modules/@fontsource/*`; the full license texts ship inside those packages (`LICENSE` files).
 

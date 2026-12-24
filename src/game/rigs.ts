@@ -44,10 +44,10 @@ export const RIG_PARTS: Record<EntityKind, RigPartName[]> = {
 
 const OUT = '#080812';
 const P = {
-  ink: '#080812', midnight: '#0b1026', indigo: '#221a4d', magenta: '#ff2e88', cyan: '#22e6ff',
-  yellow: '#ffe14a', paper: '#fff4e0', green: '#63ffb0', orange: '#ff8a3d', slate: '#3b3f5c',
-  steel: '#8c93b8', red: '#ff4d5e', deepPurple: '#3a1c6e', violet: '#6c4cff', white: '#ffffff',
-  skin: '#f2b184', skinShade: '#c97e58', skinDark: '#8f5a44', gold: '#ffcf4a', goldDark: '#c58722',
+  ink: '#080812', midnight: '#0b1026', indigo: '#221a4d', magenta: '#d48099', cyan: '#8fd3e6',
+  yellow: '#e6d3a3', paper: '#fff4e0', green: '#9ccdb8', orange: '#d9a678', slate: '#3b3f5c',
+  steel: '#8c93b8', red: '#cf7f8a', deepPurple: '#3a1c6e', violet: '#6c4cff', white: '#ffffff',
+  skin: '#f2b184', skinShade: '#c97e58', skinDark: '#8f5a44', gold: '#d9be85', goldDark: '#c58722',
 };
 
 interface RigStyle {
@@ -69,41 +69,42 @@ interface RigStyle {
   eye: string;
 }
 
+// Restrained, matte neo-noir palettes: muted fills, soft accents, fewer high-saturation clashes.
 const STYLES: Record<EntityKind, RigStyle> = {
   rin: {
-    skin: '#f4b58a', skinShade: '#ca7e58', hair: '#12142b', primary: '#22d9f2', primaryDark: '#0e8fb3',
-    primaryLight: '#8bf4ff', sleeve: '#22d9f2', hand: '#ffe14a', cuff: '#ff2e88', pants: '#1d2050',
-    pantsDark: '#101233', boots: '#ff2e88', sole: '#fff4e0', accent: '#ffe14a', glow: '#22e6ff', eye: '#12142b',
+    skin: '#e8b391', skinShade: '#bf8463', hair: '#181b2b', primary: '#7ccfd0', primaryDark: '#3f8a90',
+    primaryLight: '#c4ecea', sleeve: '#7ccfd0', hand: '#efe1c2', cuff: '#cf7088', pants: '#1e243b',
+    pantsDark: '#12172a', boots: '#c96a82', sole: '#f3ecdf', accent: '#efd3a0', glow: '#a9e4e2', eye: '#181b2b',
   },
   dull: {
-    skin: '#969fbe', skinShade: '#6e7696', hair: '#3a3f5c', primary: '#646c93', primaryDark: '#40466a',
-    primaryLight: '#a7b0d4', sleeve: '#5f6790', hand: '#4a5074', cuff: '#ff2e88', pants: '#444a6c',
-    pantsDark: '#2c304e', boots: '#2c304e', sole: '#ff2e88', accent: '#ff2e88', glow: '#ff2e88', eye: '#fff4e0',
+    skin: '#8d97b1', skinShade: '#68728f', hair: '#333a50', primary: '#55617d', primaryDark: '#343d56',
+    primaryLight: '#8e99b6', sleeve: '#515d78', hand: '#3f4861', cuff: '#c76f8a', pants: '#39415a',
+    pantsDark: '#242a3f', boots: '#262c40', sole: '#c76f8a', accent: '#d17b94', glow: '#d17b94', eye: '#f2eadc',
   },
   rusher: {
-    skin: '#e8a678', skinShade: '#b9754d', hair: '#ff2e88', primary: '#d92677', primaryDark: '#8e124d',
-    primaryLight: '#ff75b5', sleeve: '#d92677', hand: '#20233f', cuff: '#22e6ff', pants: '#181b33',
-    pantsDark: '#0d0f20', boots: '#ffe14a', sole: '#fff4e0', accent: '#22e6ff', glow: '#22e6ff', eye: '#22e6ff',
+    skin: '#dca889', skinShade: '#ac7a5c', hair: '#bd5d73', primary: '#b95b72', primaryDark: '#753449',
+    primaryLight: '#e0a1b0', sleeve: '#b95b72', hand: '#242942', cuff: '#8cc9dc', pants: '#1b2035',
+    pantsDark: '#101423', boots: '#c9b37c', sole: '#f3ecdf', accent: '#8cc9dc', glow: '#97d6e6', eye: '#8cc9dc',
   },
   spitter: {
-    skin: '#b9c5b5', skinShade: '#859282', hair: '#145b55', primary: '#1b7f78', primaryDark: '#0e4d4a',
-    primaryLight: '#5cd6c8', sleeve: '#1b7f78', hand: '#8ee6a8', cuff: '#63ffb0', pants: '#2a3148',
-    pantsDark: '#1a1f30', boots: '#39405c', sole: '#63ffb0', accent: '#63ffb0', glow: '#63ffb0', eye: '#0b1026',
+    skin: '#aeb8b1', skinShade: '#818d87', hair: '#2a5652', primary: '#3b7c78', primaryDark: '#234f4e',
+    primaryLight: '#8ac6bf', sleeve: '#3b7c78', hand: '#98c8b3', cuff: '#a3d4b8', pants: '#2b3448',
+    pantsDark: '#1b2132', boots: '#343e54', sole: '#a5d2b7', accent: '#a5d2b7', glow: '#a8d8bd', eye: '#101626',
   },
   gilded: {
-    skin: '#8b8ea8', skinShade: '#5f6480', hair: '#ffcf4a', primary: '#f2c14e', primaryDark: '#b07a1c',
-    primaryLight: '#fff0a8', sleeve: '#f2c14e', hand: '#fff1c2', cuff: '#ff2e88', pants: '#4c3550',
-    pantsDark: '#2d1e31', boots: '#31243b', sole: '#ffcf4a', accent: '#ff2e88', glow: '#ffcf4a', eye: '#fff4e0',
+    skin: '#8e93aa', skinShade: '#666c86', hair: '#d4b36c', primary: '#d4b36c', primaryDark: '#93713b',
+    primaryLight: '#f0e1bd', sleeve: '#d4b36c', hand: '#f0e5cd', cuff: '#cb8292', pants: '#473a50',
+    pantsDark: '#2b2333', boots: '#2f2837', sole: '#d4b36c', accent: '#d88ea0', glow: '#ecd193', eye: '#f2eadc',
   },
   neon_rusher: {
-    skin: '#dba07a', skinShade: '#a66c4c', hair: '#22f0a0', primary: '#1b2342', primaryDark: '#0d1226',
-    primaryLight: '#394a7e', sleeve: '#1b2342', hand: '#0c1022', cuff: '#63ffb0', pants: '#14172d',
-    pantsDark: '#0a0c1b', boots: '#63ffb0', sole: '#fff4e0', accent: '#63ffb0', glow: '#63ffb0', eye: '#63ffb0',
+    skin: '#cfa184', skinShade: '#a2755c', hair: '#8adcc1', primary: '#202a44', primaryDark: '#12192b',
+    primaryLight: '#3d4b70', sleeve: '#202a44', hand: '#111626', cuff: '#8adcc1', pants: '#161b30',
+    pantsDark: '#0b0f1d', boots: '#8adcc1', sole: '#f1eadc', accent: '#8adcc1', glow: '#8adcc1', eye: '#8adcc1',
   },
   curator: {
-    skin: '#f6ecd2', skinShade: '#cdbf9e', hair: '#ffcf4a', primary: '#3a1c6e', primaryDark: '#21103f',
-    primaryLight: '#6b42b8', sleeve: '#3a1c6e', hand: '#f6ecd2', cuff: '#ffcf4a', pants: '#1b1230',
-    pantsDark: '#100a1e', boots: '#0f0b1c', sole: '#ffcf4a', accent: '#ff2e88', glow: '#ffcf4a', eye: '#ff2e88',
+    skin: '#efe5d2', skinShade: '#c8bca6', hair: '#cfb070', primary: '#3e305d', primaryDark: '#261c3c',
+    primaryLight: '#6d5a98', sleeve: '#3e305d', hand: '#efe5d2', cuff: '#c7a76b', pants: '#1d1730',
+    pantsDark: '#120e20', boots: '#100c1a', sole: '#c7a76b', accent: '#d48099', glow: '#e6c98f', eye: '#d48099',
   },
 };
 
@@ -155,7 +156,7 @@ function paint(c: Ctx, fill: string | CanvasGradient, outline = OUT, lw = 3): vo
   c.fill();
   if (lw > 0 && outline) {
     c.strokeStyle = outline;
-    c.lineWidth = lw;
+    c.lineWidth = lw * 0.74; // finer ink lines sit calmer against the minimal backdrops
     c.stroke();
   }
 }
@@ -169,7 +170,7 @@ function poly(c: Ctx, pts: Array<[number, number]>, fill: string, outline: strin
   c.fill();
   if (outline) {
     c.strokeStyle = outline;
-    c.lineWidth = lw;
+    c.lineWidth = lw * 0.76;
     c.stroke();
   }
 }
@@ -179,7 +180,7 @@ function line(c: Ctx, x1: number, y1: number, x2: number, y2: number, color: str
   c.moveTo(x1, y1);
   c.lineTo(x2, y2);
   c.strokeStyle = color;
-  c.lineWidth = lw;
+  c.lineWidth = lw * 0.85;
   c.stroke();
 }
 
@@ -193,10 +194,10 @@ function drawArmUpper(scene: Phaser.Scene, kind: EntityKind, s: RigStyle, w: num
     // upper sleeve
     rr(c, cx - w / 2, PAD_Y, w, len + 6, w * 0.42);
     paint(c, s.sleeve);
-    // highlight stripe
-    rr(c, cx - w / 2 + 3, PAD_Y + 4, w * 0.26, len * 0.62, 3);
+    // soft highlight
+    rr(c, cx - w / 2 + 3, PAD_Y + 4, w * 0.24, len * 0.58, 3);
     c.fillStyle = s.primaryLight;
-    c.globalAlpha = 0.55;
+    c.globalAlpha = 0.26;
     c.fill();
     c.globalAlpha = 1;
     // cuff
@@ -388,19 +389,14 @@ function genRin(scene: Phaser.Scene): void {
     poly(c, [[cx + 15, b.top + 2], [cx + 3, b.top + 12], [cx + 13, b.top + 19]], st.primary, OUT, 2.4);
     // hem
     rr(c, cx - torsoW * 0.41, b.bottom - 12, torsoW * 0.82, 9, 4);
-    paint(c, st.accent, OUT, 2.4);
-    // magenta paint slash
-    poly(c, [[cx - 15, b.top + 24], [cx - 8, b.top + 22], [cx - 10, b.top + 36], [cx - 17, b.top + 33]], st.cuff, null);
-    // pocket
-    line(c, cx - 13, b.top + 31, cx - 3, b.top + 33, OUT, 2);
+    paint(c, st.accent, OUT, 2.2);
   });
 
   drawHeadTex(scene, 'rin', m, (c, W, H, cx, cy, r, st) => {
-    // hair back spikes
-    spike(c, cx - r * 0.2, cy - r * 0.45, r * 1.05, 205, r * 0.42, st.hair, OUT);
-    spike(c, cx - r * 0.5, cy - r * 0.2, r * 0.95, 150, r * 0.38, st.hair, OUT);
-    spike(c, cx + r * 0.25, cy - r * 0.55, r * 0.8, 285, r * 0.36, st.hair, OUT);
-    spike(c, cx - r * 0.6, cy + r * 0.15, r * 0.82, 172, r * 0.34, st.hair, OUT);
+    // hair back spikes (compact, cleaner silhouette)
+    spike(c, cx - r * 0.22, cy - r * 0.45, r * 0.94, 202, r * 0.4, st.hair, OUT);
+    spike(c, cx - r * 0.52, cy - r * 0.16, r * 0.8, 152, r * 0.35, st.hair, OUT);
+    spike(c, cx - r * 0.58, cy + r * 0.18, r * 0.66, 176, r * 0.3, st.hair, OUT);
     // face
     rr(c, cx - r * 0.82, cy - r * 0.72, r * 1.72, r * 1.78, [r * 0.6, r * 0.62, r * 0.62, r * 0.58]);
     paint(c, st.skin);
@@ -427,22 +423,18 @@ function genRin(scene: Phaser.Scene): void {
     c.moveTo(cx + r * 0.18, cy + r * 0.4);
     c.quadraticCurveTo(cx + r * 0.42, cy + r * 0.53, cx + r * 0.64, cy + r * 0.35);
     c.strokeStyle = OUT; c.lineWidth = 2.4; c.stroke();
-    // magenta cheek stripe
-    line(c, cx + r * 0.04, cy + r * 0.24, cx + r * 0.22, cy + r * 0.3, st.cuff, 2.6);
-    line(c, cx + r * 0.02, cy + r * 0.36, cx + r * 0.18, cy + r * 0.42, st.cuff, 2);
     // hair fringe
-    spike(c, cx - r * 0.3, cy - r * 0.62, r * 0.62, 50, r * 0.28, st.hair, OUT);
-    spike(c, cx + r * 0.08, cy - r * 0.72, r * 0.52, 72, r * 0.26, st.hair, OUT);
-    spike(c, cx + r * 0.45, cy - r * 0.66, r * 0.5, 98, r * 0.24, st.hair, OUT);
-    // magenta hair streaks
-    line(c, cx - r * 0.42, cy - r * 0.72, cx - r * 0.88, cy - r * 1.02, st.cuff, 4);
-    line(c, cx + r * 0.28, cy - r * 0.92, cx + r * 0.18, cy - r * 1.18, st.primaryLight, 3.4);
-    // yellow headband
+    spike(c, cx - r * 0.3, cy - r * 0.62, r * 0.58, 52, r * 0.26, st.hair, OUT);
+    spike(c, cx + r * 0.1, cy - r * 0.72, r * 0.48, 74, r * 0.24, st.hair, OUT);
+    spike(c, cx + r * 0.45, cy - r * 0.66, r * 0.44, 100, r * 0.22, st.hair, OUT);
+    // single soft hair highlight
+    line(c, cx - r * 0.32, cy - r * 0.78, cx - r * 0.68, cy - r * 1.0, st.primaryLight, 2.4);
+    // muted headband
     c.beginPath();
-    c.moveTo(cx - r * 0.86, cy - r * 0.42);
-    c.quadraticCurveTo(cx, cy - r * 0.64, cx + r * 0.86, cy - r * 0.46);
-    c.strokeStyle = OUT; c.lineWidth = 8; c.stroke();
-    c.strokeStyle = st.accent; c.lineWidth = 4.6; c.stroke();
+    c.moveTo(cx - r * 0.84, cy - r * 0.42);
+    c.quadraticCurveTo(cx, cy - r * 0.63, cx + r * 0.84, cy - r * 0.46);
+    c.strokeStyle = OUT; c.lineWidth = 6.2; c.stroke();
+    c.strokeStyle = st.accent; c.lineWidth = 3.4; c.stroke();
   });
 
   // scarf ribbon trailing left (origin right-center)
@@ -454,8 +446,8 @@ function genRin(scene: Phaser.Scene): void {
     c.bezierCurveTo(24, 24, 14, 21, 8, 21);
     c.bezierCurveTo(22, 27, W - 22, 22, W - 4, 17);
     c.closePath();
-    paint(c, '#ffe14a', OUT, 2.6);
-    line(c, W - 14, 10, W - 14, 15, '#ff2e88', 2.2);
+    paint(c, '#efd3a0', OUT, 2.2);
+    line(c, W - 14, 10, W - 14, 15, '#cf7088', 1.8);
   });
 }
 
@@ -566,7 +558,7 @@ function genDullShared(scene: Phaser.Scene, kind: 'dull' | 'gilded', gilded: boo
       c.beginPath();
       c.arc(W / 2, H / 2 + 2, m.headSize * 0.82, Math.PI * 1.08, Math.PI * 1.92);
       c.strokeStyle = OUT; c.lineWidth = 9; c.stroke();
-      c.strokeStyle = '#ffe14a'; c.lineWidth = 4.5; c.stroke();
+      c.strokeStyle = '#e6d3a3'; c.lineWidth = 4.5; c.stroke();
       // rays
       for (let i = 0; i < 4; i++) {
         const a = Math.PI * (1.2 + i * 0.2);
@@ -574,7 +566,7 @@ function genDullShared(scene: Phaser.Scene, kind: 'dull' | 'gilded', gilded: boo
         const y1 = H / 2 + 2 + Math.sin(a) * (m.headSize * 0.9);
         const x2 = W / 2 + Math.cos(a) * (m.headSize * 1.1);
         const y2 = H / 2 + 2 + Math.sin(a) * (m.headSize * 1.1);
-        line(c, x1, y1, x2, y2, '#ffe14a', 3.4);
+        line(c, x1, y1, x2, y2, '#e6d3a3', 3.4);
       }
     });
   }
@@ -745,9 +737,9 @@ function genCurator(scene: Phaser.Scene): void {
     rr(c, W / 2 - m.armW / 2 - 4, PAD_Y - 3, m.armW + 8, 15, 7);
     paint(c, s.primaryLight, OUT, 2.8);
     // gold fringe
-    for (let i = 0; i < 4; i++) line(c, W / 2 - m.armW / 2 + 1 + i * 6, PAD_Y + 11, W / 2 - m.armW / 2 + i * 6, PAD_Y + 19, '#ffcf4a', 2.6);
+    for (let i = 0; i < 4; i++) line(c, W / 2 - m.armW / 2 + 1 + i * 6, PAD_Y + 11, W / 2 - m.armW / 2 + i * 6, PAD_Y + 19, '#d9be85', 2.6);
     // gold cuff
-    rr(c, W / 2 - m.armW / 2 - 0.5, PAD_Y + 12, 4, m.armUpper - 8, 2); c.fillStyle = '#ffcf4a'; c.fill();
+    rr(c, W / 2 - m.armW / 2 - 0.5, PAD_Y + 12, 4, m.armUpper - 8, 2); c.fillStyle = '#d9be85'; c.fill();
   });
   drawArmLower(scene, 'curator', s, m.armW, m.armLower, 1.22, (c, W) => {
     // gold cuff line
@@ -758,7 +750,7 @@ function genCurator(scene: Phaser.Scene): void {
   });
   drawLegLower(scene, 'curator', s, m.legW, m.legLower, 1.15, (c, W, H) => {
     // gold spats/buckle
-    rr(c, W / 2 - 6, H - 20, 12, 6, 2.5); c.fillStyle = '#ffcf4a'; c.fill();
+    rr(c, W / 2 - 6, H - 20, 12, 6, 2.5); c.fillStyle = '#d9be85'; c.fill();
   });
 
   drawTorsoTex(scene, 'curator', m, (c, W, H, cx, torsoW, st) => {
@@ -767,20 +759,20 @@ function genCurator(scene: Phaser.Scene): void {
     poly(c, [[cx - 11, b.top + 4], [cx + 11, b.top + 4], [cx + 7, b.top + 40], [cx, b.top + 50], [cx - 7, b.top + 40]], '#f6ecd2', OUT, 2.8);
     // magenta cravat
     poly(c, [[cx - 6, b.top + 5], [cx + 6, b.top + 5], [cx + 3, b.top + 22], [cx, b.top + 30], [cx - 3, b.top + 22]], st.accent, OUT, 2.4);
-    c.beginPath(); c.arc(cx, b.top + 23, 3.4, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill();
+    c.beginPath(); c.arc(cx, b.top + 23, 3.4, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill();
     // gold buttons
     for (let i = 0; i < 3; i++) {
-      c.beginPath(); c.arc(cx - 13, b.top + 32 + i * 9, 2.8, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill();
-      c.beginPath(); c.arc(cx + 13, b.top + 32 + i * 9, 2.8, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill();
+      c.beginPath(); c.arc(cx - 13, b.top + 32 + i * 9, 2.8, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill();
+      c.beginPath(); c.arc(cx + 13, b.top + 32 + i * 9, 2.8, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill();
     }
     // high collar
     poly(c, [[cx - 18, b.top + 1], [cx - 6, b.top + 16], [cx - 12, b.top + 23], [cx - 26, b.top + 9]], st.primaryLight, OUT, 2.6);
     poly(c, [[cx + 18, b.top + 1], [cx + 6, b.top + 16], [cx + 12, b.top + 23], [cx + 26, b.top + 9]], st.primaryLight, OUT, 2.6);
     // gold trim lapels
-    line(c, cx - 21, b.top + 10, cx - 9, b.bottom - 10, '#ffcf4a', 2.8);
-    line(c, cx + 21, b.top + 10, cx + 9, b.bottom - 10, '#ffcf4a', 2.8);
+    line(c, cx - 21, b.top + 10, cx - 9, b.bottom - 10, '#d9be85', 2.8);
+    line(c, cx + 21, b.top + 10, cx + 9, b.bottom - 10, '#d9be85', 2.8);
     // belt
-    rr(c, cx - torsoW * 0.43, b.bottom - 14, torsoW * 0.86, 9, 3); paint(c, '#ffcf4a', OUT, 2.4);
+    rr(c, cx - torsoW * 0.43, b.bottom - 14, torsoW * 0.86, 9, 3); paint(c, '#d9be85', OUT, 2.4);
     rr(c, cx - 5, b.bottom - 15, 10, 11, 3); paint(c, st.accent, OUT, 2.2);
   });
 
@@ -790,20 +782,20 @@ function genCurator(scene: Phaser.Scene): void {
     // golden halo / crown behind head
     c.beginPath(); c.arc(cx, cy - r * 0.02, r * 1.08, Math.PI * 1.06, Math.PI * 1.94);
     c.strokeStyle = OUT; c.lineWidth = 10; c.stroke();
-    c.strokeStyle = '#ffcf4a'; c.lineWidth = 5; c.stroke();
+    c.strokeStyle = '#d9be85'; c.lineWidth = 5; c.stroke();
     for (let i = 0; i < 5; i++) {
       const a = Math.PI * (1.12 + i * 0.19);
       const x1 = cx + Math.cos(a) * r * 1.16, y1 = cy - r * 0.02 + Math.sin(a) * r * 1.16;
       const x2 = cx + Math.cos(a) * r * 1.42, y2 = cy - r * 0.02 + Math.sin(a) * r * 1.42;
-      line(c, x1, y1, x2, y2, '#ffcf4a', 4);
-      c.beginPath(); c.arc(x2, y2, 3.2, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill();
+      line(c, x1, y1, x2, y2, '#d9be85', 4);
+      c.beginPath(); c.arc(x2, y2, 3.2, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill();
     }
     // mask face: tall oval
     c.beginPath(); c.ellipse(cx, cy, r * 0.76, r * 0.98, 0, 0, Math.PI * 2);
     paint(c, '#f6ecd2');
     // gold mask trim
     c.beginPath(); c.ellipse(cx, cy, r * 0.76, r * 0.98, 0, Math.PI * 0.62, Math.PI * 1.42);
-    c.strokeStyle = '#ffcf4a'; c.lineWidth = 3.4; c.stroke();
+    c.strokeStyle = '#d9be85'; c.lineWidth = 3.4; c.stroke();
     // eye slits
     poly(c, [[cx - r * 0.44, cy - r * 0.18], [cx - r * 0.1, cy - r * 0.08], [cx - r * 0.42, cy + r * 0.06]], '#0b1026', null);
     poly(c, [[cx + r * 0.44, cy - r * 0.18], [cx + r * 0.1, cy - r * 0.08], [cx + r * 0.42, cy + r * 0.06]], '#0b1026', null);
@@ -817,7 +809,7 @@ function genCurator(scene: Phaser.Scene): void {
     // paint drip below eye
     rr(c, cx - r * 0.29, cy + r * 0.05, r * 0.08, r * 0.28, 2); c.fillStyle = st.accent; c.fill();
     // forehead gem
-    c.beginPath(); c.arc(cx, cy - r * 0.56, r * 0.09, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill();
+    c.beginPath(); c.arc(cx, cy - r * 0.56, r * 0.09, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill();
   });
 
   // long coat tails behind legs (origin top-center)
@@ -839,7 +831,7 @@ function genCurator(scene: Phaser.Scene): void {
     line(c, cx + 22, 12, cx + 26, H - 14, s.accent, 3.2);
     line(c, cx, 16, cx, H - 14, s.primaryLight, 2.4);
     // gold hem dots
-    for (let i = -1; i <= 1; i++) { c.beginPath(); c.arc(cx + i * 11, H - 22, 2.4, 0, Math.PI * 2); c.fillStyle = '#ffcf4a'; c.fill(); }
+    for (let i = -1; i <= 1; i++) { c.beginPath(); c.arc(cx + i * 11, H - 22, 2.4, 0, Math.PI * 2); c.fillStyle = '#d9be85'; c.fill(); }
   });
 
   // giant paint roller/brush (origin near top center: handle top)
@@ -848,18 +840,18 @@ function genCurator(scene: Phaser.Scene): void {
     // handle
     rr(c, cx - 4, 4, 8, 78, 4);
     paint(c, '#d8b26a', OUT, 3);
-    rr(c, cx - 6, 2, 12, 12, 4); paint(c, '#ffcf4a', OUT, 2.6);
+    rr(c, cx - 6, 2, 12, 12, 4); paint(c, '#d9be85', OUT, 2.6);
     // collar
-    rr(c, cx - 10, 76, 20, 9, 3); paint(c, '#ffcf4a', OUT, 2.6);
+    rr(c, cx - 10, 76, 20, 9, 3); paint(c, '#d9be85', OUT, 2.6);
     // roller head (wide, magenta paint)
     rr(c, cx - 22, 82, 44, 28, 12);
-    paint(c, '#ff2e88', OUT, 3);
-    rr(c, cx - 22, 88, 44, 6, 3); c.fillStyle = '#ff88bb'; c.globalAlpha = 0.7; c.fill(); c.globalAlpha = 1;
+    paint(c, '#d48099', OUT, 3);
+    rr(c, cx - 22, 88, 44, 6, 3); c.fillStyle = '#e8b4c2'; c.globalAlpha = 0.7; c.fill(); c.globalAlpha = 1;
     // paint drips
     for (let i = 0; i < 3; i++) {
       const x = cx - 12 + i * 12;
       c.beginPath(); c.moveTo(x, 108); c.quadraticCurveTo(x + 4, 114, x, 117);
-      c.strokeStyle = '#ff2e88'; c.lineWidth = 4; c.stroke();
+      c.strokeStyle = '#d48099'; c.lineWidth = 4; c.stroke();
     }
   });
 }

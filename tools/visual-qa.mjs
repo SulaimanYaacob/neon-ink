@@ -90,7 +90,7 @@ for (let guard = 0; guard < 16; guard++) {
   const pick = useSupportForShot ? support : (combat ?? support ?? choices[0]);
   if (pick.type === 'supply') await N('setChroma', 240);
   await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
-  if (pick.type === 'combat') {
+  if (pick.type === 'skirmish' || pick.type === 'elite') {
     await page.waitForTimeout(120);
     await N('autoWinCombat');
     await page.waitForTimeout(200);

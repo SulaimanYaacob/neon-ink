@@ -32,11 +32,11 @@ export interface Encounter {
 export const STEP_DISTRICTS: DistrictId[] = [1, 1, 2, 2, 3, 3];
 
 export const NODE_META: Record<NodeType, { label: string; subtitle: string; glyph: string; color: string }> = {
-  skirmish: { label: 'Skirmish', subtitle: 'Two waves. Pick an Ink Tag.', glyph: 'SK', color: '#22e6ff' },
-  elite: { label: 'Elite', subtitle: 'Tough foe. Better rewards.', glyph: 'EL', color: '#ffe14a' },
-  supply: { label: 'Supply', subtitle: 'Spend Chroma on gear.', glyph: 'SU', color: '#63ffb0' },
-  refuge: { label: 'Refuge', subtitle: 'Rest or meditate.', glyph: 'RF', color: '#ff8a3d' },
-  boss: { label: 'The Curator', subtitle: 'Final boss of the Night Run.', glyph: 'BO', color: '#ff2e88' },
+  skirmish: { label: 'Skirmish', subtitle: 'Two waves · one Ink Tag', glyph: 'SK', color: '#9ce6ff' },
+  elite: { label: 'Elite', subtitle: 'Harder fight · rarer tags', glyph: 'EL', color: '#f2d79a' },
+  supply: { label: 'Supply', subtitle: 'Spend Chroma on gear', glyph: 'SU', color: '#a8dcc4' },
+  refuge: { label: 'Refuge', subtitle: 'Rest or meditate', glyph: 'RF', color: '#f0b784' },
+  boss: { label: 'The Curator', subtitle: 'Final boss', glyph: 'BO', color: '#eb9cb5' },
 };
 
 function makeNode(seed: string, step: number, type: NodeType, district: DistrictId): MapNode {

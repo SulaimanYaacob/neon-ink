@@ -62,7 +62,7 @@ function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTa
   return `
     <button class="tag-card ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-act="${opts.action}" ${opts.dataTag} ${opts.disabled ? 'disabled' : ''}>
       <div class="tag-top">
-        <span class="tag-rarity" style="background:${RARITY_COLOR[tag.rarity]}; color:${tag.rarity === 'epic' ? '#fff4e0' : '#080812'}">${tag.rarity.toUpperCase()}</span>
+        <span class="tag-rarity" style="background:${RARITY_COLOR[tag.rarity]}; color:#0a0f1c;">${tag.rarity.toUpperCase()}</span>
         <span class="tag-arch" style="color:${ARCHETYPE_COLOR[tag.archetype]}">${ARCHETYPE_LABEL[tag.archetype]}</span>
       </div>
       <div class="tag-main">
@@ -356,7 +356,7 @@ export class App {
         <div class="title-badge">ROGUELIKE BEAT 'EM UP<br/>NIGHT RUN v1.0</div>
         <div class="title-wrap">
           <div class="title-kicker">A ROGUELIKE BEAT 'EM UP</div>
-          <h1 class="logo">NEON <span class="ink-word">INK</span><i class="logo-splat"></i></h1>
+          <h1 class="logo">NEON <span class="ink-word">INK</span></h1>
           <div class="title-tagline">TAKE BACK THE COLOR.</div>
           <p class="title-blurb">Fight through the drained Night Market, stack Ink Tags, and paint the Chroma Syndicate out of the picture — one run at a time.</p>
           <div class="title-menu">
@@ -427,7 +427,7 @@ export class App {
       return `
         <div class="unlock-card panel ${owned ? 'is-owned' : 'is-locked'}">
           <div class="unlock-top">
-            <div class="unlock-icon" style="background:${u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)'}; color:${u.kind === 'style' ? 'var(--paper)' : 'var(--ink)'}">${u.glyph}</div>
+            <div class="unlock-icon" style="background:${u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)'}; color:#0a0f1c;">${u.glyph}</div>
             <span class="unlock-kind">${u.kind.toUpperCase()}</span>
           </div>
           <div class="unlock-name">${esc(u.name)}</div>
@@ -537,7 +537,7 @@ export class App {
   private renderIntro(): void {
     this.screen = 'intro';
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll" style="background: rgba(4,5,16,0.84);">
+      <div class="screen screen--scroll" style="background: rgba(5,8,16,0.88);">
         <div class="screen-head">
           <div>
             <div class="screen-kicker">NIGHT RUN · PROLOGUE</div>
@@ -547,11 +547,11 @@ export class App {
         </div>
         <div class="comic-grid">
           <div class="comic-panel panel">
-            <div class="comic-art comic-art--1"><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div><div class="big-glyph" style="position:absolute; right:14px; top:10px; font-size:44px; color:rgba(255,244,224,0.18);">01</div></div>
+            <div class="comic-art comic-art--1"><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div><div class="big-glyph" style="position:absolute; right:18px; top:12px; font-size:40px; color:rgba(241,236,226,0.14);">01</div></div>
             <div class="comic-text"><div class="comic-no">PANEL 01 · THE DRAIN</div><h3>Overnight, the neon went grey.</h3><p>The Chroma Syndicate switched on their Drain towers and siphoned the Night Market dry. Lanterns dimmed. Arcades went dark. The color was gone.</p></div>
           </div>
           <div class="comic-panel panel">
-            <div class="comic-art comic-art--2"><div class="art-eye"></div><div class="big-glyph" style="position:absolute; right:14px; bottom:8px; font-size:30px; color:rgba(255,244,224,0.22);">CURATOR</div></div>
+            <div class="comic-art comic-art--2"><div class="art-eye"></div><div class="big-glyph" style="position:absolute; right:18px; bottom:12px; font-size:24px; color:rgba(241,236,226,0.16);">CURATOR</div></div>
             <div class="comic-text"><div class="comic-no">PANEL 02 · THE CURATOR</div><h3>One curator keeps every shade.</h3><p>At the top of the Rooftop Marquee, The Curator guards the stolen palette with a paint roller the size of a streetlamp. Nobody has taken a color back.</p></div>
           </div>
           <div class="comic-panel panel">
@@ -618,7 +618,7 @@ export class App {
     const act = clickable ? `data-act="choose-node" data-node="${node.id}"` : '';
     return `
       <button class="${cls.join(' ')}" ${act} ${disabled}>
-        <span class="node-icon" style="background:${node.type === 'skirmish' ? 'var(--cyan)' : node.type === 'elite' ? 'var(--yellow)' : node.type === 'supply' ? 'var(--green)' : node.type === 'refuge' ? 'var(--orange)' : 'var(--magenta)'}; color:${node.type === 'boss' ? 'var(--paper)' : 'var(--ink)'}">${meta.glyph}</span>
+        <span class="node-icon" style="background:${node.type === 'skirmish' ? 'var(--cyan)' : node.type === 'elite' ? 'var(--yellow)' : node.type === 'supply' ? 'var(--green)' : node.type === 'refuge' ? 'var(--orange)' : 'var(--magenta)'}; color:#0a0f1c;">${meta.glyph}</span>
         <span>
           <span class="node-label">${esc(node.label)}${status === 'skipped' ? ' <small class="muted" style="font-family:var(--font-body); font-weight:600;">· skipped</small>' : ''}</span>
           <span class="node-sub" style="display:block;">${esc(node.type === 'boss' ? (run.ascension > 0 ? 'Final boss · Ascension ' + run.ascension : 'Final boss of the Night Run.') : meta.subtitle)}</span>
@@ -662,7 +662,7 @@ export class App {
       return `
         <div class="district-col panel">
           <div>
-            <div class="district-head"><div><div class="district-no">DISTRICT 0${d}</div><div class="district-name">${esc(DISTRICT_NAMES[d])}</div></div><div class="tiny muted" style="text-align:right; max-width:90px; line-height:1.1;">${esc(DISTRICT_SUBTITLES[d])}</div></div>
+            <div class="district-head"><div><div class="district-no">DISTRICT 0${d}</div><div class="district-name">${esc(DISTRICT_NAMES[d])}</div></div><div class="tiny muted" style="text-align:right; max-width:112px; line-height:1.35;">${esc(DISTRICT_SUBTITLES[d])}</div></div>
           </div>
           ${inner}
         </div>`;
@@ -737,7 +737,7 @@ export class App {
     const owned = Object.entries(run.tags).filter(([, c]) => c > 0);
     const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">Your first Ink Tag will appear here.</span>`;
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll" style="background: linear-gradient(180deg, rgba(5,6,18,0.82), rgba(5,6,18,0.94));">
+      <div class="screen screen--scroll" style="background: linear-gradient(180deg, rgba(5,8,16,0.86), rgba(5,8,16,0.95));">
         <div class="screen-head" style="margin-bottom: 10px;">
           <div>
             <div class="screen-kicker">${esc(nodeLabel.toUpperCase())} CLEARED · PICK ONE INK TAG</div>
@@ -850,7 +850,7 @@ export class App {
             <span class="choice-go">${full ? 'HP IS FULL — UNAVAILABLE' : 'CHOOSE REST →'}</span>
           </button>
           <button class="choice-card" data-act="refuge-meditate">
-            <div class="choice-icon" style="background: var(--magenta); color: var(--paper);">TAG</div>
+            <div class="choice-icon" style="background: var(--magenta); color: #1c1016;">TAG</div>
             <h3>MEDITATE</h3>
             <p>Sketch a new move into your routine. Gain a <b class="magenta">random Ink Tag</b> from the current pool, including any Hideout unlocks you own.</p>
             <span class="choice-go">CHOOSE MEDITATE →</span>

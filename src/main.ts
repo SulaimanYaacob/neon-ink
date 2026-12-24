@@ -1,7 +1,9 @@
-import '@fontsource/bungee/latin-400.css';
-import '@fontsource/rajdhani/latin-500.css';
-import '@fontsource/rajdhani/latin-600.css';
-import '@fontsource/rajdhani/latin-700.css';
+import '@fontsource/sora/latin-600.css';
+import '@fontsource/sora/latin-700.css';
+import '@fontsource/sora/latin-800.css';
+import '@fontsource/manrope/latin-500.css';
+import '@fontsource/manrope/latin-600.css';
+import '@fontsource/manrope/latin-700.css';
 import './styles.css';
 import Phaser from 'phaser';
 import { BattleScene } from './game/GameScene';
@@ -35,9 +37,12 @@ async function boot(): Promise<void> {
   // Make sure display fonts are ready before Phaser generates Canvas-based textures (signs, labels).
   try {
     await Promise.all([
-      document.fonts.load('400 64px Bungee'),
-      document.fonts.load('600 18px Rajdhani'),
-      document.fonts.load('700 18px Rajdhani'),
+      document.fonts.load('600 16px Sora'),
+      document.fonts.load('700 64px Sora'),
+      document.fonts.load('800 64px Sora'),
+      document.fonts.load('500 16px Manrope'),
+      document.fonts.load('600 16px Manrope'),
+      document.fonts.load('700 16px Manrope'),
     ]);
     await document.fonts.ready;
   } catch {
