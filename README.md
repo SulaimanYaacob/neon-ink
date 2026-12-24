@@ -48,10 +48,11 @@ The `dist/` folder is a self-contained static site — deploy it to itch.io (HTM
   - Conflict handling: **Swap**, **Replace (unbind)**, or **Keep old**.
   - Analog stick **deadzone** slider, **vibration** toggle, **screen-shake** toggle, master/music/SFX volume sliders.
   - **No lockouts:** `Esc` and controller `Start` always pause/resume and cancel menus, even when Pause is rebound. Menus always use fixed arrow/D-pad + Enter/A navigation.
-  - HUD hints and the pause screen update to show your active bindings and device.
+  - Brief HUD hints and the pause screen reflect your active bindings and device; the full controls list lives in Pause → Options.
   - Settings are versioned in `localStorage` with safe fallback defaults; corrupt settings never brick input.
-- **Minimal neo-noir presentation:** calm matte backdrops, restrained cyan/rose/gold accents, Sora + Manrope typography, hairline panels and sparse effects. Color returns to each district as you clear rooms.
-- **Responsive feel, quietly tuned:** hitstop, directional screen shake, soft hit flashes (WebGL), fewer/smaller ink sparks, slashes, shockwave rings, firm telegraph outlines, pooled floating numbers, combo counter, boss phase transitions, and synthesized SFX + two music loops.
+- **Minimal neon-noir presentation:** compact, LF2-simple code-drawn fighters (flat fills, one ink outline, one signature shape each), sparse backdrops with one landmark per district, Sora + Manrope typography, negative space instead of panels, and no rain or ambient particles. Color returns to each district as you clear rooms.
+- **Responsive feel, quietly tuned:** hitstop, directional screen shake, soft hit flashes (WebGL), a handful of ink sparks, one clean slash arc, slim rings, firm single-shape telegraphs, pooled/coalesced damage numbers, a bare combo number, and synthesized SFX + two music loops.
+- **Focused interface:** title shows only Start/Continue, Hideout and Options plus one stats line. How to Play and the full controls list live inside Options. The map is a single route view with a hover detail line; HUD data sits directly on the stage with no cards; hints fade after five seconds.
 
 | | |
 |---|---|
@@ -126,10 +127,10 @@ D:\beat-em-up
 │     ├─ run.ts                run state, rewards, shop, refuge, meta, persistence
 │     ├─ combat.ts             deterministic 60 Hz combat simulation
 │     ├─ bot.ts                heuristic input bot for automated playtests/soak
-│     ├─ rigs.ts               code-drawn character part textures (Canvas 2D, 2×)
+│     ├─ rigs.ts               LF2-simple code-drawn rig textures (flat fills, one outline)
 │     ├─ pose.ts               procedural keyframe poses & body tilts
-│     ├─ backgrounds.ts        code-drawn drained/lit district backdrops
-│     └─ GameScene.ts          Phaser scene: actor rigs, FX, rain, HUD overlays, camera
+│     ├─ backgrounds.ts        sparse drained/lit district backdrops (one landmark each)
+│     └─ GameScene.ts          Phaser scene: actor rigs, FX, HUD overlays, camera
 ├─ tests/
 │  ├─ unit/                    54 Vitest tests (map, run, tags, combat, input, storage)
 │  └─ e2e/                     14 Playwright tests (UI flow, controls, combat, roguelike, bot win)
@@ -143,7 +144,7 @@ D:\beat-em-up
 
 - **Simulation is pure and deterministic.** `CombatSim` has no Phaser, DOM, or wall-clock dependencies. It runs at a fixed 60 Hz step with seeded RNG; rendering reads its state and consumes events. The same simulation is used by the game loop, unit tests, and the bot.
 - **Controls are action-based.** Gameplay never reads raw key codes or button numbers; it consumes `InputFrame` values produced by `InputManager` from the active profile. That is what makes arbitrary rebinding and profile switching safe.
-- **Rendering is cheap by design.** Character parts and backdrops are baked once at boot into Canvas textures; each frame only updates a handful of Images, two Graphics layers (ground FX + overlay FX), DOM HUD text on change, and a small pool of Phaser Text objects for damage numbers. The minimal art direction also cuts draw work: fewer backdrop shapes, sparse rain and smaller spark budgets.
+- **Rendering is cheap by design.** Character parts and backdrops are baked once at boot into Canvas textures; each frame only updates a handful of Images, two Graphics layers (ground FX + overlay FX), DOM HUD text on change, and a 12-object pool of Phaser Text for damage numbers. The minimal art direction also cuts draw work: flat rig shapes, no rain/ambient particles, few backdrop primitives, no background drift/flicker and small spark budgets.
 - **Adaptive renderer for speed.** Real GPUs use Phaser WebGL (`sdfShapes: false` avoids the slow SDF path and keeps draw calls batched). Software WebGL stacks like SwiftShader are detected automatically and switched to Phaser Canvas — in headless Chromium this moved the game from **~10 fps to ~59 fps**. `window.FORCE_CANVAS = true` / `window.FORCE_WEBGL = true` override the choice. Hit flashes and back-limb tint shading are WebGL-only; all gameplay and feedback still work in Canvas.
 - **No runtime asset files.** No image, audio, or audio-sprite downloads. `public/assets/manifest.json` lists the seven code-generated asset groups (rigs, backdrops, poses, VFX, SFX, music, UI) plus Phaser and the two OFL fonts.
 - **Fixed stage scaling.** A 1280×720 stage is scaled with one CSS transform to fit any window; Phaser renders at 1280×720; menus, HUD, and canvas stay pixel-aligned.
@@ -153,7 +154,7 @@ D:\beat-em-up
 - Title / map / reward screens: background base layer is dropped when fully lit (halves full-screen overdraw).
 - Backdrops for all three districts are baked during the boot screen so district changes don’t hitch.
 - Hitstop freezes the simulation, not presentation; events, sparks, and camera shake continue.
-- Measured in headless software Chromium (Playwright, 1280×720, Canvas auto-fallback): **~59–60 fps** on title and in a 3-enemy combat; p95 frame time ~20 ms including startup. The WebGL path was also verified error-free; software WebGL is slower (~34–38 fps) by nature, so the auto-fallback exists specifically for VMs/headless/software environments.
+- Measured in headless software Chromium (Playwright, 1280×720, Canvas auto-fallback): **~59.9 fps** on title and in a 3-enemy combat; p95 frame time ~23 ms including startup. The WebGL path is also error-free; software WebGL is slower by nature, so the auto-fallback exists specifically for VMs/headless/software environments.
 - Target on real hardware: locked 60 fps in WebGL. Headless timings are not hardware GPU benchmarks.
 
 ---
@@ -171,7 +172,7 @@ npm run validate     # asset manifest / no-hidden-assets check
 
 - **Unit (Vitest):** seeded RNG; data integrity (24 tags, 8 unlocks, 3 styles, 6 Ascensions); map invariants & determinism; encounter generation; run flow, rewards, reroll, shop, refuge, finalize/meta, save validation; input mappings, conflict detection, swap/replace/clear, profiles, deadzone, gamepad edges, capture/cancel, reserved Start polling; combat simulation (combo chaining, hitboxes, hitstop, launcher, Ink Burst, Second Wind, Tough Hide, Paint Blood, boss phase 2, adds, wave flow, Chroma bonus); every tag’s formula/effect; style/ascension scaling.
 - **E2E (Playwright, Chromium headless):**
-  - Boot/title, all menu screens, How to Play, Hideout, no console errors, Canvas fallback check.
+  - Boot/title, Hideout, Options, How to Play (inside Options), no console errors, Canvas fallback check.
   - New run: style select → intro comic → map → real-bot combat → reroll → reward → reload → Continue Run.
   - Custom controls: keyboard rebinds, conflicts (swap/replace/cancel), Esc cancel, per-device reset, profile reset, persistence across reload, 3 independent profiles; remapped Pause + reserved Esc fallback + pause→settings→resume HUD integrity; controller tab with a simulated gamepad (RB rebind, reserved D-pad rejection message, conflict replace, reset, Start pause/resume, in-combat use); audio/deadzone/toggle persistence.
   - Real-time input: WASD movement, J attack, K jump, L dash, Esc pause freezing sim time, resume; remapped keys (Attack=U, Dash=O, Pause=P) control combat with old keys ignored; HUD mirrors sim state; **avg FPS > 45 in software headless**.

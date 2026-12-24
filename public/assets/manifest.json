@@ -8,14 +8,14 @@
     {
       "id": "art-character-rigs",
       "kind": "code-generated",
-      "description": "All character and enemy rig part textures, drawn with Canvas 2D at boot: Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher, The Curator, plus shadow texture.",
+      "description": "LF2-simple character and enemy rig part textures, drawn with Canvas 2D at boot: flat fills, one ink outline, at most one signature prop each for Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator, plus a soft shadow texture.",
       "source": "src/game/rigs.ts",
       "license": "Original project code"
     },
     {
       "id": "art-backgrounds",
       "kind": "code-generated",
-      "description": "Six 1280x720 district backdrops (drained + lit for Lantern Market, Arcade Alley, Rooftop Marquee), baked with Canvas 2D at boot.",
+      "description": "Six sparse 1280x720 district backdrops (drained + lit for Lantern Market, Arcade Alley, Rooftop Marquee), baked with Canvas 2D at boot: 2-3 flat building masses, one neon landmark and at most six lit accents each.",
       "source": "src/game/backgrounds.ts",
       "license": "Original project code"
     },
@@ -29,7 +29,7 @@
     {
       "id": "vfx",
       "kind": "code-generated",
-      "description": "Runtime Graphics-based effects in a restrained palette: sparse rain, telegraphs, timed-blast markers, paint zones, shockwave rings, slashes, sparks, floating damage text, muted screen flashes, camera shake.",
+      "description": "Runtime Graphics-based effects on a strict budget: single-shape telegraphs, timed-blast markers, one-outline paint zones, thin rings, one clean slash arc, 3-6 sparks per hit, coalesced damage numbers, soft rare flashes and camera shake. No rain or ambient particles.",
       "source": "src/game/GameScene.ts",
       "license": "Original project code"
     },
@@ -50,7 +50,7 @@
     {
       "id": "ui",
       "kind": "code-generated",
-      "description": "Minimal neo-noir DOM/CSS interface: title, style select, intro panels, map, HUD, reward cards, shop, refuge, pause, results, hideout, controls & options.",
+      "description": "Typography-led minimal neon-noir DOM/CSS interface: title (wordmark + 3 actions + stats line), style list, 3-panel intro, single-route map, unframed HUD, hairline reward/shop/refuge rows, pause, results, Hideout list, Options, and How to Play overlay.",
       "source": "src/app.ts, src/styles.css, index.html",
       "license": "Original project code"
     },

@@ -8,7 +8,7 @@ import {
   CombatSim, STEP_MS, emptyFrame, type InputFrameLike, type SimEvent,
 } from './game/combat';
 import {
-  ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, DISTRICT_NAMES, DISTRICT_SUBTITLES,
+  ARCHETYPE_COLOR, ARCHETYPE_LABEL, ASCENSIONS, BASE_INK_CAP, DISTRICT_NAMES,
   RARITY_COLOR, RARITY_PRICE, STYLES, STYLE_BY_ID, TAGS, TAG_BY_ID, UNLOCKS, UNLOCK_BY_ID,
 } from './game/data';
 import type { StyleId, TagDef } from './game/data';
@@ -61,26 +61,25 @@ function tagCardHtml(tag: TagDef, opts: { count?: number; action: string; dataTa
   const stack = tag.stackable ? `Stack ${count}/${tag.maxStacks}` : 'Unique';
   return `
     <button class="tag-card ${tag.stackable ? '' : 'is-unique'}" data-rarity="${tag.rarity}" data-act="${opts.action}" ${opts.dataTag} ${opts.disabled ? 'disabled' : ''}>
-      <div class="tag-top">
-        <span class="tag-rarity" style="background:${RARITY_COLOR[tag.rarity]}; color:#0a0f1c;">${tag.rarity.toUpperCase()}</span>
-        <span class="tag-arch" style="color:${ARCHETYPE_COLOR[tag.archetype]}">${ARCHETYPE_LABEL[tag.archetype]}</span>
-      </div>
-      <div class="tag-main">
-        <div class="tag-glyph" style="background:${ARCHETYPE_COLOR[tag.archetype]}">${tag.glyph}</div>
-        <div class="tag-name">${esc(tag.name)}</div>
-      </div>
-      <div class="tag-desc">${esc(tag.description)}</div>
-      <div class="tag-foot">
+      <span class="tag-head">
+        <span class="tag-glyph" style="background:${ARCHETYPE_COLOR[tag.archetype]}">${tag.glyph}</span>
+        <span class="tag-meta">
+          <span class="tag-name">${esc(tag.name)}</span>
+          <span class="tag-kind"><i style="background:${RARITY_COLOR[tag.rarity]}"></i>${tag.rarity} · ${ARCHETYPE_LABEL[tag.archetype].toLowerCase()}</span>
+        </span>
+      </span>
+      <span class="tag-desc">${esc(tag.description)}</span>
+      <span class="tag-foot">
         <span class="tag-stack">${esc(opts.footer ?? stack)}</span>
-        <span class="tag-take">${opts.price !== undefined ? `${opts.price} CHROMA` : 'TAKE'}</span>
-      </div>
+        <span class="tag-take">${opts.price !== undefined ? `${opts.price} chroma` : 'Take'}</span>
+      </span>
     </button>`;
 }
 
 function miniTagHtml(id: string, count: number): string {
   const def = TAG_BY_ID[id];
   if (!def) return '';
-  return `<span class="tag-pill" title="${esc(def.description)}"><i style="background:${ARCHETYPE_COLOR[def.archetype]}"></i>${esc(def.name)}${count > 1 ? ` <b>x${count}</b>` : ''}</span>`;
+  return `<span class="tag-pill" title="${esc(def.description)}"><i style="background:${ARCHETYPE_COLOR[def.archetype]}"></i>${esc(def.name)}${count > 1 ? `<b>x${count}</b>` : ''}</span>`;
 }
 
 export class App {
@@ -199,14 +198,21 @@ export class App {
       e.preventDefault();
       this.handleAction(target.dataset.act!, target.dataset);
     });
+    const showNodeDetail = (e: Event): void => {
+      const el = (e.target as HTMLElement).closest('[data-detail]') as HTMLElement | null;
+      const slot = document.getElementById('node-detail');
+      if (el && slot && el.dataset.detail) slot.textContent = el.dataset.detail;
+    };
     this.uiRoot.addEventListener('pointerover', (e) => {
       const target = e.target as HTMLElement;
       const btn = target.closest('button');
+      showNodeDetail(e);
       if (!btn || btn.disabled) return;
       const rel = e.relatedTarget as Node | null;
       if (rel && btn.contains(rel)) return;
       this.sound.play('ui_hover');
     });
+    this.uiRoot.addEventListener('focusin', (e) => showNodeDetail(e));
     this.uiRoot.addEventListener('input', (e) => this.handleUiInput(e));
     this.uiRoot.addEventListener('change', (e) => this.handleUiChange(e));
     this.uiRoot.addEventListener('keydown', (e) => {
@@ -234,6 +240,11 @@ export class App {
   private handleEscape(): void {
     if (!this.ready) return;
     if (this.screen === 'settings') {
+      if (this.howToOpen) {
+        this.howToOpen = false;
+        this.renderSettings();
+        return;
+      }
       if (this.conflict) {
         this.conflict = null;
         this.renderSettings();
@@ -244,11 +255,6 @@ export class App {
     }
     if (this.screen === 'combat' && this.paused) {
       this.resumeGame();
-      return;
-    }
-    if (this.screen === 'title' && this.howToOpen) {
-      this.howToOpen = false;
-      this.renderTitle();
       return;
     }
     if (this.screen === 'style') {
@@ -344,71 +350,60 @@ export class App {
   private renderTitle(): void {
     this.screen = 'title';
     const saved = this.savedRunExists ? loadSavedRun() : null;
-    const totalTime = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—';
-    const savedLine = saved ? esc(`${STYLE_BY_ID[saved.style].name.toUpperCase()} · ${saved.path.length}/7 ROOMS · ${saved.ascension > 0 ? `ASC ${saved.ascension}` : 'STANDARD'}`) : '';
+    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—';
     const primaryBtn = saved
-      ? `<button class="btn btn--yellow btn--large btn--primary" data-act="continue-run">Continue Run <span class="key">${esc(STYLE_BY_ID[saved.style].name)} · Room ${Math.min(7, saved.nextStep + 1)}</span></button>
-         <button class="btn btn--ghost btn--wide btn--half" data-act="open-style">Start New Run</button>`
-      : `<button class="btn btn--large btn--primary" data-act="open-style">Start Night Run <span class="key">Enter the district</span></button>`;
+      ? `<button class="btn btn--paper btn--hero" data-act="continue-run">Continue Run <span class="arrow" aria-hidden="true">→</span></button>`
+      : `<button class="btn btn--paper btn--hero" data-act="open-style">Start Night Run <span class="arrow" aria-hidden="true">→</span></button>`;
+    const stats = [
+      `<span><b>${this.meta.inkMarks}</b> ink marks</span>`,
+      `<span><b>${this.meta.wins}</b> wins</span>`,
+      `<span>best <b>${best}</b></span>`,
+      `<span>combo <b>${this.meta.bestCombo}</b></span>`,
+      ...(this.meta.wins > 0 ? [`<span>ascension <b>0–${maxAscension(this.meta)}</b></span>`] : []),
+    ].join(`<i>·</i>`);
 
     this.uiRoot.innerHTML = `
       <div class="screen screen--title">
-        <div class="title-badge">ROGUELIKE BEAT 'EM UP<br/>NIGHT RUN v1.0</div>
         <div class="title-wrap">
-          <div class="title-kicker">A ROGUELIKE BEAT 'EM UP</div>
           <h1 class="logo">NEON <span class="ink-word">INK</span></h1>
-          <div class="title-tagline">TAKE BACK THE COLOR.</div>
-          <p class="title-blurb">Fight through the drained Night Market, stack Ink Tags, and paint the Chroma Syndicate out of the picture — one run at a time.</p>
           <div class="title-menu">
             ${primaryBtn}
-            <button class="btn btn--ghost btn--half" data-act="open-hideout">Hideout <span class="key">${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
-            <button class="btn btn--ghost btn--half" data-act="open-settings-title">Controls & Options</button>
-            <button class="btn btn--ghost btn--wide" data-act="open-howto">How to Play</button>
-            ${saved ? `<div class="tiny muted" style="grid-column:1/-1; margin-top:2px;">RUN IN PROGRESS — ${savedLine}</div>` : ''}
+            ${saved ? `<button class="btn btn--title" data-act="open-style">New Run</button>` : ''}
+            <button class="btn btn--title" data-act="open-hideout">Hideout <span>${this.meta.inkMarks} marks · ${this.meta.unlocks.length}/${UNLOCKS.length}</span></button>
+            <button class="btn btn--title" data-act="open-settings-title">Options</button>
           </div>
-          <div class="title-meta">
-            <span class="chip chip--yellow">INK MARKS <b>${this.meta.inkMarks}</b></span>
-            <span class="chip chip--cyan">WINS <b>${this.meta.wins}</b></span>
-            <span class="chip">BEST RUN <b>${totalTime}</b></span>
-            <span class="chip">BEST COMBO <b>${this.meta.bestCombo}</b></span>
-            ${this.meta.wins > 0 ? `<span class="chip chip--magenta">ASCENSION <b>0–${maxAscension(this.meta)}</b></span>` : ''}
-          </div>
+          <div class="title-stats">${stats}</div>
         </div>
-        <div class="title-foot">
-          <span>KEYBOARD + CONTROLLER · FULLY REMAPPABLE · 3 INPUT PROFILES</span>
-          <span class="title-version">CODE-DRAWN · SYNTH AUDIO · 60 FPS TARGET</span>
-        </div>
-        ${this.howToOpen ? this.howToHtml() : ''}
       </div>`;
   }
 
   private howToHtml(): string {
     return `
       <div class="overlay" data-act="howto-backdrop">
-        <div class="panel panel--pad" style="width: 760px; max-height: 610px; overflow-y: auto; padding: 22px 26px;" data-act="noop">
-          <div class="row row--between" style="margin-bottom: 10px;">
-            <div class="screen-title" style="font-size: 30px;">HOW TO <em>PLAY</em></div>
-            <button class="btn btn--ghost btn--small" data-act="close-howto">Close</button>
+        <div class="howto-panel" data-act="noop">
+          <div class="overlay-head">
+            <h2 class="overlay-title">HOW TO PLAY</h2>
+            <button class="btn btn--quiet btn--small" data-act="close-howto">Close</button>
           </div>
-          <div class="comic-grid" style="grid-template-columns: 1fr 1fr; gap: 12px;">
-            <div class="panel panel--pad" style="padding: 13px 14px;">
-              <h3 class="cyan" style="font-family: var(--font-display); font-size: 14px; letter-spacing: 0.6px; margin-bottom: 6px;">1 · PICK YOUR ROUTE</h3>
-              <p class="small" style="line-height: 1.35; color: var(--paper); font-weight: 500;">Each Night Run is six rooms + The Curator. Skirmish and Elite rooms drop Ink Tags; Supply sells gear for Chroma; Refuge heals or grants a random tag. The full map is visible from the start.</p>
-            </div>
-            <div class="panel panel--pad" style="padding: 13px 14px;">
-              <h3 class="cyan" style="font-family: var(--font-display); font-size: 14px; letter-spacing: 0.6px; margin-bottom: 6px;">2 · FIGHT WITH STYLE</h3>
-              <p class="small" style="line-height: 1.35; color: var(--paper); font-weight: 500;">Attack chains Jab → Cross → Finisher. Dash through attacks with brief invulnerability; jump to avoid low hits, then Attack in the air for a dive kick. Fill the Ink meter to 100 and fire an Ink Burst. When an enemy flashes a warning shape, move or dash out.</p>
-            </div>
-            <div class="panel panel--pad" style="padding: 13px 14px;">
-              <h3 class="cyan" style="font-family: var(--font-display); font-size: 14px; letter-spacing: 0.6px; margin-bottom: 6px;">3 · BUILD YOUR RUN</h3>
-              <p class="small" style="line-height: 1.35; color: var(--paper); font-weight: 500;">Stack Ink Tags across Fists, Flow, Ink, and Grit. Thick Skin, Fresh Coat, and Second Wind keep you alive; Echo Jab, Splat Dash, Aftershock and Chromatic Echo turn fights into fireworks. Tags reset when the run ends — Ink Marks and Hideout unlocks stay.</p>
-            </div>
-            <div class="panel panel--pad" style="padding: 13px 14px;">
-              <h3 class="cyan" style="font-family: var(--font-display); font-size: 14px; letter-spacing: 0.6px; margin-bottom: 6px;">4 · MAKE IT YOURS</h3>
-              <p class="small" style="line-height: 1.35; color: var(--paper); font-weight: 500;">Open Controls & Options to remap every keyboard action and controller button, save three independent profiles, tune stick deadzone, vibration, screen shake, and volume. Esc and controller Start always pause. Controller movement uses the left stick and D-pad.</p>
-            </div>
+          <div class="howto-grid">
+            <section>
+              <h3>Route</h3>
+              <p>Each Night Run is six rooms and The Curator. Skirmish and Elite rooms drop Ink Tags; Supply sells upgrades for Chroma; Refuge heals or grants a random tag.</p>
+            </section>
+            <section>
+              <h3>Fight</h3>
+              <p>Attack chains Jab → Cross → Finisher. Dash through attacks with brief invulnerability; jump then Attack for a dive kick. Fill Ink to 100 and fire an Ink Burst. Move or dash out of warning shapes.</p>
+            </section>
+            <section>
+              <h3>Build</h3>
+              <p>Stack Ink Tags across Fists, Flow, Ink and Grit. Tags reset when the run ends; Ink Marks and Hideout unlocks stay. Win once to unlock Ascension 0–5.</p>
+            </section>
+            <section>
+              <h3>Controls</h3>
+              <p>Remap every keyboard action and controller button, save three profiles, and tune deadzone, vibration, screen shake and volume in Options. Esc and controller Start always pause.</p>
+            </section>
           </div>
-          <div class="note-box note-box--cyan" style="margin-top: 12px;"><b>Death ends the run.</b> You keep the Ink Marks you earned and can spend them in the Hideout. Win once to unlock Ascension 0–5 for harder runs.</div>
+          <p class="howto-note"><b>Death ends the run.</b> You keep the Ink Marks you earned and can spend them in the Hideout.</p>
         </div>
       </div>`;
   }
@@ -424,34 +419,34 @@ export class App {
     const cards = UNLOCKS.map((u) => {
       const owned = this.meta.unlocks.includes(u.id);
       const afford = this.meta.inkMarks >= u.cost;
+      const tint = u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)';
       return `
-        <div class="unlock-card panel ${owned ? 'is-owned' : 'is-locked'}">
-          <div class="unlock-top">
-            <div class="unlock-icon" style="background:${u.kind === 'style' ? 'var(--magenta)' : u.kind === 'tag' ? 'var(--yellow)' : 'var(--green)'}; color:#0a0f1c;">${u.glyph}</div>
-            <span class="unlock-kind">${u.kind.toUpperCase()}</span>
+        <div class="unlock-card ${owned ? 'is-owned' : 'is-locked'}">
+          <div class="unlock-icon" style="background:${tint}; color:#0a0f1c;">${u.glyph}</div>
+          <div class="unlock-body">
+            <div class="unlock-kind">${u.kind}</div>
+            <div class="unlock-name">${esc(u.name)}</div>
+            <div class="unlock-desc">${esc(u.description)}</div>
           </div>
-          <div class="unlock-name">${esc(u.name)}</div>
-          <div class="unlock-desc">${esc(u.description)}</div>
-          ${owned
-            ? `<div class="unlock-price">✓ UNLOCKED</div>`
-            : `<button class="btn btn--small ${afford ? 'btn--yellow' : ''}" data-act="buy-unlock" data-unlock="${u.id}" ${afford ? '' : 'disabled'}>Unlock · ${u.cost} marks</button>`}
+          <div class="unlock-side">
+            ${owned
+              ? `<span class="unlock-owned">Owned</span>`
+              : `<button class="btn btn--small ${afford ? 'btn--outline-yellow' : 'btn--quiet'}" data-act="buy-unlock" data-unlock="${u.id}" ${afford ? '' : 'disabled'}>${u.cost} marks</button>`}
+          </div>
         </div>`;
     }).join('');
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll">
+      <div class="screen screen--hideout">
         <div class="screen-head">
           <div>
-            <div class="screen-kicker">HIDEOUT</div>
-            <h2 class="screen-title">SPEND YOUR <em>INK MARKS</em></h2>
-            <p class="screen-sub">Permanent unlocks apply to future Night Runs. You have <b class="yellow">${this.meta.inkMarks} Ink Marks</b> to spend.</p>
+            <h2 class="screen-title">INK MARKS</h2>
+            <p class="screen-sub">Permanent unlocks for future runs. You have <b class="yellow">${this.meta.inkMarks} Ink Marks</b>.</p>
           </div>
-          <div class="row">
-            <span class="chip chip--yellow">INK MARKS <b>${this.meta.inkMarks}</b></span>
-            <button class="btn btn--ghost btn--small" data-act="go-title">← Title</button>
+          <div class="head-actions">
+            <button class="btn btn--quiet btn--small" data-act="go-title">← Title</button>
           </div>
         </div>
         <div class="hideout-grid">${cards}</div>
-        <p class="small muted" style="margin-top: 12px;">Win a Night Run to unlock Ascension 0–5. Ink Marks are earned at the end of every run: 2 per room cleared, 4 per elite defeated, and 15 for defeating The Curator.</p>
       </div>`;
   }
 
@@ -470,65 +465,48 @@ export class App {
     const styleCards = STYLES.map((s) => {
       const unlocked = isStyleUnlocked(s.id, this.meta);
       const selected = this.selectedStyle === s.id;
-      const check = unlocked ? (selected ? 'SELECTED' : 'CHOOSE') : `LOCKED · ${UNLOCK_BY_ID[s.unlockId!]?.cost ?? '?'} marks`;
+      const check = unlocked ? (selected ? 'Selected' : 'Choose') : `Locked · ${UNLOCK_BY_ID[s.unlockId!]?.cost ?? '?'} marks`;
       return `
         <button class="style-card ${selected ? 'is-selected' : ''} ${unlocked ? '' : 'is-locked'}" data-act="select-style" data-style="${s.id}" ${unlocked ? '' : 'disabled'}>
-          <div class="style-glyph" style="background:${s.color}">${s.glyph}</div>
-          <div>
-            <div class="style-name">${esc(s.name)}</div>
-            <div class="style-tagline" style="color:${s.color}">${esc(s.tagline.toUpperCase())}</div>
-            <div class="style-desc">${esc(s.description)}</div>
-          </div>
-          <div class="style-check ${unlocked ? '' : 'is-locked'}">${check}</div>
+          <span class="style-glyph" style="background:${s.color}">${s.glyph}</span>
+          <span class="style-info">
+            <span class="style-name">${esc(s.name)}</span>
+            <span class="style-tagline" style="color:${s.color}">${esc(s.tagline)}</span>
+            <span class="style-desc">${esc(s.description)}</span>
+          </span>
+          <span class="style-check ${unlocked ? '' : 'is-locked'}">${check}</span>
         </button>`;
     }).join('');
 
     const ascPills = ASCENSIONS.map((a) => {
       const enabled = a.level <= ascMax;
       const active = this.selectedAscension === a.level;
-      return `<button class="pill ${active ? 'is-active' : ''}" data-act="select-asc" data-asc="${a.level}" ${enabled ? '' : 'disabled'} title="${esc(a.description)}">${a.level === 0 ? '0 · STANDARD' : `ASC ${a.level}`}</button>`;
+      return `<button class="pill ${active ? 'is-active' : ''}" data-act="select-asc" data-asc="${a.level}" ${enabled ? '' : 'disabled'} title="${esc(a.description)}">${a.level === 0 ? 'Standard' : `Asc ${a.level}`}</button>`;
     }).join('');
     const ascDef = ASCENSIONS[this.selectedAscension] ?? ASCENSIONS[0]!;
     const preferredSeed = `INK-${makeSeed('').replace(/^-/, '')}`;
+    const best = this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—';
 
     this.uiRoot.innerHTML = `
-      <div class="screen">
+      <div class="screen screen--style">
         <div class="screen-head">
-          <div>
-            <div class="screen-kicker">START A NIGHT RUN</div>
-            <h2 class="screen-title">PICK YOUR <em>STYLE</em></h2>
-            <p class="screen-sub">One run, three districts, six rooms, one Curator. Choose how you want to paint the town.</p>
-          </div>
-          <button class="btn btn--ghost btn--small" data-act="go-title">← Title</button>
+          <h2 class="screen-title">Choose your <em>style</em></h2>
+          <button class="btn btn--quiet btn--small" data-act="go-title">← Title</button>
         </div>
         <div class="style-layout">
-          <div class="style-list">
-            ${styleCards}
-            <div class="note-box note-box--cyan small" style="margin-top: 2px;"><b>Roguelike rules:</b> rooms, shops, rewards and encounters are rolled from the run seed. Death ends the run; Ink Marks and Hideout unlocks persist. Rooms get a taste of their district's color back every time you clear one.</div>
-          </div>
+          <div class="style-list">${styleCards}</div>
           <div class="style-side">
-            <div class="panel panel--pad">
-              <div class="summary-stats">
-                <div class="summary-stat"><span>INK MARKS</span><b class="yellow">${this.meta.inkMarks}</b></div>
-                <div class="summary-stat"><span>RUNS / WINS</span><b>${this.meta.runs} / ${this.meta.wins}</b></div>
-                <div class="summary-stat"><span>BEST RUN</span><b>${this.meta.bestTimeMs !== null ? fmtTime(this.meta.bestTimeMs) : '—'}</b></div>
-                <div class="summary-stat"><span>UNLOCKS</span><b>${this.meta.unlocks.length}/${UNLOCKS.length}</b></div>
-              </div>
-            </div>
-            <div class="panel panel--pad">
-              <label class="field-label" for="seed-input">RUN SEED <span class="muted" style="font-family: var(--font-body); letter-spacing: 0; font-weight: 500;">(optional)</span></label>
+            <div class="style-meta"><b>${this.meta.inkMarks}</b> marks <i>·</i> ${this.meta.unlocks.length}/${UNLOCKS.length} unlocked <i>·</i> best <b>${best}</b></div>
+            <div class="field-block">
+              <label class="field-label" for="seed-input">Seed <span>optional</span></label>
               <input id="seed-input" class="input" type="text" maxlength="20" spellcheck="false" autocomplete="off" placeholder="${esc(preferredSeed)}" value="${esc(this.seedInput)}" />
-              <div class="tiny muted" style="margin-top: 5px;">Same seed + style = same map and encounters. Leave blank for a fresh seed.</div>
             </div>
-            <div class="panel panel--pad">
-              <span class="field-label">ASCENSION</span>
+            <div class="field-block">
+              <div class="field-label">Ascension</div>
               <div class="pill-row">${ascPills}</div>
-              <div class="small" style="margin-top: 8px; line-height: 1.25;"><b class="yellow">${esc(ascDef.name)}</b><br/><span class="muted">${ascMax === 0 ? 'Win a Night Run once to unlock Ascension difficulty levels 1–5.' : esc(ascDef.description)}</span></div>
+              <div class="asc-desc"><b>${esc(ascDef.name)}</b><span>${ascMax === 0 ? 'Win a Night Run once to unlock Ascension 1–5.' : esc(ascDef.description)}</span></div>
             </div>
-            <div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px;">
-              <button class="btn btn--magenta btn--large btn--block" data-act="begin-run">Start Night Run →</button>
-              <div class="tiny muted" style="text-align: center;">Style: <b style="color: var(--paper);">${esc(STYLE_BY_ID[this.selectedStyle].name)}</b> · Ascension <b style="color: var(--paper);">${this.selectedAscension}</b></div>
-            </div>
+            <button class="btn btn--paper btn--hero" data-act="begin-run">Start Night Run <span class="arrow" aria-hidden="true">→</span></button>
           </div>
         </div>
       </div>`;
@@ -536,32 +514,30 @@ export class App {
 
   private renderIntro(): void {
     this.screen = 'intro';
+    const run = this.run;
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll" style="background: rgba(5,8,16,0.88);">
+      <div class="screen screen--intro">
         <div class="screen-head">
-          <div>
-            <div class="screen-kicker">NIGHT RUN · PROLOGUE</div>
-            <h2 class="screen-title">THE CITY LOST ITS <span class="accent-magenta">COLOR</span></h2>
-          </div>
-          <button class="btn btn--ghost btn--small" data-act="intro-back">← Back</button>
+          <h2 class="screen-title">The city lost its <em>color</em></h2>
+          <button class="btn btn--quiet btn--small" data-act="intro-back">← Back</button>
         </div>
         <div class="comic-grid">
-          <div class="comic-panel panel">
-            <div class="comic-art comic-art--1"><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div><div class="big-glyph" style="position:absolute; right:18px; top:12px; font-size:40px; color:rgba(241,236,226,0.14);">01</div></div>
-            <div class="comic-text"><div class="comic-no">PANEL 01 · THE DRAIN</div><h3>Overnight, the neon went grey.</h3><p>The Chroma Syndicate switched on their Drain towers and siphoned the Night Market dry. Lanterns dimmed. Arcades went dark. The color was gone.</p></div>
+          <div class="comic-panel">
+            <div class="comic-art comic-art--1"><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div><span class="comic-glyph">01</span></div>
+            <div class="comic-text"><h3>Overnight, the neon went grey.</h3><p>The Chroma Syndicate switched on their Drain towers and siphoned the Night Market dry.</p></div>
           </div>
-          <div class="comic-panel panel">
-            <div class="comic-art comic-art--2"><div class="art-eye"></div><div class="big-glyph" style="position:absolute; right:18px; bottom:12px; font-size:24px; color:rgba(241,236,226,0.16);">CURATOR</div></div>
-            <div class="comic-text"><div class="comic-no">PANEL 02 · THE CURATOR</div><h3>One curator keeps every shade.</h3><p>At the top of the Rooftop Marquee, The Curator guards the stolen palette with a paint roller the size of a streetlamp. Nobody has taken a color back.</p></div>
+          <div class="comic-panel">
+            <div class="comic-art comic-art--2"><div class="art-eye"></div><span class="comic-glyph">CURATOR</span></div>
+            <div class="comic-text"><h3>One curator keeps every shade.</h3><p>At the top of the Rooftop Marquee, The Curator guards the stolen palette with a roller the size of a streetlamp.</p></div>
           </div>
-          <div class="comic-panel panel">
-            <div class="comic-art comic-art--3"><div class="art-rays"></div><div class="big-glyph">RIN</div><div class="art-bars"><i></i><i></i><i></i><i></i><i></i></div></div>
-            <div class="comic-text"><div class="comic-no">PANEL 03 · ONE CAN LEFT</div><h3>Rin has a plan and a full ink tank.</h3><p>Six rooms. Three districts. One very large brush to break. Every fight she wins throws a little color back into the street — and every Ink Tag makes her harder to stop.</p></div>
+          <div class="comic-panel">
+            <div class="comic-art comic-art--3"><div class="art-rays"></div><span class="comic-glyph">RIN</span></div>
+            <div class="comic-text"><h3>Rin has a plan and one full can.</h3><p>Six rooms. Three districts. Every fight she wins throws a little color back into the street.</p></div>
           </div>
         </div>
-        <div class="row row--between" style="margin-top: auto; padding-top: 16px;">
-          <div class="small muted">You are <b class="cyan">Rin</b>. Style <b class="yellow">${esc(STYLE_BY_ID[this.run?.style ?? 'street'].name)}</b> · Ascension <b class="yellow">${this.run?.ascension ?? 0}</b> · Seed <b class="yellow">${esc(this.run?.seed ?? '')}</b></div>
-          <button class="btn btn--magenta btn--large" data-act="intro-done">Hit the Streets →</button>
+        <div class="intro-foot">
+          <div class="intro-meta">Rin <i>·</i> ${esc(STYLE_BY_ID[run?.style ?? 'street'].name)}${run && run.ascension > 0 ? ` <i>·</i> Asc ${run.ascension}` : ''} <i>·</i> ${esc(run?.seed ?? '')}</div>
+          <button class="btn btn--paper" data-act="intro-done">Hit the streets <span class="arrow" aria-hidden="true">→</span></button>
         </div>
       </div>`;
   }
@@ -616,13 +592,16 @@ export class App {
     const clickable = status === 'available';
     const disabled = !clickable ? 'disabled' : '';
     const act = clickable ? `data-act="choose-node" data-node="${node.id}"` : '';
+    const tint = node.type === 'skirmish' ? 'var(--cyan)' : node.type === 'elite' ? 'var(--yellow)' : node.type === 'supply' ? 'var(--green)' : node.type === 'refuge' ? 'var(--orange)' : 'var(--magenta)';
+    const detail = node.type === 'boss'
+      ? (run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run')
+      : meta.subtitle;
+    const state = status === 'cleared' ? `<span class="node-state">✓</span>` : status === 'skipped' ? `<span class="node-state">—</span>` : `<span class="node-state node-state--go">→</span>`;
     return `
-      <button class="${cls.join(' ')}" ${act} ${disabled}>
-        <span class="node-icon" style="background:${node.type === 'skirmish' ? 'var(--cyan)' : node.type === 'elite' ? 'var(--yellow)' : node.type === 'supply' ? 'var(--green)' : node.type === 'refuge' ? 'var(--orange)' : 'var(--magenta)'}; color:#0a0f1c;">${meta.glyph}</span>
-        <span>
-          <span class="node-label">${esc(node.label)}${status === 'skipped' ? ' <small class="muted" style="font-family:var(--font-body); font-weight:600;">· skipped</small>' : ''}</span>
-          <span class="node-sub" style="display:block;">${esc(node.type === 'boss' ? (run.ascension > 0 ? 'Final boss · Ascension ' + run.ascension : 'Final boss of the Night Run.') : meta.subtitle)}</span>
-        </span>
+      <button class="${cls.join(' ')}" ${act} ${disabled} data-detail="${esc(detail)}">
+        <span class="node-icon" style="background:${tint}; color:#0a0f1c;">${meta.glyph}</span>
+        <span class="node-label">${esc(node.label)}</span>
+        ${state}
       </button>`;
   }
 
@@ -653,66 +632,50 @@ export class App {
         } else {
           for (const n of nodes) rows += this.nodeButtonHtml(run, n, 'future');
         }
-        inner += `<div class="step-label">ROOM ${String(s + 1).padStart(2, '0')}${statusBase === 'current' ? ' · CHOOSE ONE' : ''}</div><div class="node-list">${rows}</div>`;
+        inner += `<div class="step"><div class="step-label">Room ${String(s + 1).padStart(2, '0')}${statusBase === 'current' ? '<b> · pick one</b>' : ''}</div><div class="node-list">${rows}</div></div>`;
       }
       if (d === 3) {
         const bossStatus = next > 6 ? 'cleared' : next === 6 ? 'available' : 'future';
-        inner += `<div class="boss-row"><div class="step-label">FINAL ROOM${next === 6 ? ' · BOSS' : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossStatus === 'available' ? 'available' : bossStatus === 'cleared' ? 'cleared' : 'future')}</div></div>`;
+        inner += `<div class="step boss-row"><div class="step-label">Final room${next === 6 ? '<b> · boss</b>' : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossStatus === 'available' ? 'available' : bossStatus === 'cleared' ? 'cleared' : 'future')}</div></div>`;
       }
       return `
-        <div class="district-col panel">
-          <div>
-            <div class="district-head"><div><div class="district-no">DISTRICT 0${d}</div><div class="district-name">${esc(DISTRICT_NAMES[d])}</div></div><div class="tiny muted" style="text-align:right; max-width:112px; line-height:1.35;">${esc(DISTRICT_SUBTITLES[d])}</div></div>
-          </div>
+        <div class="district-col">
+          <div class="district-head"><span class="district-no">0${d}</span><span class="district-name">${esc(DISTRICT_NAMES[d])}</span></div>
           ${inner}
         </div>`;
     }).join('');
 
     const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
-    const tagsHtml = tagEntries.length > 0 ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No Ink Tags yet. Clear a Skirmish or Elite room to earn one.</span>`;
+    const tagTotal = tagEntries.reduce((a, [, c]) => a + c, 0);
+    const tagsHtml = tagEntries.length > 0 ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
     const hpPct = Math.round((run.hp / run.maxHp) * 100);
     const inkPct = Math.round((run.ink / BASE_INK_CAP) * 100);
     const style = STYLE_BY_ID[run.style];
     this.uiRoot.innerHTML = `
-      <div class="screen">
-        <div class="screen-head" style="margin-bottom: 10px;">
-          <div>
-            <div class="screen-kicker">NIGHT RUN · SEED ${esc(run.seed)}</div>
-            <h2 class="screen-title" style="font-size: 32px;">CHOOSE YOUR <em>ROUTE</em></h2>
+      <div class="screen screen--map">
+        <div class="map-top">
+          <div class="map-heading">
+            <h2 class="screen-title">Choose your <em>route</em></h2>
+            <div class="map-runline">${esc(style.name)}${run.ascension > 0 ? ` · Ascension ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)}</div>
           </div>
-          <div class="row">
-            <span class="chip chip--cyan">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span>
-            <span class="chip chip--magenta">ROOMS CLEARED <b>${run.path.length}/7</b></span>
+          <div class="map-vitals">
+            <div class="vital"><span>HP</span><div class="mini-bar mini-bar--hp"><i style="width:${hpPct}%"></i></div><b>${run.hp}/${run.maxHp}</b></div>
+            <div class="vital"><span>Ink</span><div class="mini-bar mini-bar--ink"><i style="width:${inkPct}%"></i></div><b>${run.ink}/${BASE_INK_CAP}</b></div>
+            <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
+            <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/7</b></div>
           </div>
         </div>
         <div class="map-body">
           <div class="map-districts">${districtCols}</div>
-          <div class="map-side">
-            <div class="panel">
-              <div class="side-title">RIN · LOADOUT</div>
-              <div class="hp-ink-bars">
-                <div class="row row--between small"><span class="muted">HEALTH</span><b class="mono">${run.hp} / ${run.maxHp}</b></div>
-                <div class="mini-bar mini-bar--hp"><i style="width:${hpPct}%"></i></div>
-                <div class="row row--between small"><span class="muted">INK (CARRIES OVER)</span><b class="mono">${run.ink} / ${BASE_INK_CAP}</b></div>
-                <div class="mini-bar mini-bar--ink"><i style="width:${inkPct}%"></i></div>
-              </div>
-              <div style="margin-top: 10px;">
-                <div class="stat-line"><span>Chroma</span><b class="yellow mono">${run.chroma}</b></div>
-                <div class="stat-line"><span>Reward rerolls</span><b class="mono">${run.rerolls}</b></div>
-                <div class="stat-line"><span>Chroma earned</span><b class="mono">${run.stats.chromaEarned}</b></div>
-                <div class="stat-line"><span>Kills</span><b class="mono">${run.stats.kills}</b></div>
-                <div class="stat-line"><span>Max combo</span><b class="mono">${run.stats.maxCombo}</b></div>
-              </div>
-            </div>
-            <div class="panel" style="flex:1 1 auto; overflow:hidden; display:flex; flex-direction:column;">
-              <div class="side-title">INK TAGS (${tagEntries.reduce((a, [, c]) => a + c, 0)})</div>
-              <div class="tag-strip">${tagsHtml}</div>
-            </div>
-            <div class="panel" style="padding: 10px 12px;">
-              <button class="btn btn--small btn--block ${this.abandonArmed ? 'btn--danger' : 'btn--ghost'}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
-              <div class="tiny muted" style="margin-top: 6px; line-height: 1.25;">${this.abandonArmed ? 'Click again to end this run. You keep partial Ink Marks.' : 'Ends the run as a defeat. You keep Ink Marks earned so far.'}</div>
-            </div>
-          </div>
+        </div>
+        <div class="map-tags">
+          <span class="tags-label">Ink Tags${tagTotal > 0 ? ` <b>${tagTotal}</b>` : ''}</span>
+          <div class="tag-strip">${tagsHtml}</div>
+        </div>
+        <div class="map-foot">
+          <span class="node-detail" id="node-detail">${next === 6 ? 'The Curator waits in the final room.' : 'Pick an available room to continue.'}</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
         </div>
       </div>`;
   }
@@ -735,24 +698,23 @@ export class App {
       return tagCardHtml(def, { count: tagCount(run.tags, id), action: 'choose-reward', dataTag: `data-tag="${id}"`, footer: tagCount(run.tags, id) > 0 ? `Stack ${tagCount(run.tags, id)} → ${tagCount(run.tags, id) + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique') });
     }).join('');
     const owned = Object.entries(run.tags).filter(([, c]) => c > 0);
-    const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">Your first Ink Tag will appear here.</span>`;
+    const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll" style="background: linear-gradient(180deg, rgba(5,8,16,0.86), rgba(5,8,16,0.95));">
-        <div class="screen-head" style="margin-bottom: 10px;">
+      <div class="screen screen--reward">
+        <div class="screen-head">
           <div>
-            <div class="screen-kicker">${esc(nodeLabel.toUpperCase())} CLEARED · PICK ONE INK TAG</div>
-            <h2 class="screen-title">CHOOSE YOUR <em>EDGE</em></h2>
-            <p class="screen-sub">${reward.elite ? 'Elite rooms roll better rarities. ' : ''}Tags stack or combine for the rest of this run — they reset when the run ends.</p>
+            <h2 class="screen-title">Choose an <em>Ink Tag</em></h2>
+            <p class="screen-sub">${nodeLabel} cleared${reward.elite ? ' · elite rarities' : ''} · one tag for the rest of this run.</p>
           </div>
-          <div class="row"><span class="chip chip--yellow">CHROMA <b>${run.chroma}</b></span><span class="chip chip--cyan">HP <b>${run.hp}/${run.maxHp}</b></span></div>
+          <div class="head-meta">Chroma <b class="yellow">${run.chroma}</b> <i>·</i> HP <b>${run.hp}/${run.maxHp}</b></div>
         </div>
         <div class="reward-grid">${cards}</div>
-        <div class="reward-actions" style="margin-top: 14px;">
-          <button class="btn btn--ghost" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>↻ Reroll choices <span class="key">${run.rerolls} token${run.rerolls === 1 ? '' : 's'} left</span></button>
-          <span class="small muted">Pick the tag that best fits your build. Rerolling spends one token.</span>
+        <div class="reward-actions">
+          <button class="btn btn--quiet" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>↻ Reroll <span class="count">${run.rerolls}</span></button>
+          <span class="reward-hint">${run.rerolls > 0 ? `${run.rerolls} reroll token${run.rerolls === 1 ? '' : 's'} left` : 'No rerolls left'}</span>
         </div>
-        <div class="panel panel--pad" style="margin-top: 12px; padding: 10px 14px;">
-          <div class="side-title" style="margin-bottom: 6px;">YOUR INK TAGS</div>
+        <div class="owned-row">
+          <span class="tags-label">Your tags</span>
           <div class="owned-strip">${ownedHtml}</div>
         </div>
       </div>`;
@@ -770,51 +732,46 @@ export class App {
     this.scene.setShowcase(node.district, true);
     const offersHtml = shop.offers.map((o) => this.shopOfferHtml(run, o)).join('');
     this.uiRoot.innerHTML = `
-      <div class="screen">
+      <div class="screen screen--shop">
         <div class="screen-head">
           <div>
-            <div class="screen-kicker">${esc(DISTRICT_NAMES[node.district].toUpperCase())} · SUPPLY</div>
-            <h2 class="screen-title">VENDING <em>MACHINE</em></h2>
-            <p class="screen-sub">Spend Chroma on one run-saving upgrade. Prices rise with district and Ascension.</p>
+            <h2 class="screen-title">Supply <em>stop</em></h2>
+            <p class="screen-sub">${esc(DISTRICT_NAMES[node.district])} · one upgrade for the road.</p>
           </div>
-          <div class="row">
-            <span class="chip chip--yellow">CHROMA <b>${run.chroma}</b></span>
-            <span class="chip chip--cyan">HP <b>${run.hp}/${run.maxHp}</b></span>
-            <span class="chip">REROLLS <b>${run.rerolls}</b></span>
-          </div>
+          <div class="head-meta">Chroma <b class="yellow">${run.chroma}</b> <i>·</i> HP <b>${run.hp}/${run.maxHp}</b> <i>·</i> Rerolls <b>${run.rerolls}</b></div>
         </div>
         <div class="shop-grid">${offersHtml}</div>
-        <div class="row row--between" style="margin-top: auto; padding-top: 14px;">
-          <span class="small muted">All sales are final. Unspent Chroma is lost when the run ends.</span>
-          <button class="btn btn--yellow" data-act="leave-shop">Leave Supply →</button>
+        <div class="screen-foot">
+          <span class="foot-note">Unspent Chroma is lost when the run ends.</span>
+          <button class="btn btn--paper" data-act="leave-shop">Leave supply <span class="arrow" aria-hidden="true">→</span></button>
         </div>
       </div>`;
   }
 
   private shopOfferHtml(run: RunState, o: ShopOffer): string {
     const check = canBuyOffer(run, o);
-    let icon = '?'; let bg = 'var(--green)'; let iconColor = 'var(--ink)'; let extra = '';
+    let icon = '?'; let bg = 'var(--green)'; let iconColor = 'var(--ink)'; let meta = '';
     if (o.kind === 'tag' && o.tagId) {
       const def = TAG_BY_ID[o.tagId]!;
       icon = def.glyph; bg = ARCHETYPE_COLOR[def.archetype]; iconColor = 'var(--ink)';
-      extra = `<div class="row row--between"><span class="tiny muted">${ARCHETYPE_LABEL[def.archetype]} · ${def.rarity.toUpperCase()}</span><span class="tiny muted">${tagCount(run.tags, def.id) > 0 ? `Stack ${tagCount(run.tags, def.id)} → ${tagCount(run.tags, def.id) + 1}` : (def.stackable ? 'New' : 'Unique')}</span></div>`;
+      const cnt = tagCount(run.tags, def.id);
+      meta = `${def.rarity} · ${ARCHETYPE_LABEL[def.archetype].toLowerCase()} · ${cnt > 0 ? `stack ${cnt} → ${cnt + 1}` : (def.stackable ? 'new' : 'unique')}`;
     } else if (o.kind === 'heal') {
-      icon = 'HP'; bg = 'var(--green)';
+      icon = 'HP'; bg = 'var(--green)'; meta = 'Recovery';
     } else if (o.id === 'utility-offer' && o.name.includes('Reroll')) {
-      icon = 'RR'; bg = 'var(--cyan)';
+      icon = 'RR'; bg = 'var(--cyan)'; meta = 'Utility';
     } else {
-      icon = 'HP+'; bg = 'var(--yellow)'; extra = `<div class="tiny muted">Permanent for this run.</div>`;
+      icon = 'HP+'; bg = 'var(--yellow)'; meta = 'Permanent this run';
     }
     return `
-      <div class="offer-card panel ${o.sold ? 'is-sold' : ''}">
-        <div class="offer-top">
-          <div class="offer-icon" style="background:${bg}; color:${iconColor}">${icon}</div>
-          <div class="offer-price">${o.price} <span class="tiny muted">CHROMA</span></div>
+      <div class="offer-card ${o.sold ? 'is-sold' : ''}">
+        <div class="offer-icon" style="background:${bg}; color:${iconColor}">${icon}</div>
+        <div class="offer-info">
+          <div class="offer-title"><span class="offer-name">${esc(o.name)}</span><span class="offer-meta">${meta}</span></div>
+          <div class="offer-desc">${esc(o.description)}</div>
         </div>
-        <div class="offer-name">${esc(o.name)}</div>
-        <div class="offer-desc">${esc(o.description)}</div>
-        ${extra}
-        <button class="btn btn--block btn--small ${check.ok ? 'btn--yellow' : 'btn--ghost'}" data-act="buy-offer" data-offer="${o.id}" ${check.ok ? '' : 'disabled'}>${o.sold ? 'Sold' : check.ok ? 'Buy' : esc(check.reason)}</button>
+        <div class="offer-price">${o.price} <span>chroma</span></div>
+        <button class="btn btn--small ${check.ok ? 'btn--outline-yellow' : 'btn--quiet'}" data-act="buy-offer" data-offer="${o.id}" ${check.ok ? '' : 'disabled'}>${o.sold ? 'Sold' : check.ok ? 'Buy' : esc(check.reason)}</button>
       </div>`;
   }
 
@@ -829,34 +786,35 @@ export class App {
     const healAmt = Math.ceil(run.maxHp * 0.3);
     const full = run.hp >= run.maxHp;
     this.uiRoot.innerHTML = `
-      <div class="screen">
+      <div class="screen screen--refuge">
         <div class="screen-head">
           <div>
-            <div class="screen-kicker">${esc(DISTRICT_NAMES[node.district].toUpperCase())} · REFUGE</div>
-            <h2 class="screen-title">A QUIET <em>CORNER</em></h2>
-            <p class="screen-sub">Take a breath before the next room. You can only choose one — then the road moves on.</p>
+            <h2 class="screen-title">A quiet <em>corner</em></h2>
+            <p class="screen-sub">${esc(DISTRICT_NAMES[node.district])} · choose one, then the road moves on.</p>
           </div>
-          <div class="row">
-            <span class="chip chip--cyan">HP <b>${run.hp}/${run.maxHp}</b></span>
-            <span class="chip chip--yellow">CHROMA <b>${run.chroma}</b></span>
-            <button class="btn btn--ghost btn--small" data-act="refuge-back">← Back to map</button>
+          <div class="head-actions">
+            <div class="head-meta">HP <b>${run.hp}/${run.maxHp}</b> <i>·</i> Chroma <b class="yellow">${run.chroma}</b></div>
+            <button class="btn btn--quiet btn--small" data-act="refuge-back">← Map</button>
           </div>
         </div>
         <div class="refuge-grid">
           <button class="choice-card" data-act="refuge-rest" ${full ? 'disabled' : ''}>
-            <div class="choice-icon" style="background: var(--green); color: var(--ink);">HP</div>
-            <h3>REST</h3>
-            <p>Patch up and catch your breath. Heal <b class="good">30% of max HP</b> (${healAmt} HP${full ? ' — already full' : `, up to ${Math.min(run.maxHp, run.hp + healAmt)} HP`}).</p>
-            <span class="choice-go">${full ? 'HP IS FULL — UNAVAILABLE' : 'CHOOSE REST →'}</span>
+            <span class="choice-icon" style="background:var(--green); color:var(--ink);">HP</span>
+            <span class="choice-body">
+              <span class="choice-title">Rest</span>
+              <span class="choice-desc">Heal <b>30% of max HP</b> (${healAmt} HP${full ? ' — already full' : `, up to ${Math.min(run.maxHp, run.hp + healAmt)} HP`}).</span>
+              <span class="choice-go">${full ? 'HP is full' : 'Rest here →'}</span>
+            </span>
           </button>
           <button class="choice-card" data-act="refuge-meditate">
-            <div class="choice-icon" style="background: var(--magenta); color: #1c1016;">TAG</div>
-            <h3>MEDITATE</h3>
-            <p>Sketch a new move into your routine. Gain a <b class="magenta">random Ink Tag</b> from the current pool, including any Hideout unlocks you own.</p>
-            <span class="choice-go">CHOOSE MEDITATE →</span>
+            <span class="choice-icon" style="background:var(--magenta); color:var(--ink);">TG</span>
+            <span class="choice-body">
+              <span class="choice-title">Meditate</span>
+              <span class="choice-desc">Gain a <b class="magenta">random Ink Tag</b> from the current pool, including Hideout unlocks.</span>
+              <span class="choice-go">Meditate →</span>
+            </span>
           </button>
         </div>
-        <div class="small muted" style="margin-top: 16px; text-align:center;">Refuge heals trigger Fresh Coat too. Choosing neither is free — back out to reconsider your route.</div>
       </div>`;
   }
 
@@ -904,21 +862,21 @@ export class App {
     this.hudEl.classList.remove('is-hidden');
     this.hudEl.innerHTML = `
       <div class="hud-top">
-        <div class="hud-card hud-player">
-          <div class="hud-name">RIN <span style="background:${style.color}; color:#080812;">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
+        <div class="hud-player">
+          <div class="hud-name">RIN <span class="hud-style" style="color:${style.color}">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
           <div class="bar bar-hp"><i id="hud-hp-fill"></i><span id="hud-hp-text">100 / 100</span></div>
           <div class="bar bar-ink" id="hud-ink-bar"><i id="hud-ink-fill"></i><span id="hud-ink-text">INK 0 / 100</span></div>
         </div>
         <div class="hud-boss is-hidden" id="hud-boss">
-          <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">PHASE 1</span></div>
+          <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">Phase 1</span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
         </div>
-        <div class="hud-card hud-run">
-          <div class="hud-chroma"><span>CHROMA</span><b id="hud-chroma">0</b></div>
-          <div class="hud-wave"><span id="hud-room-type">${esc(NODE_META[node.type].label.toUpperCase())}</span><b id="hud-wave">WAVE 1/2</b></div>
+        <div class="hud-run">
+          <div class="hud-wave"><b id="hud-wave">WAVE 1/2</b><span id="hud-room-type">${esc(NODE_META[node.type].label.toUpperCase())}</span></div>
+          <div class="hud-chroma"><b id="hud-chroma">0</b><span>CHROMA</span></div>
         </div>
       </div>
-      <div class="hud-combo" id="hud-combo"><b id="hud-combo-num">2</b><span>HIT COMBO</span></div>
+      <div class="hud-combo" id="hud-combo"><b id="hud-combo-num">2</b></div>
       <div class="hud-hints" id="hud-hints"></div>
       <div class="hud-banner" id="hud-banner"></div>`;
     this.hudRefs = {
@@ -949,9 +907,11 @@ export class App {
     };
     const hints: Array<[string, string]> = [
       [b('attack'), 'Attack'], [b('jump'), 'Jump'], [b('dash'), 'Dash'], [b('special'), 'Ink Burst'],
-      [isPad ? 'D-PAD' : 'WASD', 'Move'], [isPad ? 'START' : 'ESC', 'Pause'],
     ];
-    this.hudRefs.hints.innerHTML = hints.map(([key, label]) => `<span class="hint"><kbd>${esc(key)}</kbd>${esc(label)}</span>`).join('');
+    const key = this.hudRefs.hints.dataset.key ?? '';
+    if (key === hints.map(([k, l]) => `${k}:${l}`).join('|')) return;
+    this.hudRefs.hints.dataset.key = hints.map(([k, l]) => `${k}:${l}`).join('|');
+    this.hudRefs.hints.innerHTML = hints.map(([k, label]) => `<span class="hint"><kbd>${esc(k)}</kbd>${esc(label)}</span>`).join('');
   }
 
   private refreshHud(): void {
@@ -964,7 +924,7 @@ export class App {
     refs.hpText.textContent = `${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`;
     const inkPct = Math.max(0, Math.min(100, (p.ink / BASE_INK_CAP) * 100));
     refs.inkFill.style.width = `${inkPct}%`;
-    refs.inkText.textContent = p.ink >= BASE_INK_CAP ? 'INK BURST READY!' : `INK ${Math.floor(p.ink)} / ${BASE_INK_CAP}`;
+    refs.inkText.textContent = p.ink >= BASE_INK_CAP ? 'INK BURST READY' : `INK ${Math.floor(p.ink)} / ${BASE_INK_CAP}`;
     refs.inkBar.classList.toggle('is-full', p.ink >= BASE_INK_CAP);
     refs.chroma.textContent = String(this.activeRunChroma(sim));
     const total = sim.totalWaves;
@@ -978,7 +938,7 @@ export class App {
     if (boss) {
       refs.bossWrap.classList.remove('is-hidden');
       refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
-      refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'PHASE 2 · ENRAGED' : 'PHASE 1';
+      refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'Phase 2' : 'Phase 1';
     } else {
       refs.bossWrap.classList.add('is-hidden');
     }
@@ -1050,7 +1010,7 @@ export class App {
         case 'bolt': this.sound.play('bolt'); break;
         case 'shoot': this.sound.play('shoot'); break;
         case 'bossSlam': this.sound.play('boss_slam'); this.input.rumble(0.8, 0.5, 180); break;
-        case 'bossPhase': this.sound.play('boss_phase'); this.input.rumble(0.9, 0.6, 260); this.showBanner('PHASE 2', 'THE CURATOR IS ENRAGED', 'danger'); break;
+        case 'bossPhase': this.sound.play('boss_phase'); this.input.rumble(0.9, 0.6, 260); this.showBanner('PHASE 2', '', 'danger'); break;
         case 'bossDown': this.sound.play('boss_down'); this.input.rumble(0.9, 0.6, 300); break;
         case 'bossWallHit': this.sound.play('boss_wall'); this.input.rumble(0.6, 0.4, 140); break;
         case 'bossRain': this.sound.play('boss_rain'); break;
@@ -1068,15 +1028,15 @@ export class App {
         case 'waveStart': {
           const n = ev.amount ?? 1;
           const isBoss = this.activeNode?.type === 'boss';
-          this.showBanner(isBoss ? 'THE CURATOR' : `WAVE ${n}`, isBoss ? 'FINAL BOSS · ROOFTOP MARQUEE' : `${DISTRICT_NAMES[this.activeNode?.district ?? 1].toUpperCase()} · ${NODE_META[this.activeNode?.type ?? 'skirmish'].label.toUpperCase()}`, isBoss ? 'danger' : 'normal');
+          this.showBanner(isBoss ? 'THE CURATOR' : `WAVE ${n}`, isBoss ? '' : `${NODE_META[this.activeNode?.type ?? 'skirmish'].label}`, isBoss ? 'danger' : 'normal');
           if (n === 1 && isBoss) this.sound.play('boss_phase');
           break;
         }
-        case 'waveClear': this.sound.play('wave_clear'); this.showBanner('WAVE CLEAR', 'KEEP THE PRESSURE ON', 'clear'); break;
+        case 'waveClear': this.sound.play('wave_clear'); break;
         case 'roomClear': {
           this.sound.play('room_clear');
           const boss = this.activeNode?.type === 'boss';
-          this.showBanner(boss ? 'CURATOR DOWN' : 'ROOM CLEAR', boss ? 'THE COLOR RETURNS' : 'COLOR RESTORED · +HEALTH ON CLEAR', 'clear');
+          this.showBanner(boss ? 'CURATOR DOWN' : 'ROOM CLEAR', '', 'clear');
           this.sound.play('unlock');
           break;
         }
@@ -1144,58 +1104,50 @@ export class App {
     const marks = run.marksAwarded ?? this.lastMarks;
     const style = STYLE_BY_ID[run.style];
     const sub = victory
-      ? `The Curator's roller cracks in half and color floods back into the Night Market. ${this.lastUnlockedAscension ? 'Ascension 0–5 is now unlocked for future runs.' : 'The city remembers your name — at least until the next run.'}`
+      ? (this.lastUnlockedAscension ? 'The Curator is down and color returns. Ascension 0–5 is unlocked.' : 'The Curator is down and color returns to the Night Market.')
       : abandoned
-        ? 'Run abandoned. The Night Market stays grey for now — but your Ink Marks are safely banked.'
-        : "Rin goes down in a splash of ink. The run's Ink Tags are gone, but the Ink Marks you earned are yours to spend in the Hideout.";
+        ? 'Run abandoned. Your Ink Marks are banked.'
+        : 'Rin falls. The run’s Ink Tags are gone; your Ink Marks are banked.';
     const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
-    const tagsHtml = tagEntries.length ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No Ink Tags this run.</span>`;
+    const tagsHtml = tagEntries.length ? tagEntries.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags this run</span>`;
     const pathHtml = path.length > 0
       ? path.map((p, i) => `<div class="path-item ${i === path.length - 1 && victory && run.path[i]?.type === 'boss' ? 'is-boss' : ''}">${esc(p)}</div>`).join('')
-      : `<div class="empty-note">No rooms cleared.</div>`;
+      : `<div class="empty-note">No rooms cleared</div>`;
     this.uiRoot.innerHTML = `
-      <div class="screen">
-        <div class="result-panel panel">
-          <div class="row row--between" style="align-items:flex-start;">
+      <div class="screen screen--results">
+        <div class="result-panel">
+          <div class="result-head">
             <div>
-              <div class="screen-kicker">NIGHT RUN REPORT · SEED ${esc(run.seed)}</div>
-              <div class="result-banner ${victory ? 'is-win' : 'is-loss'}">${victory ? 'COLOR RESTORED!' : abandoned ? 'RUN ABANDONED' : 'INKED OUT'}</div>
+              <div class="result-banner ${victory ? 'is-win' : 'is-loss'}">${victory ? 'COLOR RESTORED' : abandoned ? 'RUN ABANDONED' : 'INKED OUT'}</div>
               <p class="result-sub">${esc(sub)}</p>
             </div>
-            <button class="btn btn--ghost btn--small" data-act="results-title" style="margin-top: 4px;">Title</button>
           </div>
           <div class="result-grid">
-            <div>
+            <div class="result-stats">
               <div class="stat-grid">
-                <div class="stat-cell is-gold"><span>INK MARKS EARNED</span><b>+${marks}</b></div>
-                <div class="stat-cell"><span>ROOMS CLEARED</span><b>${run.stats.roomsCleared}</b></div>
-                <div class="stat-cell"><span>ELITES DEFEATED</span><b>${run.stats.elitesCleared}</b></div>
-                <div class="stat-cell"><span>KILLS</span><b>${run.stats.kills}</b></div>
-                <div class="stat-cell"><span>MAX COMBO</span><b>${run.stats.maxCombo}</b></div>
-                <div class="stat-cell"><span>TIME</span><b>${fmtTime(run.stats.timeMs)}</b></div>
+                <div class="stat-cell is-gold"><span>Ink Marks</span><b>+${marks}</b></div>
+                <div class="stat-cell"><span>Rooms</span><b>${run.stats.roomsCleared}</b></div>
+                <div class="stat-cell"><span>Elites</span><b>${run.stats.elitesCleared}</b></div>
+                <div class="stat-cell"><span>Kills</span><b>${run.stats.kills}</b></div>
+                <div class="stat-cell"><span>Max combo</span><b>${run.stats.maxCombo}</b></div>
+                <div class="stat-cell"><span>Time</span><b>${fmtTime(run.stats.timeMs)}</b></div>
               </div>
-              <div class="row row--wrap" style="margin-top: 10px;">
-                <span class="chip chip--cyan">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span>
-                <span class="chip chip--yellow">CHROMA EARNED <b>${run.stats.chromaEarned}</b></span>
-                <span class="chip chip--magenta">DAMAGE TAKEN <b>${run.stats.damageTaken}</b></span>
-                <span class="chip chip--yellow">TOTAL MARKS <b>${this.meta.inkMarks}</b></span>
-              </div>
-              <div style="margin-top: 10px;">
-                <div class="side-title" style="margin-bottom: 5px;">YOUR INK TAGS</div>
+              <div class="result-meta">${esc(style.name)}${run.ascension > 0 ? ` · Asc ${run.ascension}` : ''} <i>·</i> seed ${esc(run.seed)} <i>·</i> Chroma ${run.stats.chromaEarned} <i>·</i> damage taken ${run.stats.damageTaken} <i>·</i> total marks ${this.meta.inkMarks}</div>
+              <div class="owned-row">
+                <span class="tags-label">Ink Tags</span>
                 <div class="owned-strip">${tagsHtml}</div>
               </div>
             </div>
-            <div>
-              <div class="side-title" style="margin-bottom: 6px;">ROUTE TAKEN</div>
+            <div class="result-route">
+              <div class="tags-label">Route</div>
               <div class="path-list">${pathHtml}</div>
-              ${victory ? `<div class="note-box note-box--cyan" style="margin-top: 10px;"><b>Ending:</b> The palette is back where it belongs — for now. Try Ascension 0–5, a new style, and the four unlockable Ink Tags.</div>` : `<div class="note-box" style="margin-top: 10px;"><b>Tip:</b> Spend Ink Marks in the Hideout. Unlocking a starting style or new Ink Tags gives every future run more options.</div>`}
+              <p class="result-note">${victory ? 'Ascension 0–5, new styles and unlockable tags are waiting in the Hideout.' : 'Spend your Ink Marks in the Hideout to widen the next run.'}</p>
             </div>
           </div>
           <div class="result-actions">
-            <button class="btn btn--yellow" data-act="results-again">Run Again <span class="key">${esc(style.name)}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></button>
-            <button class="btn btn--ghost" data-act="results-hideout">Hideout <span class="key">${this.meta.inkMarks} marks</span></button>
-            <button class="btn btn--ghost" data-act="results-title">Return to Title</button>
-            <span class="small muted" style="margin-left:auto;">${victory ? 'Win recorded.' : 'Marks banked.'}</span>
+            <button class="btn btn--paper" data-act="results-again">Run again <span class="arrow" aria-hidden="true">→</span></button>
+            <button class="btn btn--outline-yellow" data-act="results-hideout">Hideout</button>
+            <button class="btn btn--quiet" data-act="results-title">Return to title</button>
           </div>
         </div>
       </div>`;
@@ -1224,16 +1176,14 @@ export class App {
     this.sound.setMusic('off');
     this.uiRoot.innerHTML = `
       <div class="overlay">
-        <div class="pause-panel panel panel--pad">
-          <div class="screen-kicker">PAUSED</div>
-          <h2>HOLD THAT <span class="magenta">THOUGHT</span></h2>
-          <div class="pause-sub">${this.activeNode?.type === 'boss' ? 'The Curator waits.' : 'Take a breath. The ink will keep.'}</div>
+        <div class="pause-panel">
+          <h2 class="overlay-title">PAUSED</h2>
           <div class="pause-menu">
-            <button class="btn btn--yellow btn--large btn--block" data-act="pause-resume">Resume</button>
-            <button class="btn btn--ghost btn--block" data-act="pause-settings">Controls & Options</button>
-            <button class="btn btn--small btn--block ${this.pauseAbandonArmed ? 'btn--danger' : 'btn--ghost'}" data-act="pause-abandon">${this.pauseAbandonArmed ? 'Confirm Abandon Run (ends run as defeat)' : 'Abandon Run'}</button>
+            <button class="btn btn--paper btn--hero" data-act="pause-resume">Resume</button>
+            <button class="btn btn--title" data-act="pause-settings">Options</button>
+            <button class="btn btn--title ${this.pauseAbandonArmed ? 'is-danger' : ''}" data-act="pause-abandon">${this.pauseAbandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
           </div>
-          <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. You keep Ink Marks from rooms already cleared.' : 'Esc / controller Start also resumes, even if Pause is remapped.'}<br/>Primary: <b class="cyan">${esc(keyLabel(this.input.keyboard.pause) || '—')}</b> / <b class="cyan">${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '—')}</b></div>
+          <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '—')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '—')}</b>`}</div>
         </div>
       </div>`;
   }
@@ -1287,6 +1237,7 @@ export class App {
     this.settingsTab = 'keyboard';
     this.conflict = null;
     this.settingsMsg = null;
+    this.howToOpen = false;
     this.sound.play('ui_click');
     this.renderSettings();
   }
@@ -1304,6 +1255,7 @@ export class App {
     this.cancelCaptureSilently();
     this.conflict = null;
     this.settingsMsg = null;
+    this.howToOpen = false;
     this.input.setEnabled(false);
     this.persistSettings();
     this.sound.play('ui_back');
@@ -1389,47 +1341,42 @@ export class App {
       <button class="tab-btn ${tab === k ? 'is-active' : ''}" data-act="tab" data-tab="${k}">${k === 'keyboard' ? 'KEYBOARD' : 'CONTROLLER'}</button>`).join('');
     const otherName = this.input.lastDevice === 'gamepad' ? 'controller' : 'keyboard';
     this.uiRoot.innerHTML = `
-      <div class="screen screen--scroll" style="padding-top: 20px; padding-bottom: 20px;">
-        <div class="screen-head" style="margin-bottom: 12px;">
-          <div>
-            <div class="screen-kicker">OPTIONS</div>
-            <h2 class="screen-title">CONTROLS & <em>OPTIONS</em></h2>
-            <p class="screen-sub" style="font-size: 17px;">Make it yours. Bindings, profiles, deadzone, rumble, screen shake, and volume save automatically.</p>
-          </div>
-          <div class="row">
+      <div class="screen screen--settings">
+        <div class="screen-head">
+          <h2 class="screen-title">CONTROLS & <em>OPTIONS</em></h2>
+          <div class="head-actions">
             <span class="chip chip--cyan">ACTIVE PROFILE <b>${String.fromCharCode(65 + this.settings.activeProfile)}</b></span>
-            <button class="btn btn--yellow btn--small" data-act="settings-back">← Back</button>
+            <button class="btn btn--quiet btn--small" data-act="open-howto">How to Play</button>
+            <button class="btn btn--paper btn--small" data-act="settings-back">← Back</button>
           </div>
         </div>
         <div class="settings-layout">
-          <div>
-            <div class="panel settings-section" style="padding: 14px 16px;">
-              <div class="row row--between" style="margin-bottom: 8px;">
-                <h3 style="margin-bottom: 0;">CONTROLS</h3>
-                <span class="tiny muted">Last input: ${otherName}</span>
-              </div>
-              <div class="profile-row">
-                <span class="field-label" style="margin: 0;">PROFILE</span>
-                ${profs}
-                <span class="tiny muted" style="margin-left: auto;">Each profile keeps its own keyboard + controller layout.</span>
-              </div>
+          <section class="settings-section settings-controls">
+            <div class="section-head"><h3>Controls</h3><span class="section-meta">Last input: ${otherName}</span></div>
+            <div class="profile-row">
+              <span class="field-label">Profile</span>
+              ${profs}
+              <span class="section-meta profile-note">Each profile saves its own layout.</span>
+            </div>
+            <div class="device-row">
               <div class="device-tabs">${tabButtons}</div>
-              ${captureBar}
-              ${conflictBar}
-              ${msgBar}
-              <div class="bind-table">${rows}</div>
-              <div class="row row--wrap" style="margin-top: 10px;">
-                <button class="btn btn--ghost btn--small" data-act="reset-device" data-device="${tab}">Reset ${tab === 'keyboard' ? 'keyboard' : 'controller'} defaults</button>
-                <button class="btn btn--ghost btn--small" data-act="reset-profile">Reset whole profile</button>
-                <span class="tiny muted" style="margin-left: auto;">Changes apply immediately.</span>
-              </div>
-              ${tab === 'gamepad' ? `<div class="settings-note"><b>Controller movement</b> always uses the left stick and D-pad. Assign any face button, shoulder button, trigger, or stick click above. <b>Start</b> always pauses and cancels capture; Back/D-pad/Guide are reserved for menus.</div>` : `<div class="settings-note"><b>Esc</b> always pauses and cancels menus, even if Pause is rebound. <b>Arrow keys</b> navigate menus. Rebinding capture consumes the next key press; press Esc to cancel.</div>`}
+            </div>
+            ${captureBar}
+            ${conflictBar}
+            ${msgBar}
+            <div class="bind-table">${rows}</div>
+            <div class="settings-actions">
+              <button class="btn btn--quiet btn--small" data-act="reset-device" data-device="${tab}">Reset ${tab === 'keyboard' ? 'keyboard' : 'controller'}</button>
+              <button class="btn btn--quiet btn--small" data-act="reset-profile">Reset profile</button>
               <div class="status-line"><span class="status-dot" id="pad-status-dot"></span><span id="pad-status">Checking for controller…</span></div>
             </div>
-          </div>
-          <div>
-            <div class="panel settings-section">
-              <h3>AUDIO</h3>
+            ${tab === 'gamepad'
+              ? `<div class="settings-note">Movement always uses the left stick and D-pad. Any face, shoulder, trigger or stick-click button can be assigned. Start always pauses and cancels capture.</div>`
+              : `<div class="settings-note">Esc always pauses and cancels menus, even if Pause is rebound. Rebinding consumes the next key press; press Esc to cancel.</div>`}
+          </section>
+          <aside class="settings-side">
+            <section class="settings-section">
+              <h3>Audio</h3>
               <div class="field">
                 <div class="field-head"><span>Master volume</span><b id="vol-master-val">${Math.round(this.settings.volumes.master * 100)}%</b></div>
                 <input type="range" min="0" max="1" step="0.05" value="${this.settings.volumes.master}" data-setting="master" aria-label="Master volume" />
@@ -1439,27 +1386,24 @@ export class App {
                 <input type="range" min="0" max="1" step="0.05" value="${this.settings.volumes.music}" data-setting="music" aria-label="Music volume" />
               </div>
               <div class="field">
-                <div class="field-head"><span>Sound effects volume</span><b id="vol-sfx-val">${Math.round(this.settings.volumes.sfx * 100)}%</b></div>
+                <div class="field-head"><span>Sound effects</span><b id="vol-sfx-val">${Math.round(this.settings.volumes.sfx * 100)}%</b></div>
                 <input type="range" min="0" max="1" step="0.05" value="${this.settings.volumes.sfx}" data-setting="sfx" aria-label="Sound effects volume" />
               </div>
-            </div>
-            <div class="panel settings-section">
-              <h3>CONTROLLER & FEEL</h3>
+            </section>
+            <section class="settings-section">
+              <h3>Controller & feel</h3>
               <div class="field">
                 <div class="field-head"><span>Stick deadzone</span><b id="deadzone-val">${this.settings.deadzone.toFixed(2)}</b></div>
                 <input type="range" min="0.1" max="0.4" step="0.01" value="${this.settings.deadzone}" data-setting="deadzone" aria-label="Controller deadzone" />
-                <div class="tiny muted" style="margin-top: 4px;">Higher = more stick drift ignored. Only affects the analog stick.</div>
               </div>
-              <div class="row row--wrap" style="gap: 8px;">
-                <label class="toggle ${this.settings.rumble ? 'is-on' : ''}"><input type="checkbox" data-setting="rumble" ${this.settings.rumble ? 'checked' : ''} /> VIBRATION</label>
-                <label class="toggle ${this.settings.screenShake ? 'is-on' : ''}"><input type="checkbox" data-setting="screenShake" ${this.settings.screenShake ? 'checked' : ''} /> SCREEN SHAKE</label>
+              <div class="toggle-row">
+                <label class="toggle ${this.settings.rumble ? 'is-on' : ''}"><input type="checkbox" data-setting="rumble" ${this.settings.rumble ? 'checked' : ''} /> Vibration</label>
+                <label class="toggle ${this.settings.screenShake ? 'is-on' : ''}"><input type="checkbox" data-setting="screenShake" ${this.settings.screenShake ? 'checked' : ''} /> Screen shake</label>
               </div>
-            </div>
-            <div class="note-box note-box--cyan small">
-              <b>No lockouts:</b> Esc and controller Start always pause and cancel menus. Menus use arrow keys / D-pad + Enter / A, independent of gameplay bindings. Bot tests use a separate default profile so rebinding never breaks automation.
-            </div>
-          </div>
+            </section>
+          </aside>
         </div>
+        ${this.howToOpen ? this.howToHtml() : ''}
       </div>`;
     this.lastPadStatus = this.isPadConnected();
     this.updatePadStatusDom();
@@ -1617,9 +1561,23 @@ export class App {
     switch (act) {
       // title
       case 'noop': break;
-      case 'howto-backdrop': this.sound.play('ui_back'); this.howToOpen = false; this.renderTitle(); break;
-      case 'open-howto': this.sound.play('ui_click'); this.howToOpen = true; this.renderTitle(); break;
-      case 'close-howto': this.sound.play('ui_back'); this.howToOpen = false; this.renderTitle(); break;
+      case 'howto-backdrop':
+        this.sound.play('ui_back');
+        this.howToOpen = false;
+        if (this.screen === 'settings') this.renderSettings();
+        break;
+      case 'open-howto':
+        if (this.screen === 'settings') {
+          this.sound.play('ui_click');
+          this.howToOpen = true;
+          this.renderSettings();
+        }
+        break;
+      case 'close-howto':
+        this.sound.play('ui_back');
+        this.howToOpen = false;
+        if (this.screen === 'settings') this.renderSettings();
+        break;
       case 'continue-run': this.continueRun(); break;
       case 'open-style': this.sound.play('ui_click'); this.selectedStyle = this.pickInitialStyle(); this.selectedAscension = 0; this.seedInput = ''; this.renderStyle(); break;
       case 'open-hideout': this.sound.play('ui_click'); this.renderHideout(); break;

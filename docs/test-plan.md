@@ -40,7 +40,7 @@ Windows PowerShell blocks `npm.ps1` by default; always use `npm.cmd`. Playwright
 Chromium headless + SwiftShader → `chooseRenderer()` auto-selects Canvas (asserted as renderer type 1). `page.addInitScript` provides a simulated standard-mapping gamepad for controller tests.
 
 ### `smoke.spec.ts` (3 tests)
-1. Boot → title → How to Play (button, backdrop, Escape) → Hideout (8 cards) → Settings → back; zero console/page errors; renderer type 1.
+1. Boot → title (wordmark, Start, stats line) → Hideout (8 unlock rows) → Options → How to Play (open, close, Escape closes overlay only) → back; zero console/page errors; renderer type 1.
 2. New run: style select (Flow/Ink locked; Street selected) → seed sanitization (`qa-flow-one!` → `QA-FLOW-ONE`) → intro comic (3 panels with RIN/CURATOR) → map → combat via bot → HUD/banner → reroll token flow → reward pick → map state → page reload → Continue Run restores seed/step/tag.
 3. Fresh profile has no Continue button; map structure: 3 district columns, 12 map nodes, 1 available (opening skirmish), future nodes disabled, boss future; Abandon requires two clicks and Escape cancels arming.
 

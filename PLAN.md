@@ -10,12 +10,12 @@
 
 ## 1. Vision
 
-**Pitch:** A fast 2.5D arcade beat ’em up roguelike set in a neon night market. Rin, a street artist, fights through the Chroma Syndicate to bring color back to a city they drained grey.
+**Pitch:** A focused 2.5D neon-noir beat ’em up roguelike set in a drained night market. Rin, a street artist, fights through the Chroma Syndicate to bring color back to a city they drained grey.
 
 **Design pillars**
 
-1. **Feel first** — snappy 3-hit combos, hitstop, readable telegraphs, fair crowd control.
-2. **One coherent look** — “Neon Ink”: code-drawn vector fighters, inked outlines, flat cel colors, rain, glow, comic impact frames, and color returning to each district as rooms are cleared.
+1. **Feel first** — snappy 3-hit combos, hitstop, single-shape readable telegraphs, fair crowd control.
+2. **Quiet, iconic look** — minimal neon-noir: LF2-simple flat-color fighters with one ink outline, sparse backdrops with one neon landmark per district, and a typography-led interface with negative space instead of panels.
 3. **Small and finished** — a complete 6-room + boss roguelike run with real build variety, meta progression, and replayable Ascension levels.
 4. **Testable from day one** — deterministic 60 Hz simulation, input-driven bot, Playwright browser QA, unit tests, and human-style playtesting.
 
@@ -55,16 +55,17 @@
 - **Reserved system controls:** `Esc` and controller `Start` always pause/resume and cancel menus/capture; D-pad/Back/Guide are reserved and rejected with a clear message.
 - **Analog deadzone** slider 0.10–0.40, **vibration** toggle (when supported), **screen-shake** toggle.
 - **Audio:** master / music / SFX volume sliders.
-- **Glyph hints:** HUD hints and pause overlay reflect active bindings and last-used device.
+- **Glyph hints:** four compact HUD hints (fading after 5 s) and the pause/options screens reflect active bindings and last-used device.
 - **Persistence:** versioned localStorage with safe fallback and sanitization; changing bindings applies immediately without restart.
 - **Rebinding UX:** capture overlay consumes next input; `Esc` cancels keyboard capture, `Start` cancels controller capture; game/menu input is blocked while capturing.
 
 ### Presentation & audio
 
-- **Art:** 100% code-drawn, **minimal neo-noir** direction (restyled after v1.0 feedback): 7 rigs, 3×2 sparse backdrops (drained + lit), hairline UI/HUD, restrained effects. Palette: ink `#0A0F1C`, stage `#060911`, paper `#F1ECE2`, muted `#97A2BA`, cyan `#9CE6FF`, rose `#EB9CB5` (scene `#E89AB0`), gold `#F2D79A`, mint `#A8DCC4`, amber `#F0B784`, red `#E88A96`, periwinkle `#B3BFE6`.
-- **Typography:** Sora (display), Manrope (body), bundled locally. (v1.1 polish pass: minimal neo-noir restyle — see `docs/art-bible.md`.)
+- **Art:** 100% code-drawn, **minimal neon-noir** direction (structural minimalism pass after v1.0 feedback): 7 compact LF2-simple rigs (2 flat tones + 1 accent, one ink outline, one signature shape), 3×2 sparse backdrops (2–3 masses + 1 landmark + ≤6 lights each), no rain/puddles/seams/particles, fighters at 0.94× scale. Palette: stage `#060911`, ink `#0A0F1C`, paper `#F1ECE2`, muted `#97A2BA`, cyan `#9CE6FF`, rose `#EB9CB5` (scene `#E89AB0`), gold `#F2D79A`, mint `#A8DCC4`, amber `#F0B784`, red `#E88A96`, periwinkle `#B3BFE6`. See `docs/art-bible.md`.
+- **Typography:** Sora (display), Manrope (body), bundled locally. Titles are title-case Sora 600 with one cyan emphasis; labels are sparing small caps.
+- **Interface:** editorial, typography-led. Title = wordmark + Start/Continue, Hideout, Options + one stats line. Map = three route columns + summary strip + hover detail line (no right rail). HUD = unframed top-left bars and top-right wave/Chroma, bare combo number, four hints that fade after 5 s. Reward/Supply/Refuge = hairline rows/columns with one action each. Options holds How to Play and the full controls list.
 - **Audio:** 50+ synthesized SFX; two original procedural music loops (stage 108 BPM, boss 132 BPM); no audio files.
-- **Juice (quietly tuned):** hitstop, soft hit flash (WebGL), directional shake, fewer/smaller sparks, thin slashes and rings, firm boss telegraphs/floor markers, pooled damage numbers, combo counter, clean wave/boss banners, color-return crossfade, sparse rain and ambient background drift. No scanlines or grain.
+- **Juice (strict budget):** hitstop, soft hit flash (WebGL), directional shake, 3/6 sparks on light/heavy hits (cap 70), one clean slash arc, single-line rings only on heavy/player/burst/shockwave/boss/elite-KO/clear, one ground shape per telegraph, coalesced 18–22 px damage numbers (pool 12), bare combo number, single wave/boss banner, color-return crossfade. No rain, ambient drift, ground ring, scanlines or grain.
 
 ### Out of scope (post-launch backlog)
 
@@ -149,13 +150,13 @@ All soak runs: zero page/console errors, zero unhandled rejections. The bot uses
 
 ### Performance
 
-- Headless Chromium + software GL: rendered title and 3-enemy combat at **~59–60 fps** after auto-selecting Canvas (previously ~10 fps with software WebGL). p95 frame interval ~20 ms in the short telemetry window.
-- WebGL path (`FORCE_WEBGL=1`) verified with zero errors; software WebGL measured ~34–38 fps, which is expected without GPU hardware. Real-GPU target is 60 fps.
-- No runtime downloads; JS bundle ~1.79 MB raw (483 kB gzip) including Phaser; fonts ~80 kB.
+- Headless Chromium + software GL: rendered title and 3-enemy combat at **~59.9 fps** after auto-selecting Canvas (previously ~10 fps with software WebGL). p95 frame interval ~23 ms in the short telemetry window.
+- WebGL path (`FORCE_WEBGL=1`) verified with zero errors; software WebGL is slower, which is expected without GPU hardware. Real-GPU target is 60 fps.
+- No runtime downloads; JS bundle ~1.74 MB raw (470 kB gzip) including Phaser; CSS ~35 kB (7.2 kB gzip); 12 Sora/Manrope font files.
 
 ### Manual / human checks
 
-- Full visual pass of all screens via Playwright screenshots (title, intro, style, hideout, map, combat, reward, shop, refuge, boss, victory, results, controls keyboard/gamepad, settings, How to Play).
+- Full visual pass of all screens via Playwright screenshots (title, intro, style, hideout, map steps 0/2/boss, combat in all three districts drained + lit, telegraph, pause, reward, shop, refuge, boss, results, controls keyboard/gamepad, settings, How to Play inside Options).
 - Real-time keyboard input, pause freeze, remapped keys, and gamepad (simulated) verified in browser.
 - Real physical controller hardware test remains a user-side check (see `docs/test-plan.md`).
 

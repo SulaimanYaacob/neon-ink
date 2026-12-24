@@ -6,17 +6,7 @@ test.describe('Smoke & UI shell', () => {
     const errors = await openGame(page);
     await expect(page.locator('.logo')).toContainText('NEON');
     await expect(page.locator('[data-act="open-style"]')).toBeVisible();
-    await expect(page.locator('.title-kicker')).toContainText("ROGUELIKE BEAT 'EM UP");
-
-    // How to Play overlay opens and closes (button + backdrop + Escape)
-    await page.locator('[data-act="open-howto"]').click();
-    await expect(page.locator('.overlay')).toBeVisible();
-    await expect(page.locator('.overlay')).toContainText('HOW TO PLAY');
-    await page.locator('[data-act="close-howto"]').click();
-    await expect(page.locator('.overlay')).toHaveCount(0);
-    await page.locator('[data-act="open-howto"]').click();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.overlay')).toHaveCount(0);
+    await expect(page.locator('.title-stats')).toContainText('ink marks');
 
     // Hideout
     await page.locator('[data-act="open-hideout"]').click();
@@ -25,8 +15,18 @@ test.describe('Smoke & UI shell', () => {
     await page.locator('[data-act="go-title"]').click();
     await expect(page.locator('.logo')).toBeVisible();
 
-    // Settings
+    // Settings, with How to Play living inside Options
     await page.locator('[data-act="open-settings-title"]').click();
+    await expect(page.locator('.screen-title')).toContainText('CONTROLS');
+    await page.locator('[data-act="open-howto"]').click();
+    await expect(page.locator('.overlay')).toBeVisible();
+    await expect(page.locator('.overlay')).toContainText('HOW TO PLAY');
+    await page.locator('[data-act="close-howto"]').click();
+    await expect(page.locator('.overlay')).toHaveCount(0);
+    await expect(page.locator('.screen-title')).toContainText('CONTROLS');
+    await page.locator('[data-act="open-howto"]').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.overlay')).toHaveCount(0);
     await expect(page.locator('.screen-title')).toContainText('CONTROLS');
     await page.locator('[data-act="settings-back"]').click();
     await expect(page.locator('.logo')).toBeVisible();
