@@ -27,8 +27,11 @@ function advance(sim: CombatSim, ms: number, frame: Partial<InputFrameLike> = {}
   for (let i = 0; i < n; i++) sim.stepFixed({ ...emptyFrame(), ...(i === 0 ? frame : {}) });
 }
 
+/** Advance until the initial wave has finished its side-lane warnings and run-in. */
 function ready(sim: CombatSim): void {
-  advance(sim, 1400);
+  let guard = 0;
+  while (sim.enemies.some((e) => e.state === 'spawn') && guard++ < 320) sim.stepFixed(emptyFrame());
+  advance(sim, 40);
 }
 
 describe('Tag catalog integrity', () => {
@@ -150,9 +153,9 @@ describe('Style & damage formulas', () => {
     expect(base.rollCooldownMs()).toBe(252);
     base.stepFixed({ ...emptyFrame(), defend: true, jump: true });
     expect(base.player.state).toBe('roll');
-    expect(base.player.invulnMs).toBeGreaterThanOrEqual(329); // 250 + 40×2 = 330ms i-frames
+    expect(base.player.rollIFramesMs).toBeGreaterThanOrEqual(329); // 250 + 40×2 = 330ms i-frames
     expect(base.player.rollCooldownMs).toBe(252);
-    expect(makeSim().player.invulnMs).toBe(0);
+    expect(makeSim().player.rollIFramesMs).toBe(0);
     const flowStack = makeSim({ style: 'flow', tags: { slick_steps: 2, double_step: 1 } });
     expect(flowStack.rollCooldownMs()).toBe(0);
     // A single roll can fire again immediately once the first roll finishes.

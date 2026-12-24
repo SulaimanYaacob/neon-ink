@@ -41,8 +41,11 @@ function ms(sim: CombatSim, n: number, frame: Partial<InputFrameLike> = {}, ever
   }
 }
 
+/** Advance until the initial wave has finished its side-lane warnings and run-in. */
 function ready(sim: CombatSim): void {
-  ms(sim, 1400);
+  let guard = 0;
+  while (sim.enemies.some((e) => e.state === 'spawn') && guard++ < 320) sim.stepFixed(emptyFrame());
+  ms(sim, 40);
 }
 
 /** Press Attack for one frame (after Pickup / Crit detection); leaves the action running. */
@@ -70,9 +73,13 @@ function park(sim: CombatSim, dxs: number[]): void {
     e.ai.cooldownMs = 99999;
     e.ai.token = false;
     e.armor = false;
+    e.state = 'idle';
     e.x = sim.player.x + (dxs[i] ?? dxs[dxs.length - 1] ?? 60);
     e.y = sim.player.y;
   });
+  // Specials keep the current facing (unlike basic attacks), so face the first parked enemy.
+  const first = dxs[0] ?? 60;
+  if (first !== 0) sim.player.facing = first > 0 ? 1 : -1;
 }
 
 function holdParked(sim: CombatSim, dxs: number[]): (i: number) => void {
@@ -195,7 +202,7 @@ describe('LF2 defence: guard and Evade Roll', () => {
     const x0 = sim.player.x;
     sim.stepFixed({ ...emptyFrame(), defend: true, jump: true, moveX: 1 });
     expect(sim.player.state).toBe('roll');
-    expect(sim.player.invulnMs).toBeGreaterThanOrEqual(250);
+    expect(sim.player.rollIFramesMs).toBeGreaterThanOrEqual(250);
     expect(sim.player.rollCooldownMs).toBeGreaterThan(0);
     // i-frames: no damage during the roll
     expect((sim as any).hitPlayer(50, enemy, {})).toBe(false);

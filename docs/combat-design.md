@@ -1,4 +1,6 @@
-# NEON INK — Combat & Systems Design (LF2-simple pass + exit & mechanics pass)
+# NEON INK — Combat & Systems Design (LF2-simple, exit & mechanics, entry/defense rework passes)
+
+> **Current pass (character/enemy rework) changes the rules below where marked.** Full current specification lives in the section *"Entry lanes, defense classes, diegetic indicators, deaths & Next screen (current pass)"* and the rewritten *Enemies* table; older paragraphs were patched to match. Source of truth remains `src/game/combat.ts`.
 
 Source of truth: `src/game/combat.ts`, `src/game/data.ts`, `src/game/pixelItems.ts`, `src/game/pixelTags.ts`, `src/game/run.ts`, `src/game/bot.ts`, `src/core/types.ts`, `src/core/input.ts`, `src/game/GameScene.ts`, `src/app.ts`. Update this file when tuning changes. All numbers below are from the current code; constants live at the top of `src/game/combat.ts` unless noted.
 
@@ -12,12 +14,12 @@ Three action buttons + directions. No dedicated Dash or Special button. Default 
 | Hold direction 0.35 s, or double-tap within 0.30 s | **Run** (Street/Ink 360 px/s, Flow 422 px/s); release/reverse stops; dust events |
 | Attack (J) | Ground 3-hit combo **Jab → Cross → Finisher**; near a usable landed item (idle/move/run): **Pick Up** instead |
 | Attack while running | **Streak** lunge attack (or Pick Up near a usable item) |
-| Jump (K) | Jump (`vz = 540`, gravity 1500); mid-air Attack = **Dive Kick** |
+| Jump (K) | Jump (`vz = 540`, gravity 1500); **mobility / air-attack positioning only** — normal enemy attacks still hit airborne Rin; only special classes whiff while `z > JUMP_EVADE_Z` (26). Mid-air Attack = **Dive Kick** |
 | Jump again in mid-air | **Double Jump** (one free air jump, flip animation, `vz = 510`, Flow 570; resets on landing/roll; also allowed while cleared) |
-| Hold Defend (L) | **Guard**: 20% chip, no launch, no flinch; blocked hits fill the Guard Stagger meter; dropping Defend exits guard immediately |
-| Tap Defend just before a hit | **Perfect Parry** (180 ms window armed only by a fresh Defend press): negates the hit with no chip/stagger, recoils the attacker, opens **Crit Sweep** for 600 ms |
+| Hold Defend (L) | **Guard**: blocks **normal + PURPLE** hits (20% chip, no launch, no flinch; blocked hits fill the Guard Stagger meter). **RED Guard-Breaker and YELLOW Low attacks bypass guard entirely** (guard knocked away, reset, `needDefendRelease`). Dropping Defend exits guard immediately |
+| Tap Defend just before a hit | **Perfect Parry** (180 ms window armed only by a fresh Defend press): negates a **normal or PURPLE** hit with no chip/stagger, recoils the attacker, opens **Crit Sweep** for 600 ms. RED/YELLOW cannot be parried |
 | Attack within 600 ms after a Perfect Parry | **Crit Sweep** — 0 MP radial crit (works even while holding Defend; takes priority over supers, bomb throw and pickup) |
-| Defend + Jump | **Evade Roll** (0 MP): i-frames 250 ms (+40 ms/Ghost Step, +30 Flow), roll in held direction (neutral = backstep), 340 ms, cooldown 420 ms × Flow 0.75 × Slick Steps (0 with Double Step) |
+| Defend + Jump | **Evade Roll** (0 MP): i-frames 250 ms (+40 ms/Ghost Step, +30 Flow), roll in held direction (neutral = backstep), 340 ms, cooldown 420 ms × Flow 0.75 × Slick Steps (0 with Double Step). Roll i-frames evade **normal + RED** only; **PURPLE (Roll-Breaker) and YELLOW ignore them** |
 | Defend + Attack (no arrow held) | **Ink Burst** — 35 MP · radial AoE |
 | Defend + Left/Right + Attack | **Chroma Wave** — 25 MP · turns toward that side, fires piercing crescent |
 | Defend + Up + Attack | **Rising Ink** — 30 MP (Flow 24) · leaping uppercut launcher |
@@ -36,13 +38,13 @@ Three action buttons + directions. No dedicated Dash or Special button. Default 
 
 - Fixed step `STEP_MS = 1000/60` ms. `CombatSim.advance(dt, input, maxSteps=12)` accumulates render delta; edges apply only on the first step. `stepFixed` is used directly by tests, the bot and `debugAdvanceTime`.
 - Arena: x ∈ [62, 1218] (`ARENA_MIN_X`, `ARENA_MAX_X`), floor depth y ∈ [500, 640]; 1280×720 presentation with a 640×360 logical pixel grid ×2. Entities have foot position `(x, y)` and jump height `z`; depth sort uses feet y.
-- Phases: `fighting` → `victory` (room cleared, exit gate open, waiting for Rin to leave) or `defeat` (1 s finish timer). See "Stage-clear & exit flow".
+- Phases: `fighting` → `victory` (room cleared, exit gate open, waiting for Rin to leave) or `defeat` (`DEFEAT_DELAY_MS = 1900` finish timer; player death animation 1600 ms). See "Stage-clear & exit flow".
 - Step order while `fighting`: buffer edges → hitstop check (freezes sim, buffers still decay) → `tickGlobalTimers` → player → enemies → player projectiles → blasts → zones → statuses → pickups → pushboxes → clamp → wave flow.
-- Hit detection: AABB in x/depth around attacks plus `z` limits (normal enemy attacks require `p.z <= 34`; boss slam `<= 40`; timed blasts `<= 40`). Player melee skips targets if `z > 36`. Crit Sweep skips targets with `z > 90`. Enemy hitbars/projectile tests use radius overlap.
+- Hit detection: AABB in x/depth around attacks. **Normal-class enemy attacks hit airborne Rin (no `z` check)**; special classes (PURPLE/RED/YELLOW) whiff while `p.z > JUMP_EVADE_Z` (26) — applied in both `updateEnemyAttack` (with `evade` event) and `updateBlasts`, and again in `hitPlayer`. Player melee skips targets if `z > 36`. Crit Sweep skips targets with `z > 90`. Blast tests stay elliptical in x/depth (no `z` gate for normal globs; special blasts honor the jump rule). Enemy hitbars/projectile tests use radius overlap.
 - Hitstop: global freeze while `hitstopMs > 0`; input edges still buffer; no MP regen, stagger decay or poise regen during hitstop (they live in `tickGlobalTimers`, which is skipped).
 - Combo window: 1.6 s; resets when the player is hit. `hitEnemy` adds combo when the hit comes from a player source, is not flagged `noCombo`, and is not `stain`/`zone`/`puddle`: direct melee hits (Jab/Cross/Finisher/Dive Kick/Streak), Burst, Rising Ink, Paint Slam, Chroma Bomb, Crit Sweep and Aftershock shockwaves count; Chroma Wave / Echo Jab / Ricochet Ink / Chromatic Echo projectiles, Splat Dash puddles, Stain ticks, Lingering Color zones and Paint Blood thorns do not add combo.
-- Pushboxes: soft separation; player skipped during Roll/Dive Kick or z > 18; connected attacks are not pushed; boss is barely pushed. Base HP and pushbox numbers are unchanged from the LF2 slice.
-- Enemy opening grace: non-boss enemies start with 600–700 ms cooldown (Rusher/Neon Rusher 700 ms) so the player can read the room.
+- Pushboxes: **Rin never pushes enemies by walking/running** — `movePlayer`/`playerBlockedAt` stop her at body contact (grounded, z ≤ 18), and `resolvePushboxes` only separates enemy-vs-enemy, nudging the *enemy* out of any residual overlap with Rin (×0.65, boss ×0.12). Attacks/knockback still move bodies; enemies steer around each other; `spawn`/dead bodies never collide. Player skipped during Roll/Dive Kick or z > 18. Base HP and pushbox numbers are unchanged from the LF2 slice.
+- Enemy entry: every enemy is staged off-screen on a side lane (`x = -34` or `1314`), shows a side warning for `warnMs`, runs in to its target, then activates with a per-kind opening cooldown (600–700 ms). No continuous respawns. See the current-pass section.
 
 ## MP / mana economy
 
@@ -81,13 +83,17 @@ Three action buttons + directions. No dedicated Dash or Special button. Default 
 - Dive Kick hitbox scales ×(1 + 0.3 × Skyline); damage ×(1+0.5×Skyline).
 - Crit Sweep uses `getCritDamage() = 24 × outMul()` (Last Stroke applies; no Street/Ink/One-Two/Heavy Line multiplier). It starts facing toward `moveX` if `|moveX| > 0.3`, otherwise auto-faces the nearest live enemy. Starting it clears `lastSpecial`, sets `parryCritMs = 0`, and emits `critStart` then `crit` when the hitbox fires.
 
-## Player damage taken (`hitPlayer`) — exact order
+## Player damage taken (`hitPlayer`) - exact order (current pass)
 
-1. **Reject:** `phase !== 'fighting'` or player dead → false; `invulnMs > 0` → false; `down`/`getup` → false. Knockdown immunity covers down + getup + 150 ms wake grace.
-2. **Perfect Parry:** if `player.state === 'guard' && guardFreshMs > 0` → `resolveParry()` (see below); no HP loss, no chip, no stagger, Guard Badge untouched.
-3. **Guard block:** if `player.state === 'guard'` → chip `max(1, round(raw × 0.2 × toughMul))` where `toughMul = max(0.5, 1 − 0.1 × Tough Hide stacks)`; flash 90; faces the attacker; block hitstop `min(50, opts.hitstop)`; add stagger (below); emit `guardHit` (`amount` = chip, `radius` = stagger added). Lethal chip: Second Wind can trigger (resets guard/parry, 30% max HP, 1.5 s invuln, returns); otherwise death. If stagger reaches 100 and Rin survived, `breakGuard()` runs after the chip is applied.
-4. **Guard Badge:** if `shield > 0` → fully absorbs the hit, `shield = 0`, `invulnMs >= 500`, flash 80, hitstop `min(60, opts.hitstop)`, emits `shieldAbsorb` (`GUARD BADGE`) + `shieldBreak`. Because steps 2–3 come first, the badge is **not** consumed by blocked hits, does **not** stop guard stagger, and **does** trigger on unguarded hits (including during `guardBroken`).
-5. **Normal hit:** Tough Hide scales damage (`max(0.5, 1 − 0.1 × stacks)`), minimum 1; HP loss, flash, combo reset; Paint Blood retaliates `6 × stacks` on the attacker; Second Wind converts lethal damage once per run into 30% max HP + 1.5 s invuln; otherwise `playerHit`, hitstop, death check, then hurt 360 ms (or launched `vz = 470`), 180 ms invulnerability, knockback. On ground impact enters `down` with knockdown immunity. Defeat → 1 s finish timer → results.
+1. **Reject:** `phase !== 'fighting'`, player dead, or player in `down`/`getup` -> false. Knockdown immunity covers down + getup + 150 ms wake grace.
+2. **Jump evasion:** if `attackClass !== 'normal' && p.z > JUMP_EVADE_Z (26)` -> false (special classes whiff over clearly airborne Rin; normal attacks never check z). Live melee/blast code emits `evade` (`text: 'JUMP'`) when its own check is passed.
+3. **True invulnerability:** `invulnMs > 0` -> false.
+4. **Roll i-frames:** if `state === 'roll' && rollIFramesMs > 0 && (class === 'normal' || class === 'red')` -> false + `evade` (`text: 'ROLL'`). PURPLE and YELLOW ignore roll i-frames.
+5. **Guard** (if `state === 'guard'`):
+   - **Normal / PURPLE:** fresh guard -> `resolveParry()`; otherwise block (20% chip, stagger, `guardHit`, lethal chip/Second Wind, `breakGuard` at 100).
+   - **RED / YELLOW:** guard bypassed -> guard reset to idle, `needDefendRelease = true`, `guardLockMs >= 280`, stagger/quiet/parry cleared, faces attacker, emits `guardShattered`; continue to step 6 (not a block).
+6. **Guard Badge:** if `shield > 0` -> fully absorbs any class (unguarded, or guard bypassed by RED/YELLOW), `shield = 0`, `invulnMs >= 500`, flash 80, hitstop >= 60, emits `shieldAbsorb` + `shieldBreak`. Never consumed by blocked/parried/rolled hits.
+7. **Normal hit:** Tough Hide scales damage (`max(0.5, 1 - 0.1 x stacks)`, min 1); HP loss, flash, combo reset; Paint Blood retaliates `6 x stacks`; Second Wind converts lethal damage once per run into 30% max HP + 1.5 s invuln; otherwise `playerHit` (with `attackClass`), hitstop, death check (`killPlayer` -> `dead`, 1600 ms death anim, `DEFEAT_DELAY_MS = 1900`), then hurt 360 ms (or launched `vz = 470`), 180 ms invulnerability, knockback. On ground impact enters `down` with knockdown immunity.
 
 ## Perfect Parry → Crit Sweep
 
@@ -119,15 +125,20 @@ Three action buttons + directions. No dedicated Dash or Special button. Default 
 | Source | Stagger |
 |---|---|
 | `dull_swing` | 22 |
+| `can_crusher` | 45 |
 | `rusher_dash` | 24 |
+| `slide_sweep` | 26 |
 | `gilded_slam` | 34 |
+| `fault_line` | 48 |
 | `neon_dash` | 28 |
-| `boss_slam` | 45 |
 | `boss_sweep` | 32 |
 | `boss_charge` | 38 |
-| Spitter glob blast / boss Paint Rain blast | 14 / 10 |
+| `verdict` | 50 |
+| Spitter glob / geyser or cross / boss Color Rain / Gallery wave blasts | 14 / 24 / 10 / 26 |
 | Unlisted regular/enemy melee in `updateEnemyAttack` | `max(12, round(enemyDamage × 1.4 + (launch ? 6 : 0)))` |
 | `hitPlayer` default when `opts.stagger` omitted | `max(10, round(rawDamage × 1.1 + (launch ? 6 : 0)))` |
+
+Note: stagger only applies to blocked **normal / PURPLE** hits. RED and YELLOW bypass the guard branch entirely (guard knocked away, stagger reset) and therefore never add stagger.
 
 - **Decay:** in `tickGlobalTimers` while `phase === 'fighting'` and `guardStagger > 0`: if `guardStaggerQuietMs > 0` decrement it (reset to 1200 on every blocked hit); otherwise decay `15 × dt/1000` per second. Decay continues whether guarding or not; **releasing guard does not reset stagger**.
 - **At 100:** chip/`guardHit` resolve first; if Rin survived, `breakGuard(dirIn)`:
@@ -135,7 +146,7 @@ Three action buttons + directions. No dedicated Dash or Special button. Default 
   - Incoming hits during the break are **normal hits** (full damage after Tough Hide, launch/hurt, Guard Badge can absorb one, Second Wind can trigger).
   - Perfect Parry adds no stagger; Guard Badge does not absorb stagger while guarding.
 - **Recovery:** when the 1200 ms expires → state `idle`, `guardLockMs >= 300`, `needDefendRelease = input.defend`, `invulnMs >= 80`, emits `guardRecover`. `needDefendRelease` is cleared only when Defend is released. `guardLocked()` = `guardLockMs > 0 || needDefendRelease`; while locked, neither guard nor Evade Roll can start, so holding Defend through the break never auto-guards — Defend must be released and pressed fresh. Attacks and movement are available during the lock.
-- **HUD:** stagger bar (`#hud-stagger-bar`) is hidden while not guarding and stagger ≤ 0.5 (and not broken); visible while guarding or carrying stagger; fill = stagger %, turns red at ≥70 or broken; label `STAGGER n / 100` or `GUARD BREAK!` while broken; hint priority shows `GUARD BROKEN - RECOVER`.
+- **HUD / diegetic indicator (current pass):** there is **no DOM stagger bar** (`#hud-stagger-bar` removed). GameScene draws a segmented **guard ring** around Rin while guarding or `guardBroken` or with residual stagger: remaining integrity = `1 − guardStagger/100`, segments crack/disappear as blocked hits land, the ring flashes red at ≥70, and shatters on `guardBreak` / `guardShattered`. When not guarding but stagger remains, a small cracked shield icon persists near Rin while stagger decays. Hint priority still shows `GUARD BROKEN - RECOVER`.
 
 ## Strong-enemy poise
 
@@ -170,7 +181,7 @@ Only three strong enemies have poise; regular Dull/Rusher/Spitter keep `poiseMax
 - **Regeneration:** in `tickGlobalTimers`, if not dead and `poiseMax > 0`: decrement `poiseFortifyMs` if positive; else if `0 < poise < max`, decrement `poiseRegenDelayMs` first and, once zero, add `regenPerS × dt/1000` up to max. No regen while broken at 0, during hitstop, in victory or defeat.
 - **Boss phase transition:** when Curator HP first drops to ≤50%, `triggerBossPhase` runs and the hit returns (no poise processing on that hit). The boss enters `phase` for 900 ms, gains `invulnMs >= 950`, resets its attack pattern/cooldown (320 ms), summons two 85%-HP Dulls once, refills poise to 140 and **fortifies it for 3500 ms** (regen delay 2000 ms). See Enemies.
 - **Animation:** strong enemies in `hurt` with `poise <= 0` play the dedicated `broken` 2-frame kneel; all other hurt frames use `hurt`. Launched enemies use `launched`/`down`/`getup` as usual.
-- **Bars:** non-boss enemies with poise show a 4 px poise strip under the HP bar (Canvas `drawActorsOverlay`): cyan while breakable, pulsing paper/slate while fortified, empty when broken. The boss DOM bar shows `POISE` (cyan), `POISE LOCKED` (striped paper fill) or `POISE BROKEN` (empty bar, yellow border). Regular enemies show no poise bar.
+- **Diegetic indicators (current pass):** there are **no poise bars** (`#hud-boss-poise` removed, no Canvas poise strips). Strong enemies show **crack shards** around their body: segments deplete/crack cyan → yellow/red as poise falls; while `poiseFortifyMs > 0` a solid pulsing **golden shell** outlines the body; at poise 0 the shards shatter and `BREAK!` floats. HP strips remain simple health bars. Regular enemies show no poise indicator.
 
 ## Stage-clear & exit flow (LF2 stage end)
 
@@ -181,8 +192,8 @@ Only three strong enemies have poise; regular Dull/Rusher/Spitter keep `poiseMax
   - **Disabled:** jab/cross/finisher, Streak, Dive Kick, item throw, all supers (including air Paint Slam), Crit Sweep. Attack in the air is ignored; Defend + Attack with no pickup while guarding is consumed without spending MP.
 - **Gate timing & exit trigger:** `EXIT_OPEN_DELAY_MS = 450` (gate becomes "live" 450 ms after clear); `EXIT_TRIGGER_X = ARENA_MAX_X - 8 = 1210`. In `updateCleared`, when `exitOpenMs >= 450 && p.x >= 1210 && p.z <= 20 && !exitReached` → `exitReached = true`, emits `stageExit`. `readyToFinish` is true only for `phase === 'victory' && exitReached` (or `phase === 'defeat' && finishTimerMs <= 0`).
 - **What the player sees:** Canvas gate at the right edge (`GameScene.drawExitGate`, x = 1228, y = 404, 44×282) with a `LOCKED` label and slate shutter while fighting; on clear the label becomes pulsing gold/white `EXIT >>`, the gate frame turns cyan while `exitOpenMs < 450` then pulsing yellow, the doorway lights with rising scan bars and three forward chevrons, and a threshold lane is drawn at `EXIT_TRIGGER_X - 8`. HUD/overlay: banner `STAGE CLEAR` + `RUN RIGHT TO THE EXIT >>` (boss: `CURATOR DOWN` + `RUN RIGHT TO THE EXIT >>`), hint `RUN TO EXIT` (`EXIT >>`) plus pickup prompt if one is in reach, lit backdrop fades in. `stageExit` triggers a paper flash.
-- **Leaving:** `App.afterCombatAdvance` calls `finishCombat()` as soon as `readyToFinish`. On victory `finishCombat()` plays the 0.44 s `#stage-wipe` animation (CSS `stageWipe 0.44s steps(7) both`), then applies the outcome (HP, rounded MP) and goes to the **tag reward** screen for normal rooms or **results** for the boss. **Leftover pickups are forfeited** when leaving; `heldItem` (Chroma Bomb) is per combat sim and also does not carry to the next room. MP carries over via `summary.ink`.
-- **Defeat path:** unchanged — `killPlayer()` sets `phase = 'defeat'`, `finishTimerMs = 1000`; `readyToFinish` becomes true after 1 s and `finishCombat()` goes straight to results (no wipe, no reward).
+- **Leaving (current pass):** `App.afterCombatAdvance` calls `finishCombat()` as soon as `readyToFinish`. On victory `finishCombat()` plays the 0.44 s `#stage-wipe` animation, then applies the outcome (HP, rounded MP) and opens the **compact Next screen** (`screen === 'next'`) for normal rooms — Ink Tag cards on the left + next-room buttons on the right (locked until a tag is picked) — or **results** for the boss. Supply/Refuge leave directly to the Next screen for the following step with **no reward cards**. **Leftover pickups are forfeited** when leaving; `heldItem` (Chroma Bomb) is per combat sim and also does not carry to the next room. MP carries over via `summary.ink`.
+- **Defeat path:** `killPlayer()` sets `phase = 'defeat'` and `finishTimerMs = DEFEAT_DELAY_MS (1900)` so the 1600 ms player death animation can play; `readyToFinish` becomes true after 1.9 s and `finishCombat()` goes straight to results (no wipe, no reward). Enemy bodies freeze in place during the defeat phase.
 
 ## Knockdown invulnerability (enemies and player)
 
@@ -193,11 +204,12 @@ Only three strong enemies have poise; regular Dull/Rusher/Spitter keep `poiseMax
 - On entering `getup` the remaining invulnerability is re-asserted at `getup + 150 ms`; on standing it is clamped to at least 150 ms.
 - Visual cue: down/getup sprites alternate ink-outlined frames with pale-blue-rimmed (`#9CE6FF`) outline variants every ~95–100 ms; a small pale pip sits above an enemy while wake grace remains.
 - Once the 150 ms grace expires, hits connect normally (unit tests prove this for direct hits and piercing waves).
-- Defeat timer: 1 s after death before the results screen.
+- Defeat timer: 1.9 s after death before the results screen (`DEFEAT_DELAY_MS`, tiered death animation 1.6 s + fade).
+- **Player death animation (tiered, current pass):** 1600 ms (`PLAYER_DEATH_MS`) using the 6-frame `death` sequence (snap → tumble → bounce → settle → dissolve) with slow-mo/darken, `deathDir` = fatal hit direction.
 
 ## Evade Roll & tags mapped from old Dash
 
-- Roll replaces Dash entirely. `slick_steps` = roll cooldown −20%/stack (floor ×0.4); `ghost_step` = roll i-frames +40 ms/stack (+ Flow 30 ms); `splat_dash` = roll leaves the 450 ms ink puddle (8 dmg/stack, radius 85 + 15/stack (−1), i.e. 85 or 100); `phantom_mark` = rolling through an enemy marks it for 3 s, next hit ×1.5 and +10 MP × inkGainMul; `double_step` = roll cooldown removed.
+- Roll replaces Dash entirely. `slick_steps` = roll cooldown −20%/stack (floor ×0.4); `ghost_step` = roll i-frames +40 ms/stack (+ Flow 30 ms); `splat_dash` = roll leaves the 450 ms ink puddle (8 dmg/stack, radius 85 + 15/stack (−1), i.e. 85 or 100); `phantom_mark` = rolling through an enemy marks it for 3 s, next hit ×1.5 and +10 MP × inkGainMul; `double_step` = roll cooldown removed. **Current pass:** roll i-frames live in `rollIFramesMs` (not `invulnMs`) and only evade **normal + RED** attacks; **PURPLE (Roll-Breaker) and YELLOW ignore them** (see Defense class matrix). Roll still uses the 250 ms base (+40/Ghost Step, +30 Flow) and is never a blanket immunity.
 - Flow also gets cheaper Rising Ink (24), higher double jump (570 vs 510), faster run (×1.6 vs ×1.5), longer roll i-frames (+30), roll cooldown ×0.75, max HP −10.
 - Street: Finisher ×1.15.
 - Ink: +25 room-start MP, ×1.25 MP gain (stacks multiplicatively with Quick Dry/Overflow and applies to regen too), Burst/Slam/Wave ×1.15 damage, Burst radius ×1.12; full melee damage.
@@ -211,7 +223,7 @@ Defined in `src/game/pixelItems.ts`; world entities live in `CombatSim.pickups`.
 |---|---|---|---|
 | **Ink Soda** | +35 MP (capped at 100) | MP ≥ 99.5 → `MP FULL` | `PICK UP - INK SODA` / `MP FULL - INK SODA` |
 | **Paint Carton** | +30 HP (capped at max HP) | HP ≥ maxHP − 0.5 → `HP FULL` | `PICK UP - PAINT CARTON` / `HP FULL - PAINT CARTON` |
-| **Guard Badge** | `shield = 1`: next unguarded hit fully absorbed + 500 ms invulnerability; HUD badge pip lights up | `shield > 0` → `BADGE READY` | `PICK UP - GUARD BADGE` / `BADGE READY - GUARD BADGE` |
+| **Guard Badge** | `shield = 1`: a true one-hit shield that fully absorbs the next **unguarded** hit of **any** class (normal/PURPLE/RED/YELLOW) + 500 ms invulnerability (`shieldAbsorb`); never consumed by a blocked or parried hit; HUD badge pip lights up | `shield > 0` → `BADGE READY` | `PICK UP - GUARD BADGE` / `BADGE READY - GUARD BADGE` |
 | **Chroma Bomb** | Stored in the single item slot (`sim.heldItem = 'chroma_bomb'`) | already held → `SLOT FULL` | `PICK UP - CHROMA BOMB` / `SLOT FULL - CHROMA BOMB` |
 
 - **No pickup on touch, no room-clear vacuum.** `updatePickups` only advances pop physics: spawned with `z = 16, vz = 190`, gravity 1200 px/s² until `z = 0` (`landed = true`). Items never apply effects on contact.
@@ -223,23 +235,38 @@ Defined in `src/game/pixelItems.ts`; world entities live in `CombatSim.pickups`.
 - **Drops (unchanged):** on enemy KO — boss 100% (Paint Carton), elite 70%, normal 32%; pity forces a drop after 3 normal kills (2 elite kills) without one. Drop kind weights: Ink Soda 28 (+18 if MP < 55), Paint Carton 24 (+22 if HP < 60% max), Chroma Bomb 28 (4 if already holding one), Guard Badge 18. Boss drop is the carton. Drops spawn at the enemy's position with pop physics; they stay on the floor through room clear and are forfeited if Rin leaves without taking them.
 - **Run persistence:** `heldItem` and floor pickups are per combat sim; a carried bomb does not persist to the next room, and there is no run-level item inventory yet. MP, HP and tags persist through `CombatSummary`.
 
-## Enemies
+## Enemies (current pass: rebuilt bodies, side-lane entries, signature specials)
 
-Stats scale by district (HP ×1, ×1.18, ×1.36; damage ×1, ×1.12, ×1.24) and Ascension (HP ×1 + 0.12×L, damage ×1 + 0.08×L). Initial cooldown 600 ms (700 ms for Rusher/Neon Rusher). Base HP/pushbox numbers are unchanged.
+Stats scale by district (HP x1, x1.18, x1.36; damage x1, x1.12, x1.24) and Ascension (HP x1 + 0.12xL, damage x1 + 0.08xL). Base HP/damage/speed/pushbox numbers are unchanged. Every enemy has its own code-rasterised 80x80 chibi body plan and dedicated frames (see `docs/art-bible.md`).
 
-| Enemy | HP / Dmg / Speed | Chroma | Poise | Guard stagger | Attack & timings | Behaviour / read |
+**Defense classes** (`AttackClass`, `ATTACK_CLASS_LABEL`):
+- `normal` ? NORMAL: block (20% chip), roll i-frames, parry; **hits airborne Rin**.
+- `purple` ? ROLL-BREAKER: block, parry or jump; **roll i-frames fail**; hits airborne? no ? jump evades.
+- `red` ? GUARD-BREAKER: roll i-frames, jump or outspace; **block and parry fail** (guard knocked away, reset, `needDefendRelease` + `guardLockMs >= 280`, emits `guardShattered`).
+- `yellow` ? LOW / JUMP-ONLY: **jump only**; block, roll i-frames and parry all fail (guard bypassed like RED).
+- Jump evasion: any special class whiffs while `p.z > JUMP_EVADE_Z (26)` (about 52 ms after take-off through ~668 ms of a 720 ms jump). Normal attacks always connect.
+- Guard Badge: when an otherwise-unblocked/unrolled hit would connect (unguarded, or guard bypassed by RED/YELLOW) it absorbs the hit (any class), grants 500 ms i-frames, emits `shieldAbsorb`/`shieldBreak`. Never consumed by blocked or parried hits.
+
+**Entry lanes:** every enemy spawns off-screen (`x = -34` or `1314`, state `spawn`) with an `EntryInfo`; a warning counts down for `warnMs` (no collision, untargetable, `hitEnemy` returns 0), then the enemy visibly runs in at `ENTRY_RUN_SPEED[kind]` to `(targetX, targetY)`, becomes active (`entryDone`) and takes its opening cooldown (`ENTRY_OPENING_COOLDOWN`: dull 620, rusher 520, spitter 640, gilded 640, neon_rusher 540, curator 520). No continuous respawns. See "Entry lanes" below.
+
+| Enemy | HP / Dmg / Speed | Chroma | Poise (max/break/fortify/regenDelay/regenPerS) | Normals | Signature special (class, timings) | Behaviour / silhouette |
 |---|---|---|---|---|---|---|
-| Dull | 30 / 8 / 98 | 2 | none | 22 (`dull_swing`) | `dull_swing` 440/100/520, offset 64, 88×60, 60 hitstop, 360 stun, 230 KB; cooldown 620 ms | Squat hooded bruiser with paint-can mallet; slow overhead two-handed swing; token holder that approaches and swings, otherwise orbits; flinches |
-| Rusher | 22 / 10 / 142 | 2 | none | 24 (`rusher_dash`) | `rusher_dash` 360/170/520, speed 640, box 68×60, 75 hitstop, 380 stun, 270 KB; cooldown 520 ms | Wiry sprinter with short forearm blade; aligns depth, backs off, low shoulder lunge; flinches |
-| Spitter | 24 / 9 / 102 | 2 | none | 14 (glob blast) | `spitter_throw` 600 windup / 140 active / 700 recovery; creates a glob blast (radius 70, delay 1160 ms total, travel 560 ms, hitstop 70, 340 stun, 240 KB, no thorns); cooldown 850 ms | Hunched masked lobber with tank + hose; keeps 300–470 px range, underhand lob, retreats when rushed; flinches |
-| Gilded Dull (elite) | 80 / 13 / 82 | 5 | 70 / 900 / 2000 / 1500 / 25 | 34 (`gilded_slam`) | `gilded_slam` 620/130/760, offset 70, 112×78 box, armour on startup+active, launch, 85 hitstop / 420 / 340 KB; cooldown 800 ms | Armoured elite with cape, big pauldrons/gauntlets, short two-fist ground slam; slow; `broken` frames on poise break; vulnerable after break/fortify windows |
-| Neon Rusher (elite) | 40 / 12 / 170 | 5 | 50 / 700 / 1500 / 1500 / 20 | 28 (`neon_dash`) | `neon_dash` 270/180/460, speed 780, offset 32, 74×60 box, 85 hitstop / 390 / 310 KB; cooldown 480 ms | Tall ribbon-scarf duelist with long neon blade; upright cross slash; faster, shorter windup; `broken` frames on poise break |
-| The Curator (boss) | 260 / 15 / 94 | 15 | 140 / 1100 / 3500 / 2000 / 30 | 45 slam / 32 sweep / 38 charge (rain blast 10) | `boss_slam`, `boss_sweep`, `boss_charge`, phase-2 `boss_rain`; 850 ms spawn; poise replaces armour-stun; +25 Chroma on defeat | Towering boss with halo, coat, giant roller; two phases; `broken` frames on poise break |
+| **Dull** | 30 / 8 / 98 | 2 | none | `dull_swing` 440/110/520, offset 66, 94x62, hitstop 60, 360 stun, 230 KB, normal | `can_crusher` **RED** 720/140/820, offset 82, 150x92, launch, hitstop 110, 460 stun, 390 KB, `dmgMul 1.25`, stagger 45 | Squat lineman brute, tiny hooded head, huge shoulders/forearms, rectangular paint-can mallet. Opens with Can Crusher when ready and within 116 px; otherwise mallet swings at 68 px. |
+| **Rusher** | 22 / 10 / 142 | 2 | none | `rusher_dash` 360/170/500, speed 640, offset 30, 70x60, hitstop 75, 380 stun, 270 KB, normal | `slide_sweep` **YELLOW** 430/260/520, speed 560, offset 42, 92x58, hitstop 85, 380 stun, 280 KB, `dmgMul 1.05`, stagger 26 | Lanky rubber-limbed speedster, crest, huge hands/cleats, forearm cleaver. Backs off to 76+, then dash-slashes or (when special ready) Slide Sweeps low through the lane ? jump only. |
+| **Spitter** | 24 / 9 / 102 | 2 | none | `spitter_throw` 600/140/700 -> `glob` blast radius 70, delay startup+560, travel 560, normal, dmg x1, stagger 14 | `sticky_geyser` **PURPLE** 560/80/760 -> `geyser` blast radius 78 at Rin's cast-time position, delay startup+620, launch false, `dmgMul 1.12`, stagger 24 | Tiny hunched dwarfed by pale mask + teal tank + looping hose. Keeps 300-470 px, orbits; geyser when special ready, otherwise normal glob. |
+| **Gilded** (elite) | 80 / 13 / 82 | 5 | 70 / 900 / 2000 / 1500 / 25 | `gilded_slam` 560/140/720, offset 72, 118x78, launch, hitstop 85, 420 stun, 330 KB, `dmgMul 1.1`, normal (armoured only through poise) | `fault_line` **RED** 800/160/900, offset 96, 192x96, launch, hitstop 115, 460 stun, 380 KB, `dmgMul 1.35`, stagger 48 | Top-heavy armoured wall, tiny gold helm, massive pauldrons/gauntlets, violet cape. Approach + slam; Fault Line when ready within 156 px. |
+| **Neon Rusher** (elite) | 40 / 12 / 170 | 5 | 50 / 700 / 1500 / 1500 / 20 | `neon_dash` 290/170/470, speed 700, offset 32, 74x60, hitstop 85, 390 stun, 310 KB, `dmgMul 1.05`, normal | `neon_cross` **PURPLE** 480/80/720 -> `cross` blast radius 88 at Rin, delay startup+560, launch true, `dmgMul 1.2`, stagger 24 | Tall sleek showman duelist, coat-tails, long ribbon scarf, visor, long neon blade, huge mint X sweep. Opens Neon Cross from 110-440 px when ready; otherwise dash slash. |
+| **The Curator** (boss) | 260 / 15 / 94 | 15 | 140 / 1100 / 3500 / 2000 / 30 | `boss_sweep` 520/200/680, offset 112, 172x98, hitstop 95, 380 stun, 310 KB, `dmgMul 0.95`, armor, normal. `boss_charge` 650/430/860, speed 860, offset 34, 100x88, launch, hitstop 100, 440 stun, 430 KB, `dmgMul 1.2`, armor, normal. | `verdict` **RED** 860/160/980, offset 110, 300x160, launch, hitstop 120, 460 stun, 400 KB, `dmgMul 1.12`, stagger 50, armor. Phase 2 adds `gallery_sweep` **YELLOW** 640/80/820 -> 5 `gallery` wave blasts (radius 66, 112 px steps along lane, 155 ms stagger, delay startup + k*155) and `color_rain` **PURPLE** 620/80/760 -> 3 `colorRain` blasts (radius 74, delay startup+700, `dmgMul 0.8`) around Rin [x, y], [x-150, y-26], [x+150, y+26]. | Colossal regal/monstrous boss: wide halo, hunched coat mass, tall ivory mask, giant roller staff. Phase 1 pattern `verdict, boss_sweep, boss_charge, boss_sweep`; phase 2 (at <= 50% HP, invulnerable roar, +2 Dull adds entering from side lanes) pattern `color_rain, gallery_sweep, verdict, boss_charge, boss_sweep, gallery_sweep`. Attack cooldown 560 ms (phase 1) / 380 ms (phase 2). Bigger death (1800 ms) and stays for the boss results transition. |
 
-- **Attack tokens:** at most 2 token holders; 1 while the boss lives; 430 ms token grant cooldown; being hit drops the token + 420 ms AI cooldown; a Perfect Parry drops it and adds ≥320 ms AI cooldown (boss attack cooldown ≥420 ms).
-- **Boss phase 2 at ≤50% HP:** 900 ms `phase` state (2-frame animation), 950 ms invulnerability, refills poise to 140 and fortifies it for 3500 ms, summons two 85%-HP Dulls once, attack cooldown 320 ms then 330 ms after each phase-2 attack (phase 1: 560 ms after each attack; 450 ms initial), pattern `boss_rain → boss_slam → boss_charge → boss_sweep → boss_rain → boss_charge → boss_sweep` (phase 1: `boss_slam → boss_sweep → boss_charge → boss_sweep`).
-- **Boss attacks:** Slam 760/140/1000 (offset 150, 330 wide, whole lane, launch, `dmgMul 1.07`, 45 stagger); Sweep 520/200/680 (offset 112, 172×98, `dmgMul 0.93`, 32 stagger); Charge 650/430/900 (speed 860, 100×88, launch, `dmgMul 1.2`, 38 stagger; wall hit event); Paint Rain 650/160/800 (3 blasts radius 74, delay = startup + 620 ms = 1270 ms, `dmgMul 0.8`, 10 stagger each).
-- **Stagger armour note:** Gilded/Neon Rusher still have `armor` on their attack startup+active in the move defs, but because `hitEnemy` resolves poise first, a non-broken strong enemy is effectively armoured for all hits while `poise > 0` or fortified. A poise break overrides armour for that hit.
+**Special cooldown:** casting a special sets `ai.specialCooldownMs = SPECIAL_COOLDOWN_MS[kind]` (dull 3000, rusher 2800, spitter 3200, gilded 3600, neon_rusher 3200; normal attacks do not). Initial values: 1500 ms (+500 for odd entry order); curator 0 (pattern-driven). Special selection (regular AI): Dull `can_crusher` when `adx <= 116 && ady <= 22`; Gilded `fault_line` when `adx <= 156 && ady <= 26`; Rusher `slide_sweep` once in dash position; Spitter `sticky_geyser` when token-held at 150-620 px; Neon Rusher `neon_cross` when `110 < adx < 440 && ady < 56`.
+
+**Attack tokens:** at most 2 token holders; 1 while the boss lives; 430 ms token grant cooldown; being hit drops the token + 420 ms AI cooldown; a Perfect Parry drops it and adds >= 320 ms AI cooldown (boss attack cooldown >= 420 ms).
+
+**Boss phase 2 at <= 50% HP:** 900 ms `phase` state, `invulnMs >= 950`, refills poise to 140 and fortifies it for 3500 ms, resets the pattern to the phase-2 list, attack cooldown 320 ms then 380 ms after each phase-2 attack, summons two 85%-HP Dulls once ? both enter from opposing side lanes with warnings (420 ms / 760 ms) and run in.
+
+**Stagger armour note:** a non-broken strong enemy is effectively armoured for all hits while `poise > 0` or fortified; a poise break overrides armour for that hit. Bosses stay armoured during recovery.
+
+**Tiered death sequence (current pass):** `ENEMY_DEATH_MS_REGULAR = 800` (Dull, Rusher, Spitter), `ENEMY_DEATH_MS_ELITE = 1100` (Gilded, Neon Rusher), `ENEMY_DEATH_MS_BOSS = 1800` (Curator), `PLAYER_DEATH_MS = 1600` (Rin). On a lethal hit the body becomes inert immediately (`dead = true`, state `dead`, `deathMs = 0`, `deathDir` = knock direction), `ko` event carries `deathMs`. `deathMs` advances in `tickGlobalTimers`; a dead non-boss body is removed at `deathDurationMs + 380` ms (ink dissolve hold), the Curator persists to the results transition. GameScene maps `deathMs / deathDurationMs` across the 6-frame `death` animation (lethal snap -> tumble -> bounce -> settle -> hold) with ink splash, palette-drain and fade; auto-flip by `deathDir`.
 
 ## Ink Tags (25) — current hook mapping
 
@@ -275,34 +302,90 @@ Stats scale by district (HP ×1, ×1.18, ×1.36; damage ×1, ×1.12, ×1.24) and
 
 - Every tag has a unique 24×24 pictogram seal in `src/game/pixelTags.ts` (see `docs/art-bible.md`).
 
+## Entry lanes, defense classes, diegetic indicators, deaths & Next screen (current pass)
+
+### Side-lane entries
+- Every wave enemy is created with `EntryInfo` (`side: 'left'|'right'`, `laneY`, `targetX/targetY`, `warnMs`, `warnTotalMs`, `entering`, `done`, `speed`) and staged off-screen at `x = -34` (left) or `1314` (right) in state `spawn`. `laneY` equals `targetY`. `debugSnapshot().warnings` lists active edge warnings (`{ id, kind, side, laneY, remainingMs, totalMs }`).
+- Warning schedule: `ENTRY_WARNING_MS = 800` + `ENTRY_STAGGER_MS = 420` × order; boss 900 ms. Entry orders alternate left/right, so up to 2 warnings can share a side; the visual stack shows up to 2 per side. While `warnMs > 0` the enemy is off-screen, stationary, untargetable (`hitEnemy` returns 0), non-colliding and harmless.
+- When the warning reaches 0 the enemy sets `entering = true` and runs visibly from off-screen to its target at `ENTRY_RUN_SPEED` (dull 360, rusher 520, spitter 380, gilded 300, neon_rusher 500, curator 300 px/s), then sets `done`, state `idle`, starting its opening cooldown. While `state === 'spawn'` it stays untargetable/harmless and is excluded from push, clamp (until active), player attacks, projectiles, blasts targets and pickup prompts.
+- GameScene draws the edge warnings: blinking chevron pointing into the arena, enemy head icon (baked 28×28 crop `headTextureKey(kind)` + ink silhouette variant), countdown pips from `warnMs/warnTotalMs`, red-gold frame for the Curator; warnings sit at the lane's screen-edge y and avoid the top HUD strip.
+- Boss phase 2 adds (2 Dulls) enter the same way from left/right lanes with 420/760 ms warnings.
+- HUD audio only for `entryStart` (soft hover tick) and `entryDone` (land thud); no banners.
+
+### Defense class matrix (`hitPlayer` order)
+1. Reject if not fighting, player dead, or player in `down`/`getup`.
+2. **Jump evasion:** if `cls !== 'normal' && p.z > JUMP_EVADE_Z (26)` -> miss. Live melee attacks and blasts emit `evade` (`text: 'JUMP'`, `attackClass`) before calling `hitPlayer`. Normal attacks never check z.
+3. **True invulnerability:** `p.invulnMs > 0` -> miss (Burst startup, wake grace, Second Wind, Guard Badge i-frames, post-hit 180 ms, parry 250 ms).
+4. **Roll i-frames:** if `p.state === 'roll' && p.rollIFramesMs > 0 && (cls === 'normal' || cls === 'red')` -> miss + `evade` (`text: 'ROLL'`). **PURPLE and YELLOW ignore roll i-frames.**
+5. **Guard branch** (`p.state === 'guard'`):
+   - `parryable = cls === 'normal' || cls === 'purple'`. Fresh guard (`guardFreshMs > 0`) -> Perfect Parry (no chip/stagger, opens crit window, recoils attacker).
+   - Otherwise blocked: 20% chip (Tough Hide floor 0.5, min 1), no launch, `guardHit` event, adds stagger; at 100 -> `breakGuard`.
+   - **RED/YELLOW:** guard is bypassed. Player guard is reset to idle, `needDefendRelease = true`, `guardLockMs >= 280`, `guardStagger = 0`, emits `guardShattered`, then falls through to the unguarded path (Guard Badge / normal damage).
+6. **Guard Badge:** if `p.shield > 0` at this point (unguarded hit, or RED/YELLOW that bypassed guard) -> absorb, `shield = 0`, `invulnMs >= 500`, hitstop >= 60, emits `shieldAbsorb` + `shieldBreak`, returns true. Blocked/parried hits never consume it.
+7. **Damage:** Tough Hide multiplier, `playerHit` with `attackClass`, Paint Blood retaliation, Second Wind check, then hurt/launched (or `killPlayer` at hp <= 0).
+
+Summary table:
+
+| Incoming class | Hold block | Perfect Parry | Roll i-frames | Jump (>26) | Outspace | Guard Badge |
+|---|---|---|---|---|---|---|
+| normal | chip 20% + stagger | yes (opens crit) | yes | no (hits airborne) | yes | absorbs one |
+| PURPLE (Roll-Breaker) | chip 20% + stagger | yes (opens crit) | no | yes | yes | absorbs one |
+| RED (Guard-Breaker) | no (guard shattered, full hit) | no | yes | yes | yes | absorbs one |
+| YELLOW (Low / Jump-Only) | no (guard shattered, full hit) | no | no | yes | yes | absorbs one |
+
+### Diegetic indicators (no HUD stagger/poise bars)
+- Player guard ring: drawn by GameScene around Rin while `state === 'guard'`, `guardBroken`, or `guardStagger > 0.5`: ring of 6 arc segments whose drawn integrity is `1 - guardStagger/100`; blocked hits crack/lose segments; at >= 70 stagger the remaining segments turn red and pulse; `guardBreak` / `guardShattered` shatter the ring outward with shard particles. While not guarding but stagger still decays, a small cracked shield icon remains beside Rin. HUD hint still shows `GUARD BROKEN - RECOVER`.
+- Strong enemies (`poiseMax > 0`: Gilded 70, Neon Rusher 50, Curator 140): diegetic crack shards around the torso/feet show remaining poise (`poise/poiseMax`), cracks shift cyan -> yellow/red as poise falls; while `poiseFortifyMs > 0` a solid pulsing golden shell surrounds the body; at poise 0 shards shatter and the existing `BREAK!` floater/`poiseBreak` burst play. `hurt` at poise 0 plays the 2-frame `broken` kneel.
+- Health bars stay simple strips; Guard Badge pip, combo, boss HP + phase, hints, banner remain.
+
+### Tiered deaths
+- Regular 800 ms (Dull/Rusher/Spitter), elite 1100 ms (Gilded/Neon Rusher), boss 1800 ms, player 1600 ms with slow-mo/darken and 1.9 s defeat delay.
+- 5-beat 6-frame `death` anim: hit freeze/lethal snap -> unique tumble/launch (flipped by `deathDir`) -> bounce/dust -> per-body settle -> final hold (GameScene adds ink splash + palette-drain dissolve over the final portion). Bodies are inert from the lethal hit (state `dead`, `dead=true`, no collision/targeting/attacks).
+- Enemy removal: `deathDurationMs + 380`; Curator persists until results. Boss `bossDown` / phase adds remain.
+
+### Compact Next screen flow (`screen === 'next'`, replaces standalone reward -> map loop)
+- After a non-boss room clear + exit gate + 0.44 s wipe, the app opens **Next** in one panel: left = up to 3 Ink Tag cards + Reroll; right = the next step's room buttons (2 choices, or the single Curator button at step 6). Picking an Ink Tag applies it, **stays on Next**, hides the cards (empty "Choose your next room" panel), unlocks the room buttons and saves the run. Reroll works only before picking. Rooms cannot be chosen while a tag reward is pending.
+- Supply/Refuge open as before; leaving them (Leave Supply, refuge Rest/Meditate, Back) goes to **Next** for the following step with **no reward cards** (only the rooms panel). Starting a new run or Continue still opens the full route map (room 1); full map is unchanged for that and for debug starts.
+- `View Route / Hide Route` toggles a read-only route map overlay inside the Next screen; no navigation, no duplicate choose actions, Esc closes it.
+- Boss step: Next shows pending reward cards (if any) on the left and the single boss room on the right, locked until tagged; the boss win goes to the existing results screen (`Run Again / Hideout / Return to Title`), unchanged. Zero-choice rewards unlock rooms immediately.
+- Save semantics: `canSaveRun` = no result, `nextStep <= 6`, no pending reward and no open shop. After a tag pick on Next (reward null) the run saves and Continue resumes on the full map at the next step.
+- Debug hooks: `autoPickReward()` picks the first tag and stays on Next; `nextNode(nodeId)` enters a room from Next; `autoWinCombat()` routes regular wins to Next and boss wins to results; `autoPlayCombat()` returns `screen: 'next' | 'results'`.
+
+### Bot adjustments (current pass)
+- Reads only the debug snapshot, still emits ordinary frames.
+- Defense-aware danger handling: jumpable specials (PURPLE/RED/YELLOW) are jumped when the hit is due 45-400 ms ahead (or double-jumped mid-air for back-to-back waves); airborne Rin ignores special threats. Normal attacks/blasts (globs) are spaced or blocked instead of jumped.
+- Holding guard never flickers down while a blockable hit is still coming; jumpable threats release guard a frame early so the jump can start; RED uses roll i-frames as a fallback; panic neutral Ink Burst remains for last-moment saves; `run` counts as actionable for defence.
+- Target selection ignores enemies still in `spawn`. No bot-side mutations.
+- `tests/unit/sim-soak.test.ts` runs full seeded runs at sim level across seeds/styles/ascensions (QA-WIN-1, SOAK-A..I) and asserts victory plus every signature special being cast; `tests/unit/rework.test.ts` covers entry, solid bodies, the defense matrix, specials AI, aerial rules and tiered deaths.
+
 ## Run structure, rewards, economy & persistence
 
 - `generateMap(seed)` unchanged: districts `[1,1,2,2,3,3]`; step 0 Skirmish; steps 1/3/5 `[Skirmish, support]` with Supply/Refuge both guaranteed; steps 2/4 `[Skirmish, Elite]`; boss `boss-curator` at step 6.
-- Rewards: 3 tags, rarity weights normal 62/30/8, elite 32/43/25; 1 reroll token (+1 Hideout reroll).
+- Rewards: 3 tags, rarity weights normal 62/30/8, elite 32/43/25; 1 reroll token (+1 Hideout reroll). Post-room rewards live on the compact **Next** screen together with the next rooms (see current-pass section).
 - Chroma: kills 2 normal / 5 elite / 15 boss; clear bonus 8 Skirmish / 14 Elite / 25 Boss; Ascension scales final Chroma by max(0.5, 1 − 0.05×asc).
 - Supply: tag (28/48/72 × scale), Repair Kit (+30% max HP, 24 + 6×(d−1) × scale), utility (Reroll token 18×scale or Extra Layer +10 max HP & heal 10 for 34×scale). Scale = (1 + 0.1×asc) × (1 + 0.1×(district−1)).
 - Refuge: Rest heals 30% max HP; Meditate grants a random tag; both trigger Fresh Coat.
 - Ink Marks: 2×rooms + 4×elites + 15 win; wins unlock Ascension 0–5.
-- Save: snapshot only at map screens (`canSaveRun`); runs start with 50 MP (75 with Fresh Can); `applyCombatOutcome` writes `run.ink = clamp(round(summary.ink), 0, 100)` so MP carries over; HP carries over; `heldItem` does not.
+- Save: `canSaveRun` = run not finished, `nextStep <= 6`, `reward === null`, `shop === null`; runs start with 50 MP (75 with Fresh Can); `applyCombatOutcome` writes `run.ink = clamp(round(summary.ink), 0, 100)` so MP carries over; HP carries over; `heldItem` does not.
 - With 25 tags the reward pool covers 21 base tags at run start and all 25 once the four Hideout tag unlocks are bought.
 
 ## AI bot (`src/game/bot.ts`)
 
 - Reads only `CombatDebugSnapshot` and emits ordinary `InputFrameLike` values (`moveX/moveY/attack/jump/defend`).
 - **Cleared room:** when `snap.phase === 'victory'`, the bot simply runs right toward the exit (x < 1240, nudging depth toward the floor centre), pausing for `guardBroken`/`pickup`/`down`/`getup`. It never picks up optional items.
-- **Danger handling:** escapes telegraph boxes/lanes/blasts by moving/jumping; panic Ink Burst via `defend: true, attack: true, moveX: 0, moveY: 0` when urgent and MP ≥ 35 — zeroing the move axes guarantees a neutral Burst (never a stale directional super).
-- **Offence:** approaches a side position, pulses Attack for the 3-hit combo, fires neutral Ink Burst when any vulnerable enemy is within 150 px (radius) and MP ≥ 35. It treats `crit_sweep`, `guardBroken` and `pickup` states as non-actionable. No dash/dodge/parry/pickup logic.
-- Deterministic full-run E2E (`roguelike.spec.ts` test 4) and `tools/bot-run.mjs --seed=QA-WIN-1 --style=street --asc=0 --unlockAll` remain the standing soak check.
+- **Danger handling:** class-aware (see Bot adjustments above): jump special attacks/blasts inside the 45-400 ms window; space/block normal ones; guard held while blockable threats are pending; panic Ink Burst via `defend: true, attack: true` when urgent and MP >= 35.
+- **Offence:** approaches a side position, pulses Attack for the 3-hit combo, fires neutral Ink Burst when any vulnerable enemy is within 150 px (radius) and MP >= 35. No dash/parry/pickup logic. `attack` is avoided while a danger candidate exists so the bot stays free to evade.
+- Deterministic full-run E2E (`roguelike.spec.ts` bot test on QA-WIN-1) and `tools/bot-run.mjs` remain the standing soak checks; `tests/unit/sim-soak.test.ts` is the fast sim-level check.
 
 ## HUD, FX & audio hooks
 
 - **HUD hints (`App.updateHudHints`, rebuilt only when the `data-key` changes):**
   - Cleared: `RUN TO EXIT` (`EXIT >>`, yellow, pulsing) + pickup prompt when in reach.
-  - Fighting: base hints `Attack`, `Jump x2`, `Defend` + one priority tip: `GUARD BROKEN - RECOVER` > `CRIT SWEEP READY!` > pickup prompt (`PICK UP - <ITEM>` yellow, or `<REASON> - <ITEM>` red) > `THROW BOMB` (while holding a Chroma Bomb) > compact `Defend+A SUPERS · Defend+K ROLL · TAP Defend PARRY`.
+  - Fighting: base hints `Attack`, `Jump x2`, `Defend` + one priority tip: `GUARD BROKEN - RECOVER` > `CRIT SWEEP READY!` > pickup prompt (`PICK UP - <ITEM>` yellow, or `<REASON> - <ITEM>` red) > `THROW BOMB` (while holding a Chroma Bomb) > compact `Defend+A SUPERS · Defend+J ROLL · TAP Defend PARRY` (or the live bolted roll key).
   - Keys are live bindings (`actLabel`).
-- **HUD bars:** HP, `MP n / 100` (fill turns cyan via `is-full` at ≥35 MP, flashes red on `noMp`), Guard Stagger bar, item slot (`ITEM SLOT` / `CHROMA BOMB`), Guard Badge pip, wave/room/Chroma, combo, boss bar + `PHASE 1/2` + boss poise bar.
+- **HUD bars:** HP, `MP n / 100` (fill turns cyan at >= 35 MP, flashes red on `noMp`), item slot (`ITEM SLOT` / `CHROMA BOMB`), Guard Badge pip, wave/room/Chroma, combo, boss bar + `PHASE 1/2`. **No Guard Stagger bar and no boss/non-boss poise bars** — those are diegetic in the stage (guard ring, poise crack shards, golden shell).
 - **Banner (`showBanner`, 1.65 s):** `WAVE n` + room type for non-boss waves; `STAGE CLEAR` + `RUN RIGHT TO THE EXIT >>` on roomClear (boss: `CURATOR DOWN` + same sub); `PHASE 2` on boss phase.
-- **Events → SFX (`App.handleSimEvents`):** `hit` with kind `crit` → `crit`; `hit` finisher/heavy → `hit_finisher`/`hit_heavy`/`hit_light`; `guardHit` → `block`; `parry` → `parry` + rumble; `critStart` → `select`; `guardBreak` → `guard_break` + rumble; `guardRecover` → `ui_back`; `poiseBreak` → `poise_break` + rumble; `poiseHit`/`poiseRestore` silent (FX only); `exitOpen` → `exit_open`; `stageExit` → `select` + paper flash + stage wipe at finish; `roomClear` → `room_clear` + `unlock`; `pickup` → `pickup`; `pickupDrop` silent. All sounds are procedural Web Audio in `src/core/audio.ts` (new: `parry`, `crit`, `guard_break`, `poise_break`, `exit_open`).
+- **Events → SFX (`App.handleSimEvents`):** `hit` with kind `crit` -> `crit`; `hit` finisher/heavy -> `hit_finisher`/`hit_heavy`/`hit_light`; `guardHit` -> `block`; `parry` -> `parry` + rumble; `critStart` -> `select`; `guardBreak` -> `guard_break` + rumble; `guardShattered` -> `guard_break` + rumble; `guardRecover` -> `ui_back`; `poiseBreak` -> `poise_break` + rumble; `poiseHit`/`poiseRestore` FX only; `entryStart` -> `ui_hover`; `entryDone` -> `land`; `evade` -> `ui_hover`; `gallerySweep` -> `boss_sweep`; `telegraph` warns on RED/PURPLE/YELLOW classes (`boss_windup` / `telegraph`); `exitOpen` -> `exit_open`; `stageExit` -> `select` + paper flash + stage wipe at finish; `roomClear` -> `room_clear` + `unlock`; `pickup` -> `pickup`; `pickupDrop` silent. All sounds are procedural Web Audio in `src/core/audio.ts`.
 - **Tag sheets:** `showItemSheet()` (4 items) and `showTagSheet()` (25 seals at 3× colour/silhouette/grayscale, 2× card, 1× chip) are dev/QA-only overlays exposed with `?test=1`.
 
 ## Input & UI navigation (`src/core/input.ts`)
@@ -311,7 +394,7 @@ Stats scale by district (HP ×1, ×1.18, ×1.36; damage ×1, ×1.12, ×1.24) and
 - `InputFrame = { moveX, moveY, attack, jump, defend }`; attack/jump are edges, defend is held.
 - `poll()` returns `{ frame, pause }`; `pause` from Esc, Start(9), or mapped Pause. `pollSystemPause()` polls Start while paused.
 - `pollMenu()` returns edge-triggered `{ dir, confirm, back }` from D-pad / left stick (>0.6) / A(0) / B(1) for DOM menus; Start is left exclusively to pause handling so it never double-fires.
-- App arrow-key handler and `handleMenuInput()` share `moveFocus()` / `activateFocused()` / `handleEscape()` for keyboard + gamepad menu navigation, including overlay close with Escape/B.
+- App arrow-key handler and `handleMenuInput()` share `moveFocus()` / `activateFocused()` / `handleEscape()` for keyboard + gamepad menu navigation, including overlay close with Escape/B, Next's route overlay, and skipping disabled (locked) room buttons.
 - Rebinding/profiles/conflict resolution/validation are unchanged in behavior; stored old profiles are sanitized into the new 8-key keyboard / 4-button pad shape.
 
 ## Known gaps for the next slice
@@ -319,6 +402,6 @@ Stats scale by district (HP ×1, ×1.18, ×1.36; damage ×1, ×1.12, ×1.24) and
 - Training dummy room with live input history is not built yet; the rewritten Move List, pause command sheet and HUD priority hints cover command discovery.
 - Utility items are per-room manual pickups; no run-level item inventory or Supply item offers, and a held Chroma Bomb does not carry into the next room.
 - Tag effects are not yet fully re-themed around all mechanics; only dash→roll/MP references were migrated in the LF2 slice and Steady Drip was added for regen.
-- Audio is still the v1 synth palette plus incremental cues (parry/crit/guard_break/poise_break/exit_open); no dedicated retro sound pass yet.
+- Audio is still the v1 synth palette plus incremental cues (parry/crit/guard_break/poise_break/exit_open and re-used entry/evade ticks); no dedicated retro sound pass yet.
 - Real-hardware controller feel (parry timing on a physical pad, trigger rebinds), human difficulty tuning and the automated QA/screenshot regeneration pass are still manual/separate.
 - Performance work is intentionally deferred until the design is locked.

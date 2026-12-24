@@ -48,7 +48,10 @@ if (scenario === 'title') {
   const res = await page.evaluate(() => window.__NEONINK__.autoPlayCombat(60000));
   console.log('autoPlay', JSON.stringify(res));
   await page.waitForTimeout(500);
-  await shot('04-reward');
+  await shot('04-next');
+  await page.evaluate(() => window.__NEONINK__.autoPickReward());
+  await page.waitForTimeout(300);
+  await shot('04b-next-unlocked');
   console.log('state', JSON.stringify(await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, sim: s.sim, run: s.run && { hp: s.run.hp, ink: s.run.ink, nextStep: s.run.nextStep, reward: s.run.reward }, errors: s.errors }; })).slice(0, 2000));
 } else if (scenario === 'screens') {
   await page.evaluate(() => window.__NEONINK__.unlockAll());
@@ -72,9 +75,13 @@ if (scenario === 'title') {
     const st = await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, nextStep: s.run?.nextStep, choices: window.__NEONINK__.currentChoices() }; });
     if (!st.choices || st.choices.length === 0) break;
     if (st.choices.some((c) => c.type === 'boss')) break;
-    if (st.screen === 'map') {
+    if (st.screen === 'next' && st.run?.reward) {
+      await page.evaluate(() => window.__NEONINK__.autoPickReward());
+      await page.waitForTimeout(150);
+    }
+    if (st.screen === 'map' || st.screen === 'next') {
       const combatChoice = st.choices.find((c) => c.type === 'skirmish' || c.type === 'elite') ?? st.choices[0];
-      const el = page.locator(`.map-node[data-node="${combatChoice.id}"]`);
+      const el = page.locator(`.map-node.is-available[data-node="${combatChoice.id}"]`);
       if (await el.count() === 0) break;
       await el.click();
       await page.waitForTimeout(150);
@@ -83,7 +90,7 @@ if (scenario === 'title') {
         await page.evaluate(() => window.__NEONINK__.autoWinCombat());
         await page.waitForTimeout(150);
       }
-      if (await page.evaluate(() => window.__NEONINK__.getState().screen === 'reward')) {
+      if (await page.evaluate(() => window.__NEONINK__.getState().screen === 'next')) {
         await page.evaluate(() => window.__NEONINK__.autoPickReward());
         await page.waitForTimeout(150);
       }

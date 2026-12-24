@@ -94,25 +94,36 @@ test.describe('Smoke & UI shell', () => {
     expect(res.ended).toBe(true);
     expect(res.victory).toBe(true);
 
-    // Reward screen: three tag cards; reroll once, then choose one.
-    await waitForScreen(page, 'reward');
-    await expect(page.locator('.reward-grid .tag-card')).toHaveCount(3);
+    // Compact Next screen: three tag cards + next room buttons (locked until a tag is picked).
+    await waitForScreen(page, 'next');
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
+    await expect(page.locator('.next-node.is-locked')).toHaveCount(2);
+    await expect(page.locator('.next-node[data-node]').first()).toBeDisabled();
     st = await getState(page);
     expect(st.run.rerolls).toBe(1);
     await expect(page.locator('[data-act="reroll-reward"]')).toBeEnabled();
     await page.locator('[data-act="reroll-reward"]').click();
-    await expect(page.locator('.reward-grid .tag-card')).toHaveCount(3);
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
     st = await getState(page);
     expect(st.run.rerolls).toBe(0);
     await expect(page.locator('[data-act="reroll-reward"]')).toBeDisabled();
-    const tagId = await page.locator('.reward-grid .tag-card').first().getAttribute('data-tag');
+    const tagId = await page.locator('.next-reward-grid .tag-card').first().getAttribute('data-tag');
     expect(tagId).toBeTruthy();
-    await page.locator('.reward-grid .tag-card').first().click();
-    await waitForScreen(page, 'map');
+    await page.locator('.next-reward-grid .tag-card').first().click();
+    // Picking the tag unlocks the room buttons but stays on the Next screen.
+    await waitForScreen(page, 'next');
+    await expect(page.locator('.next-node.is-available')).toHaveCount(2);
+    await expect(page.locator('.next-node[data-node]').first()).toBeEnabled();
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
     st = await getState(page);
     expect(st.run.nextStep).toBe(1);
     expect(st.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
-    await expect(page.locator('.tag-pill')).not.toHaveCount(0);
+    await expect(page.locator('.owned-strip .tag-pill')).not.toHaveCount(0);
+    // Optional route overlay toggles in place without leaving the Next screen.
+    await page.locator('[data-act="toggle-route"]').click();
+    await expect(page.locator('.next-route-panel')).toBeVisible();
+    await page.locator('[data-act="toggle-route"]').click();
+    await expect(page.locator('.next-route-panel')).toHaveCount(0);
 
     // Saved at map screen; reload and Continue Run restores seed, step and tags.
     await page.reload();

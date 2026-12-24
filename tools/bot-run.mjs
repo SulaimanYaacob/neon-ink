@@ -1,6 +1,6 @@
 // Full-run automated playtest / balance soak tool.
-// Drives the real UI for map/shop/reward choices and uses the in-page heuristic bot for combat
-// (through the same simulation input frames a player's controller would produce).
+// Drives the real UI for the route map, compact Next screen, shop and refuge choices, and uses the
+// in-page heuristic bot for combat (through the same simulation input frames a player would produce).
 //
 // Usage: node tools/bot-run.mjs [--seed=QA-1] [--style=street] [--asc=0] [--unlockAll] [--shots] [--verbose]
 import { chromium } from '@playwright/test';
@@ -61,45 +61,87 @@ const pickTag = (choices, hpRatio) => {
   return choices[0];
 };
 
-for (let iter = 0; iter < 40; iter++) {
+/** Pick the pending Ink Tag on the compact Next screen (stays on Next, unlocking the rooms). */
+async function pickNextReward() {
   const st = await page.evaluate(() => {
     const s = window.__NEONINK__.getState();
-    return { screen: s.screen, run: s.run ? { hp: s.run.hp, maxHp: s.run.maxHp, chroma: s.run.chroma, nextStep: s.run.nextStep, rerolls: s.run.rerolls, reward: s.run.reward, tags: s.run.tags, ink: s.run.ink, path: s.run.path, result: s.run.result, marks: s.run.marksAwarded, style: s.run.style, ascension: s.run.ascension } : null, choices: window.__NEONINK__.currentChoices(), sim: s.sim, errors: s.errors };
+    return { screen: s.screen, reward: s.run?.reward ?? null, hp: s.run?.hp ?? 0, maxHp: s.run?.maxHp ?? 1 };
+  });
+  if (st.screen !== 'next' || !st.reward) return false;
+  const choices = st.reward.choices;
+  const pick = pickTag(choices, st.hp / st.maxHp);
+  report.events.push(`  pick reward: ${pick} (from ${choices.join(', ')})`);
+  if (wantShots) await shot(`next-reward-${st.reward.nodeId}`);
+  await page.locator(`.next-reward-grid .tag-card[data-tag="${pick}"]`).click();
+  await page.waitForTimeout(160);
+  return true;
+}
+
+async function chooseRoom(choice, stepLabel) {
+  const st = await page.evaluate(() => {
+    const s = window.__NEONINK__.getState();
+    return { screen: s.screen, run: s.run ? { hp: s.run.hp, maxHp: s.run.maxHp, chroma: s.run.chroma, nextStep: s.run.nextStep, reward: s.run.reward, tags: s.run.tags } : null };
+  });
+  const hpRatio = st.run ? st.run.hp / st.run.maxHp : 1;
+  const tagsCount = st.run ? Object.values(st.run.tags ?? {}).reduce((a, b) => a + b, 0) : 0;
+  const isBoss = choice.type === 'boss';
+  if (!isBoss) {
+    // Prefer an elite when healthy and already have a couple of tags; otherwise skirmish / support.
+    const elite = choice.type === 'elite';
+    const support = choice.type === 'refuge' || choice.type === 'supply';
+    if (support && hpRatio < 0.62 && (choice.type === 'refuge' || (st.run?.chroma ?? 0) >= 30)) { /* keep support */ }
+    else if (elite && !(hpRatio > 0.72 && tagsCount >= 2)) {
+      // Not healthy enough for an elite right now: pick a safer option if one exists.
+      const choices = await page.evaluate(() => window.__NEONINK__.currentChoices());
+      const safer = choices.find((c) => c.type === 'skirmish') ?? choices.find((c) => c.type === 'refuge' || c.type === 'supply');
+      if (safer) choice = safer;
+    }
+  }
+  report.events.push(`ROOM ${st.run?.nextStep}: choose ${choice.id} (${st.screen})`);
+  if (wantShots) await shot(`${st.screen}-${st.run?.nextStep}`);
+  await page.locator(`[data-act="choose-node"][data-node="${choice.id}"]`).click();
+  await page.waitForTimeout(120);
+  return choice;
+}
+
+for (let iter = 0; iter < 60; iter++) {
+  const st = await page.evaluate(() => {
+    const s = window.__NEONINK__.getState();
+    return { screen: s.screen, run: s.run ? { hp: s.run.hp, maxHp: s.run.maxHp, chroma: s.run.chroma, nextStep: s.run.nextStep, reward: s.run.reward, tags: s.run.tags, ink: s.run.ink, path: s.run.path, result: s.run.result, marks: s.run.marksAwarded, style: s.run.style, ascension: s.run.ascension } : null, errors: s.errors };
   });
   if (st.screen === 'results') {
-    report.final = { screen: 'results', result: st.run?.result, victory: st.run?.result === 'victory', hp: st.run?.hp, maxHp: st.run?.maxHp, marks: st.run?.marks, rooms: st.run?.path?.length, run: st.run };
-    await shot('results');
+    if (wantShots) await shot('results');
+    report.final = { screen: 'results', result: st.run?.result, victory: st.run?.result === 'victory', hp: st.run?.hp, maxHp: st.run?.maxHp, marks: st.run?.marks, rooms: st.run?.path?.length };
     break;
   }
-  if (st.screen === 'map') {
-    const choices = st.choices;
-    if (!choices.length) { report.final = { screen: 'map', stuck: true }; break; }
+  if (st.screen === 'next' && st.run?.reward) {
+    // Tag pending: the room buttons are locked until an Ink Tag is picked.
+    await pickNextReward();
+    continue;
+  }
+  if (st.screen === 'map' || st.screen === 'next') {
+    const choices = await page.evaluate(() => window.__NEONINK__.currentChoices());
+    if (!choices.length) { report.final = { screen: st.screen, stuck: true }; break; }
     const hpRatio = st.run ? st.run.hp / st.run.maxHp : 1;
-    const tagsCount = st.run ? Object.values(st.run.tags).reduce((a, b) => a + b, 0) : 0;
+    const tagsCount = st.run ? Object.values(st.run.tags ?? {}).reduce((a, b) => a + b, 0) : 0;
     const isBoss = choices.some((c) => c.type === 'boss');
     let choice;
     if (isBoss) choice = choices[0];
     else {
-      // Prefer an elite when healthy and already have a couple of tags; otherwise skirmish.
       const elite = choices.find((c) => c.type === 'elite');
       const skirmish = choices.find((c) => c.type === 'skirmish');
       const refuge = choices.find((c) => c.type === 'refuge');
       const supply = choices.find((c) => c.type === 'supply');
       const support = refuge ?? supply;
-      // Low on health: take a support room if one is on offer.
       if (support && hpRatio < 0.62 && (refuge || (st.run?.chroma ?? 0) >= 30)) choice = support;
       else if (elite && hpRatio > 0.72 && tagsCount >= 2) choice = elite;
       else if (skirmish) choice = skirmish;
       else if (elite) choice = elite;
       else choice = support ?? choices[0];
     }
-    report.events.push(`ROOM ${st.run?.nextStep}: choose ${choice.id}`);
-    if (wantShots) await shot(`map-${st.run?.nextStep}`);
-    await page.locator(`.map-node.is-available[data-node="${choice.id}"]`).click();
-    await page.waitForTimeout(120);
+    choice = await chooseRoom(choice, iter);
     const now = await page.evaluate(() => window.__NEONINK__.getState().screen);
     if (now === 'combat') {
-      const before = await page.evaluate(() => { const s = window.__NEONINK__.getState().sim; return { timeMs: s?.timeMs ?? 0, hp: s?.player.hp, node: window.__NEONINK__.getState().activeNode }; });
       if (wantShots) await shot(`combat-${st.run?.nextStep}-start`);
       const res = await page.evaluate((maxMs) => window.__NEONINK__.autoPlayCombat(maxMs), maxRunMs);
       const afterState = await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, run: s.run ? { hp: s.run.hp, ink: s.run.ink, nextStep: s.run.nextStep, reward: s.run.reward } : null, errors: s.errors }; });
@@ -110,14 +152,6 @@ for (let iter = 0; iter < 40; iter++) {
         report.final = { screen: 'combat', timeout: true, state: afterState };
         break;
       }
-      if (afterState.screen === 'reward') {
-        const choices2 = afterState.run.reward.choices;
-        const pick = pickTag(choices2, afterState.run.hp / afterState.run.maxHp);
-        report.events.push(`  pick reward: ${pick} (from ${choices2.join(', ')})`);
-        if (wantShots) await shot(`reward-${st.run?.nextStep}`);
-        await page.locator(`.tag-card[data-tag="${pick}"]`).click();
-        await page.waitForTimeout(160);
-      }
     } else if (now === 'shop') {
       if (wantShots) await shot(`shop-${st.run?.nextStep}`);
       // buy useful offers greedily
@@ -127,13 +161,10 @@ for (let iter = 0; iter < 40; iter++) {
           const offers = s.run?.shop?.offers ?? [];
           return { hp: s.run?.hp, maxHp: s.run?.maxHp, chroma: s.run?.chroma, offers };
         });
-        const btn = page.locator('.offer-card button[data-act="buy-offer"]:not([disabled])');
-        if (await btn.count() === 0) break;
-        // pre-sort by clicking the first affordable offer; prioritize heal when hurt
         const priority = shopSt.offers
           .filter((o) => !o.sold)
           .sort((a, b) => {
-            const score = (o) => o.kind === 'heal' ? (shopSt.hp < shopSt.maxHp * 0.65 ? 100 : 10) : o.kind === 'tag' ? 60 : 30;
+            const score = (o) => (o.kind === 'heal' ? (shopSt.hp < shopSt.maxHp * 0.65 ? 100 : 10) : o.kind === 'tag' ? 60 : 30);
             return score(b) - score(a);
           });
         const target = priority.find((o) => o.price <= shopSt.chroma && (o.kind !== 'heal' || shopSt.hp < shopSt.maxHp));
@@ -152,13 +183,9 @@ for (let iter = 0; iter < 40; iter++) {
       else await page.locator('[data-act="refuge-meditate"]').click();
       await page.waitForTimeout(160);
     }
-  } else if (st.screen === 'reward') {
-    await page.evaluate(() => window.__NEONINK__.autoPickReward());
-    await page.waitForTimeout(160);
   } else if (st.screen === 'combat') {
     const res = await page.evaluate((maxMs) => window.__NEONINK__.autoPlayCombat(maxMs), maxRunMs);
     report.events.push(`  resumed combat: ${JSON.stringify({ ended: res.ended, victory: res.victory, screen: res.screen })}`);
-    if (res.screen === 'reward') { await page.evaluate(() => window.__NEONINK__.autoPickReward()); await page.waitForTimeout(150); }
   } else {
     report.final = { screen: st.screen, unexpected: true };
     break;
@@ -168,5 +195,5 @@ for (let iter = 0; iter < 40; iter++) {
 const state = await page.evaluate(() => { const s = window.__NEONINK__.getState(); return { screen: s.screen, meta: s.meta, errors: s.errors, run: s.run ? { hp: s.run.hp, maxHp: s.run.maxHp, nextStep: s.run.nextStep, result: s.run.result, marksAwarded: s.run.marksAwarded, stats: s.run.stats, tags: s.run.tags, path: s.run.path } : null }; });
 report.finalState = state;
 report.consoleErrors = logs;
-console.log(JSON.stringify(report, null, verbose ? 2 : 2));
+console.log(JSON.stringify(report, null, 2));
 await browser.close();

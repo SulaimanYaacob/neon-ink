@@ -1,6 +1,6 @@
 {
   "name": "NEON INK",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "created": "2026-12-23",
   "updated": "2026-12-24",
   "policy": "All in-game visual and audio assets are generated at boot from source code. External assets are limited to the Phaser engine and three open-source (SIL OFL) font families bundled by Vite.",
@@ -8,8 +8,8 @@
     {
       "id": "art-pixel-fighters",
       "kind": "code-generated",
-      "description": "LF2-style 80x80 pixel sprite cells (79x79 usable art inside a 1 px transparent safety border, shared ground anchor at 40,77, 2x nearest-neighbour to 160x160 textures): a software pixel buffer with hard primitives and a 1 px ink outline bakes every frame for 9 variants (Rin Street / Flow / Ink, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher, The Curator). Discrete animation sets cover idle, walk, run, jump, double-jump flip, land, spawn, 3-hit combo, Streak, Dive Kick, Guard, Perfect Parry, Crit Sweep, manual pickup, Guard Break, Ink Burst, Chroma Wave, Rising Ink, Paint Slam, enemy attacks (paint-can mallet, shoulder lunge, underhand lob, ground slam, neon blade slash, boss roller), hurt, strong-enemy poise break, launch, knockdown (with pale-blue rim frames), getup, KO, and boss phase change (with two Dull adds). Each enemy has its own attack and break frames rather than palette swaps.",
-      "source": "src/game/pixelCore.ts, src/game/pixelChars.ts",
+      "description": "LF2-style 80x80 pixel sprite cells (79x79 usable art inside a 1 px transparent safety border, shared ground anchor at 40,77, 2x nearest-neighbour to 160x160 textures): one hand-authored character module per fighter rasterises every frame as hard pixels with a 1 px ink outline and bold 4-6 colour palettes. 9 variants (Rin Street / Flow / Ink, Dull, Rusher, Spitter, Gilded, Neon Rusher, The Curator) each with their own body plan, props and redrawn frames: idle, walk, run, jump, fall, land, hurt, launched, down/getup (pale-blue rim frames), 6-frame tiered death, plus Rin (flip, jab, cross, finisher, streak, dive, guard, parry, roll, guardBroken, pickup, burst, wave, rising, slam, itemThrow, crit) and enemy kits (Dull mallet swing + RED Can Crusher, Rusher dash + YELLOW Slide Sweep, Spitter glob + PURPLE Sticky Geyser, Gilded slam + RED Fault Line, Neon Rusher streak + PURPLE Neon Cross, Curator roller sweep / charge + RED Verdict + YELLOW Gallery Sweep + PURPLE Color Rain + phase roar + break). 28x28 head crops power the side-lane entry warning icons.",
+      "source": "src/game/pixelCore.ts, src/game/pixelChars.ts, src/game/art/types.ts, src/game/art/kit.ts, src/game/art/rin.ts, src/game/art/dull.ts, src/game/art/rusher.ts, src/game/art/spitter.ts, src/game/art/gilded.ts, src/game/art/neonRusher.ts, src/game/art/curator.ts",
       "license": "Original project code"
     },
     {
@@ -36,7 +36,7 @@
     {
       "id": "vfx",
       "kind": "code-generated",
-      "description": "Pixel effects: square-particle sparks, chunky dotted rings, blocky slash arcs, pixel bomb/glob/rain shapes, flat-colour warning rectangles and telegraphs, gold parry/crit/guard-break/poise-break rings, the right-hand LOCKED / EXIT >> gate with lit doorway and chevrons, pickup reach brackets, coalesced Silkscreen damage numbers and command callouts. No gradients, anti-aliased particles, rain or ambient noise.",
+      "description": "Pixel effects: square-particle sparks, chunky dotted rings, blocky slash arcs, pixel bomb/glob shapes, flat-colour warning rectangles and class-coloured telegraphs (PURPLE roll-breaker, RED guard-breaker, YELLOW jump-only), side-lane entry warnings (blinking edge chevrons, head icon, countdown pips, red-gold boss frame), diegetic segmented guard ring around Rin with cracks / red pulse / shatter, enemy poise crack shards with golden fortified shell, tiered death ink splash and palette-drain dissolve, gold parry/crit/guard-break/poise-break rings, the right-hand LOCKED / EXIT >> gate with lit doorway and chevrons, pickup reach brackets, coalesced Silkscreen damage numbers and command callouts. No gradients, anti-aliased particles, rain or ambient noise.",
       "source": "src/game/GameScene.ts",
       "license": "Original project code"
     },
@@ -57,7 +57,7 @@
     {
       "id": "ui",
       "kind": "code-generated",
-      "description": "Pixel DOM/CSS interface layered over the canvas: bitmap Silkscreen typography, chunky 2-3 px borders, square corners, hard offset shadows, compact portrait HP/MP HUD with Guard Stagger bar, item slot and badge, boss poise bar, priority context hints, 10-row Move List overlay and pause command sheet using live bindings, Ink Tag seals on reward/shop/map/results/Hideout, 0.44 s stage-wipe overlay, arrow-key/gamepad focus navigation, reward/shop/refuge/results/Hideout/Options screens.",
+      "description": "Pixel DOM/CSS interface layered over the canvas: bitmap Silkscreen typography, chunky 2-3 px borders, square corners, hard offset shadows, compact portrait HP/MP HUD with item slot and Guard Badge pip (no stagger or poise bars - those are diegetic in the stage), boss HP strip, priority context hints, 10-row Move List overlay and pause command sheet explaining the attack-class defense matrix using live bindings, compact post-room NEXT screen (Ink Tag reward cards + next room buttons that unlock after a tag pick, optional View Route overlay, no-reward variant after Supply/Refuge), full route map for run start and Continue, Ink Tag seals on Next/shop/map/results/Hideout, 0.44 s stage-wipe overlay, arrow-key/gamepad focus navigation, shop/refuge/results/Hideout/Options screens.",
       "source": "src/app.ts, src/styles.css, src/pixel.css, src/main.ts, index.html",
       "license": "Original project code"
     },

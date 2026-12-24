@@ -40,10 +40,13 @@ for (let step = 0; step < 6; step++) {
   await N('autoWinCombat');
   await page.waitForTimeout(180);
   st = await S();
-  if (st.screen === 'reward') {
+  if (st.screen === 'next') {
+    // Pick the pending Ink Tag on the compact Next screen (stays on Next, unlocks the room buttons).
     await N('autoPickReward');
     await page.waitForTimeout(220);
-  } else if (st.screen !== 'map') { console.log('unexpected after autoWin', step, st.screen); break; }
+    st = await S();
+  }
+  if (st.screen !== 'next' && st.screen !== 'map') { console.log('unexpected after autoWin', step, st.screen); break; }
 }
 let st = await S();
 console.log('at boss map?', st.screen, st.run?.nextStep, (await N('currentChoices')).map((c) => c.id));
@@ -88,7 +91,7 @@ for (let step = 0; step < 6 && !refugeDone; step++) {
   if (s2.screen === 'combat') {
     await N('autoWinCombat');
     await page.waitForTimeout(200);
-    if ((await S()).screen === 'reward') { await N('autoPickReward'); await page.waitForTimeout(220); }
+    if ((await S()).screen === 'next') { await N('autoPickReward'); await page.waitForTimeout(220); }
   } else if (s2.screen === 'shop') {
     await page.locator('[data-act="leave-shop"]').click();
     await page.waitForTimeout(250);

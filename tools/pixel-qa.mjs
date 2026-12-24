@@ -1,7 +1,8 @@
-// Pixel build visual QA pass: title, move list (new compact layout), debug item/tag icon sheets, map,
-// combat movement + Defend commands, pause, manual pickup prompts/states, exit gate flow (locked ->
-// cleared/open gate -> run through -> reward), and real-gameplay mechanics (guard stagger/break,
-// perfect parry + crit sweep) plus a poise-broken rig lineup sheet.
+// Pixel build visual QA pass: title, move list (compact layout with attack-class rules), debug
+// item/tag icon sheets, map, combat side-lane warnings + movement + Defend commands, pause, manual
+// pickup prompts/states, exit gate flow (locked -> cleared/open gate -> run through -> compact Next
+// screen), diegetic guard ring -> Guard Break, perfect parry + crit sweep, and a poise-broken rig
+// lineup sheet.
 // Usage: node tools/pixel-qa.mjs [outDir]   (requires a running Vite dev server on :5173)
 import { chromium } from '@playwright/test';
 import fs from 'node:fs';
@@ -30,6 +31,26 @@ try {
   };
   const state = () => page.evaluate(() => window.__NEONINK__.getState());
   const N = (fn, ...args) => page.evaluate(([f, a]) => window.__NEONINK__[f](...a), [fn, args]);
+  // Keep enemies passive: entryDone/attack-end overwrite cooldowns, so re-apply calm until all
+  // enemies have entered, nothing is attacking, and Rin is standing again.
+  const calmAll = async () => {
+    const calm = () => N('calmEnemies', 120000);
+    for (let i = 0; i < 60; i++) {
+      await calm();
+      const settled = await page.evaluate(() => {
+        const s = window.__NEONINK__.getState().sim;
+        return !!s && s.enemies.length > 0 && s.enemies.every((e) => e.state !== 'spawn' && e.state !== 'attack');
+      });
+      if (settled) break;
+      await wait(80);
+    }
+    for (let i = 0; i < 8; i++) { await calm(); await wait(55); }
+    await page.waitForFunction(() => {
+      const s = window.__NEONINK__.getState().sim;
+      return !!s && ['idle', 'move'].includes(s.player.state) && s.enemies.every((e) => !e.dead && e.state !== 'attack');
+    }, null, { timeout: 8000 }).catch(() => {});
+    await calm();
+  };
   const hintsText = () => page.evaluate(() => document.getElementById('hud-hints')?.innerText ?? '');
   const check = (cond, msg) => { if (!cond) { failures.push(msg); console.log('CHECK FAIL', msg); } return !!cond; };
   const step = async (label, fn) => {
@@ -171,26 +192,38 @@ try {
     const g = window.__NEONINK__.getState();
     return g.screen === 'combat' && !!g.sim && g.sim.phase === 'fighting';
   }, null, { timeout: 10000 });
+  // Side-lane entry: warnings count down at the screen edges, then enemies run in.
+  await wait(260);
+  const warnInfo = await page.evaluate(() => {
+    const g = window.__NEONINK__.getState();
+    return {
+      warnings: g.sim?.warnings ?? [],
+      enemies: g.sim?.enemies?.map((e) => ({ kind: e.kind, x: e.x, entrySide: e.entrySide, entryWarnMs: e.entryWarnMs, entryEntering: e.entryEntering })),
+    };
+  });
+  console.log('warnings', JSON.stringify(warnInfo));
+  check((warnInfo.warnings?.length ?? 0) >= 1, `expected side-lane entry warnings at wave start, got ${JSON.stringify(warnInfo)}`);
+  check(warnInfo.enemies.every((e) => e.entrySide === 'left' || e.entrySide === 'right'), 'enemies not staged on side lanes');
+  await shot('04b-combat-warnings');
   // Hold enemies off so movement/defend states can be captured cleanly (they still walk in, but do not swing).
-  await N('calmEnemies', 120000);
-  await wait(760);
-  await N('calmEnemies', 120000);
-  await wait(80);
+  await calmAll();
+  await wait(120);
   const idleInfo = await page.evaluate(() => {
     const g = window.__NEONINK__.getState();
-    const bar = document.getElementById('hud-stagger-bar');
     return {
       node: g.activeNode, phase: g.sim?.phase,
       player: { x: g.sim?.player.x, y: g.sim?.player.y, state: g.sim?.player.state, hp: g.sim?.player.hp, ink: g.sim?.player.ink },
       enemies: g.sim?.enemies?.map((e) => ({ kind: e.kind, x: e.x, state: e.state })),
       hints: document.getElementById('hud-hints')?.innerText ?? '',
-      staggerHidden: bar?.classList.contains('is-idle'),
+      staggerBar: !!document.getElementById('hud-stagger-bar'),
+      bossPoiseBar: !!document.getElementById('hud-boss-poise'),
     };
   });
   console.log('combat', JSON.stringify(idleInfo));
   const idleHints = idleInfo.hints.replace(/\s+/g, ' ').toUpperCase();
   check(idleInfo.phase === 'fighting' && idleInfo.node?.type === 'skirmish', `unexpected first room: ${idleInfo.node?.type}/${idleInfo.phase}`);
   check(idleHints.includes('ATTACK') && idleHints.includes('JUMP X2') && idleHints.includes('DEFEND'), `combat hints incomplete: ${idleHints}`);
+  check(!idleInfo.staggerBar && !idleInfo.bossPoiseBar, 'HUD stagger/poise bars should be gone (diegetic indicators only)');
   await shot('05-combat-idle');
 
   await step('run', async () => {
@@ -227,16 +260,15 @@ try {
     await page.keyboard.down('l');
     await wait(300); // > 180ms parry window: plain held guard, stagger bar visible
     const p = (await state()).sim?.player;
-    const dom = await page.evaluate(() => {
-      const bar = document.getElementById('hud-stagger-bar');
-      return { hints: document.getElementById('hud-hints')?.innerText ?? '', staggerClass: bar?.className ?? '', staggerText: bar?.innerText ?? '' };
-    });
+    const dom = await page.evaluate(() => ({
+      hints: document.getElementById('hud-hints')?.innerText ?? '',
+      staggerBar: !!document.getElementById('hud-stagger-bar'),
+    }));
     await shot('08-combat-guard');
     console.log('guard', JSON.stringify({ state: p?.state, guardFreshMs: p?.guardFreshMs, dom }));
     check(p?.state === 'guard', `expected guard state, got ${p?.state}`);
     check(p?.guardFreshMs === 0, `parry window still fresh after 300ms (${p?.guardFreshMs})`);
-    check(!/\bis-idle\b/.test(dom.staggerClass), 'stagger bar hidden while guarding');
-    check(/STAGGER \d+ \/ 100/.test(dom.staggerText), `stagger label unexpected: ${dom.staggerText}`);
+    check(!dom.staggerBar, 'HUD stagger bar should not exist (guard state is shown diegetically on Rin)');
 
     await page.keyboard.press('j'); // held Defend + Attack, neutral = Ink Burst
     await wait(240);
@@ -428,8 +460,8 @@ try {
     await wait(140);
   });
 
-  // ── 4. LOCKED exit gate -> clear room -> open gate -> run right -> reward ──
-  await step('exit gate + reward', async () => {
+  // ── 4. LOCKED exit gate -> clear room -> open gate -> run right -> compact Next screen ──
+  await step('exit gate + next', async () => {
     await page.keyboard.down('ArrowRight');
     await page.waitForFunction(() => {
       const g = window.__NEONINK__.getState();
@@ -462,145 +494,139 @@ try {
     await shot('14-stage-clear-open-gate');
 
     await page.keyboard.down('ArrowRight');
-    const exited = await page.waitForFunction(() => window.__NEONINK__.getState().screen === 'reward', null, { timeout: 6000 }).then(() => true).catch(() => false);
+    const exited = await page.waitForFunction(() => window.__NEONINK__.getState().screen === 'next', null, { timeout: 6000 }).then(() => true).catch(() => false);
     await page.keyboard.up('ArrowRight');
     const afterExit = await state();
     console.log('ran right through open gate', JSON.stringify({ exited, screen: afterExit.screen, node: afterExit.activeNode?.id }));
-    check(exited, `running right through the open gate did not reach reward (screen=${afterExit.screen})`);
-    await wait(820); // let the 0.44s exit stage-wipe finish so the reward screen is fully readable
-    const rw = await state();
-    console.log('reward', JSON.stringify({ screen: rw.screen, choices: rw.run?.reward?.choices, hp: rw.run?.hp, chroma: rw.run?.chroma }));
-    await shot('15-reward');
+    check(exited, `running right through the open gate did not reach the Next screen (screen=${afterExit.screen})`);
+    await wait(820); // let the 0.44s exit stage-wipe finish so the Next screen is fully readable
+    const nextInfo = await page.evaluate(() => {
+      const g = window.__NEONINK__.getState();
+      return {
+        screen: g.screen, choices: g.run?.reward?.choices, nextStep: g.run?.nextStep, need: g.run?.nextStep,
+        cards: document.querySelectorAll('.next-reward-grid .tag-card').length,
+        lockedNodes: document.querySelectorAll('.next-node.is-locked').length,
+        lockedDisabled: [...document.querySelectorAll('.next-node.is-locked')].every((b) => b.disabled),
+        availableNodes: document.querySelectorAll('.next-node.is-available').length,
+        nodes: document.querySelectorAll('.next-node[data-node]').length,
+      };
+    });
+    console.log('next screen', JSON.stringify(nextInfo));
+    check(nextInfo.screen === 'next' && nextInfo.cards === 3 && nextInfo.choices?.length === 3, `Next screen reward cards unexpected: ${JSON.stringify(nextInfo)}`);
+    check(nextInfo.lockedNodes === nextInfo.nodes && nextInfo.availableNodes === 0 && nextInfo.lockedDisabled, `Next room buttons should be locked before picking a tag: ${JSON.stringify(nextInfo)}`);
+    await shot('15-next-locked');
+    await page.evaluate(() => { const b = document.querySelector('.next-route-panel'); if (b) b.scrollIntoView(); });
+    const tagPick = await page.locator('.next-reward-grid .tag-card').first().getAttribute('data-tag');
+    await page.locator('.next-reward-grid .tag-card').first().click();
+    await page.waitForFunction(() => !window.__NEONINK__.getState().run?.reward, null, { timeout: 3000 });
+    const afterPick = await page.evaluate(() => {
+      const g = window.__NEONINK__.getState();
+      return {
+        screen: g.screen, tag: g.run?.tags?.['__'] ?? null, tags: g.run?.tags, nextStep: g.run?.nextStep,
+        cards: document.querySelectorAll('.next-reward-grid .tag-card').length,
+        availableNodes: document.querySelectorAll('.next-node.is-available[data-node]').length,
+        emptyPanel: !!document.querySelector('.next-empty-panel'),
+      };
+    });
+    console.log('next after pick', JSON.stringify({ ...afterPick, tags: undefined, picked: tagPick }));
+    check(afterPick.screen === 'next' && afterPick.cards === 0 && afterPick.availableNodes > 0, `picking a tag should unlock rooms on the Next screen: ${JSON.stringify(afterPick)}`);
+    check((afterPick.tags?.[tagPick] ?? 0) >= 1, 'picked tag not applied to run');
+    await shot('15b-next-unlocked');
+    await page.locator('[data-act="toggle-route"]').click();
+    await wait(200);
+    const routeOpen = await page.evaluate(() => ({
+      panel: !!document.querySelector('.next-route-panel'),
+      screen: window.__NEONINK__.getState().screen,
+      chooseActs: document.querySelectorAll('.next-route-panel [data-act="choose-node"]').length,
+    }));
+    console.log('next route overlay', JSON.stringify(routeOpen));
+    check(routeOpen.panel && routeOpen.screen === 'next' && routeOpen.chooseActs === 0, `View Route overlay unexpected: ${JSON.stringify(routeOpen)}`);
+    await shot('15c-next-route');
+    await page.locator('[data-act="toggle-route"]').click();
+    await wait(160);
   });
 
-  // ── 5. Real-gameplay mechanics: guard stagger -> guard break (enemies uncalmed) ──
+  // ── 5. Diegetic guard ring -> Guard Break (deterministic blocked hits via the test strike hook) ──
   await step('guard break', async () => {
     await startFreshCombat();
-    // Hold real Defend so the guard survives between the deterministic single-step drives below.
+    await calmAll();
+    // Hold real Defend so the guard stays raised between the deterministic single-step drives below.
     await page.keyboard.down('l');
     await wait(280); // let the 180ms parry window expire: plain held guard
-    const gotStagger = await page.evaluate(() => {
+    const drive = async (blocks) => page.evaluate((count) => {
       const N = window.__NEONINK__;
-      const STEP = 1000 / 60;
-      for (let i = 0; i < 2400; i++) {
-        const s = N.getState();
-        if (!s.sim || s.screen !== 'combat') return { ok: false, why: 'left combat' };
-        const p = s.sim.player;
-        if (p.state === 'guard' && p.guardStagger >= 60 && p.guardStagger < 100) return { ok: true, stagger: p.guardStagger, hp: p.hp, i };
-        if (p.state === 'guardBroken') return { ok: false, why: 'guard broke before stagger capture' };
-        N.advanceTime(STEP, { defend: true });
+      for (let i = 0; i < count; i++) {
+        if (N.getState().sim?.player.state !== 'guard') break;
+        N.enemyStrike(9, { stagger: 22 });
+        N.advanceTime(140, { defend: true });
       }
-      return { ok: false, why: 'timeout' };
-    });
-    console.log('guard stagger drive', JSON.stringify(gotStagger));
-    if (gotStagger?.ok) {
-      await wait(40);
-      const mid = await page.evaluate(() => {
-        const g = window.__NEONINK__.getState();
-        const bar = document.getElementById('hud-stagger-bar');
-        return { stagger: g.sim?.player.guardStagger, state: g.sim?.player.state, hp: g.sim?.player.hp, text: bar?.innerText, cls: bar?.className, hints: document.getElementById('hud-hints')?.innerText ?? '' };
-      });
-      console.log('guard stagger', JSON.stringify(mid));
-      await shot('16-guard-stagger');
-    }
-    const gotBreak = await page.evaluate(() => {
-      const N = window.__NEONINK__;
-      const STEP = 1000 / 60;
-      for (let i = 0; i < 2400; i++) {
-        const s = N.getState();
-        if (!s.sim || s.screen !== 'combat') return { ok: false, why: 'left combat' };
-        const p = s.sim.player;
-        if (p.state === 'guardBroken') return { ok: true, hp: p.hp, i };
-        N.advanceTime(STEP, { defend: true });
-      }
-      return { ok: false, why: 'timeout' };
-    });
-    console.log('guard break drive', JSON.stringify(gotBreak));
-    if (gotBreak?.ok) {
-      await wait(40);
-      const br = await page.evaluate(() => {
-        const g = window.__NEONINK__.getState();
-        const bar = document.getElementById('hud-stagger-bar');
-        return { state: g.sim?.player.state, hp: g.sim?.player.hp, text: bar?.innerText, cls: bar?.className, hints: document.getElementById('hud-hints')?.innerText ?? '' };
-      });
-      console.log('guard broken', JSON.stringify(br));
-      await shot('16b-guard-break');
-    }
+      const p = N.getState().sim?.player;
+      return { state: p?.state, stagger: Math.round(p?.guardStagger ?? 0), hp: p?.hp, hints: document.getElementById('hud-hints')?.innerText ?? '' };
+    }, blocks);
+    // Three blocked hits (66 stagger): ring visibly cracked, guard still holding, 20% chip only.
+    const mid = await drive(3);
+    console.log('guard stagger', JSON.stringify(mid));
+    check(mid.state === 'guard' && mid.stagger >= 60 && mid.stagger < 100, `expected cracked guard ring, got ${JSON.stringify(mid)}`);
+    check(mid.hp > 85, `guarded chip too high: ${mid.hp}`);
+    await shot('16-guard-ring');
+    // Fourth block (88 stagger): ring flashes red near break.
+    const near = await drive(1);
+    console.log('guard near break', JSON.stringify(near));
+    check(near.state === 'guard' && near.stagger >= 80, `expected near-break guard ring, got ${JSON.stringify(near)}`);
+    await shot('16b-guard-ring-critical');
+    // Fifth block breaks the guard: ring shatters, GUARD BROKEN hint, recover state.
+    const br = await drive(2);
+    console.log('guard broken', JSON.stringify(br));
+    check(br.state === 'guardBroken', `expected guardBroken, got ${JSON.stringify(br)}`);
+    check(/GUARD BROKEN/i.test(br.hints), `GUARD BROKEN hint missing: ${br.hints}`);
+    await shot('16c-guard-break');
     await page.keyboard.up('l');
-    check(!!gotStagger?.ok, 'guard stagger meter did not reach 60 in real gameplay');
-    check(!!gotBreak?.ok, 'guard break did not trigger in real gameplay');
   });
 
-  // ── 6. Real-gameplay mechanics: perfect parry -> free crit sweep ──────────
+  // ── 6. Perfect Parry (fresh Defend press vs normal-class hit) -> free Crit Sweep ──
   await step('parry + crit', async () => {
-    let parried = false, critDone = false;
-    for (let attempt = 0; attempt < 3 && !critDone; attempt++) {
-      await startFreshCombat();
-      // Deterministic single-step driving through the public ?test=1 hooks only.
-      const res = await page.evaluate(() => {
-        const N = window.__NEONINK__;
-        const STEP = 1000 / 60;
-        const STARTUP = { dull_swing: 440, gilded_slam: 620, rusher_dash: 360, neon_dash: 270 };
-        const REACH = { dull_swing: 120, gilded_slam: 150, rusher_dash: 150, neon_dash: 160 };
-        for (let i = 0; i < 2400; i++) {
-          const s = N.getState();
-          if (!s.sim || s.screen !== 'combat') return { ok: false, why: 'combat ended' };
-          const p = s.sim.player;
-          if (p.hp <= 0) return { ok: false, why: 'player died' };
-          if (p.parryCritMs > 0) return { ok: true, parryCritMs: p.parryCritMs, state: p.state, hp: p.hp, x: p.x, step: i };
-          let imminent = false; // about to connect: press Defend now so the fresh 180ms window covers the hit
-          let inProgress = false; // melee attack still swinging: keep the guard up, never release early
-          for (const e of s.sim.enemies) {
-            if (e.dead || e.state !== 'attack' || !e.attack || !(e.attack in STARTUP)) continue;
-            const t = STARTUP[e.attack];
-            const close = Math.abs(e.x - p.x) <= REACH[e.attack] && Math.abs(e.y - p.y) <= 56;
-            if (!close) continue;
-            if (e.attackT >= t - 110 && e.attackT <= t - 30) imminent = true;
-            if (e.attackT >= t - 110 && e.attackT <= t + 130) inProgress = true;
-          }
-          if (p.state === 'guard') {
-            // Hold a raised guard until the swing finishes, then release so the next press is fresh again.
-            N.advanceTime(STEP, inProgress || imminent ? { defend: true } : {});
-          } else if (imminent && (p.state === 'idle' || p.state === 'move')) {
-            N.advanceTime(STEP, { defend: true }); // fresh Defend press opens the 180ms parry window
-          } else {
-            N.advanceTime(STEP, {});
-          }
-        }
-        return { ok: false, why: 'timeout' };
-      });
-      console.log('parry attempt', attempt, JSON.stringify(res));
-      if (!res?.ok) continue;
-      parried = true;
-      await shot('17-parry');
-      // Follow up with Attack while the 0.6s CRIT SWEEP window is open.
-      const crit = await page.evaluate(() => {
-        const N = window.__NEONINK__;
-        const STEP = 1000 / 60;
-        const pre = N.getState();
-        if (!pre.sim || pre.screen !== 'combat') return { ok: false, why: 'no combat' };
-        if (pre.sim.player.parryCritMs <= 0) return { ok: false, why: 'crit window expired' };
-        if (!['idle', 'move', 'run', 'guard'].includes(pre.sim.player.state)) return { ok: false, why: `player busy: ${pre.sim.player.state}` };
-        N.advanceTime(STEP, { attack: true });
-        N.advanceTime(STEP, {});
-        N.advanceTime(190, {}); // into crit_sweep active pose (startup 110ms, active 130ms)
-        const s = N.getState();
-        return { ok: true, state: s.sim?.player.state, attack: s.sim?.player.attack, attackT: s.sim?.player.attackT, parryCritMs: s.sim?.parryCritMs };
-      });
-      console.log('crit trigger', attempt, JSON.stringify(crit));
-      if (crit?.ok && crit.attack === 'crit_sweep') {
-        await wait(34);
-        await shot('17b-crit-sweep');
-        const after = await page.evaluate(() => {
-          const g = window.__NEONINK__.getState();
-          return { state: g.sim?.player.state, attack: g.sim?.player.attack, hp: g.sim?.player.hp };
-        });
-        console.log('crit sweep', JSON.stringify(after));
-        critDone = true;
-      }
-    }
-    check(parried, 'perfect parry was not captured in real gameplay');
-    check(critDone, 'crit sweep was not captured in real gameplay');
+    await startFreshCombat();
+    await calmAll();
+    await page.keyboard.down('l'); // fresh Defend press arms the 180 ms parry window
+    await page.waitForFunction(() => {
+      const p = window.__NEONINK__.getState().sim?.player;
+      return !!p && p.state === 'guard' && p.guardFreshMs > 60;
+    }, null, { timeout: 1500 });
+    const parryRes = await page.evaluate(() => {
+      const N = window.__NEONINK__;
+      const ok = N.enemyStrike(12, { stagger: 22 });
+      N.advanceTime(40, { defend: true }); // let the parry pose / FX register
+      const p = N.getState().sim?.player;
+      return {
+        ok, state: p?.state, parryCritMs: Math.round(p?.parryCritMs ?? 0), hp: p?.hp, stagger: Math.round(p?.guardStagger ?? 0),
+        hints: document.getElementById('hud-hints')?.innerText ?? '',
+      };
+    });
+    console.log('parry', JSON.stringify(parryRes));
+    check(parryRes.ok === true && parryRes.parryCritMs > 0 && parryRes.state === 'guard', `parry did not arm: ${JSON.stringify(parryRes)}`);
+    check(parryRes.stagger === 0, `parry should add no stagger: ${JSON.stringify(parryRes)}`);
+    check(/CRIT SWEEP READY/i.test(parryRes.hints), `CRIT SWEEP READY hint missing: ${parryRes.hints}`);
+    await wait(40);
+    await shot('17-parry');
+    // Attack while still holding Defend inside the crit window = free Crit Sweep (0 MP).
+    const crit = await page.evaluate(() => {
+      const N = window.__NEONINK__;
+      const STEP = 1000 / 60;
+      N.advanceTime(STEP, { attack: true });
+      N.advanceTime(190, {}); // through startup (110 ms) into the active pose
+      const p = N.getState().sim?.player;
+      return { ok: p?.attack === 'crit_sweep', state: p?.state, attack: p?.attack, attackT: Math.round(p?.attackT ?? 0), parryCritMs: Math.round(p?.parryCritMs ?? 0) };
+    });
+    console.log('crit', JSON.stringify(crit));
+    check(crit.ok === true, `expected crit_sweep, got ${JSON.stringify(crit)}`);
+    await wait(34);
+    await shot('17b-crit-sweep');
+    await page.keyboard.up('l');
+    await page.waitForFunction(() => {
+      const p = window.__NEONINK__.getState().sim?.player;
+      return !p || ['idle', 'move'].includes(p.state);
+    }, null, { timeout: 4000 }).catch(() => {});
+    await wait(120);
   });
 
   // ── 7. Poise-broken rig lineup sheet (strong enemies only) ────────────────

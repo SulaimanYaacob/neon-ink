@@ -7,17 +7,25 @@ async function mapChoices(page: Page) {
   return currentChoices(page);
 }
 
-/** Auto-win regular combat nodes for fast flow tests (combat itself is covered by the bot test). */
-async function autoWinCurrentCombatAndAdvance(page: Page): Promise<string> {
-  await page.evaluate(() => (window as any).__NEONINK__.autoWinCombat());
-  await page.waitForFunction(() => ['reward', 'results'].includes((window as any).__NEONINK__.getState().screen));
-  let screen = (await getState(page)).screen;
-  if (screen === 'reward') {
-    await page.evaluate(() => (window as any).__NEONINK__.autoPickReward());
-    await page.waitForFunction(() => (window as any).__NEONINK__.getState().screen === 'map');
-    screen = 'map';
-  }
-  return screen;
+/** Pick the pending Ink Tag on the Next screen (stays on Next, unlocking the room buttons). */
+async function pickNextReward(page: Page, prefer?: string[]): Promise<string | null> {
+  const st = await getState(page);
+  if (!st.run?.reward) return null;
+  const choices = st.run.reward.choices as string[];
+  let pick = choices[0]!;
+  if (prefer) for (const id of prefer) if (choices.includes(id)) { pick = id; break; }
+  await page.locator(`.next-reward-grid .tag-card[data-tag="${pick}"]`).click();
+  await waitForScreen(page, 'next');
+  return pick;
+}
+
+/** Choose a room from either the full route map (run start / continue) or the compact Next screen. */
+async function chooseRoom(page: Page, nodeId: string): Promise<void> {
+  const st = await getState(page);
+  const sel = st.screen === 'map'
+    ? `.map-node.is-available[data-node="${nodeId}"]`
+    : `.next-node.is-available[data-node="${nodeId}"]`;
+  await page.locator(sel).click();
 }
 
 test.describe('Roguelike systems & meta', () => {
@@ -69,7 +77,7 @@ test.describe('Roguelike systems & meta', () => {
     expect(errors).toEqual([]);
   });
 
-  test('support rooms: shop purchases, refuge rest/meditate, Fresh Coat, rewards and boss victory through the UI', async ({ page }) => {
+  test('Next screen + support rooms: tag pick unlocks rooms, Supply/Refuge skip reward cards, Fresh Coat, boss victory through the UI', async ({ page }) => {
     const errors = await openGame(page);
     await page.evaluate(() => (window as any).__NEONINK__.setSeenIntro(true));
     await page.evaluate(() => (window as any).__NEONINK__.startRun({ seed: 'E2E-SUPPORT-1', style: 'street', ascension: 0, skipIntro: true }));
@@ -79,6 +87,35 @@ test.describe('Roguelike systems & meta', () => {
     let boughtTag = false;
 
     for (let step = 0; step <= 5; step++) {
+      // Landed on the Next screen after the previous room (or the route map for room 1).
+      const at = await getState(page);
+      if (at.screen === 'next') {
+        expect(at.run.nextStep).toBe(step);
+        if (at.run.reward) {
+          // Combat clear: 3 Ink Tag cards on the left, next-room buttons locked until one is picked.
+          await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(3);
+          await expect(page.locator('.next-node.is-locked').first()).toBeDisabled();
+          expect(await page.locator('.next-node.is-locked').count()).toBeGreaterThan(0);
+          const tagId = await page.locator('.next-reward-grid .tag-card').first().getAttribute('data-tag');
+          await page.locator('.next-reward-grid .tag-card').first().click();
+          await waitForScreen(page, 'next');
+          const afterPick = await getState(page);
+          expect(afterPick.screen).toBe('next');
+          expect(afterPick.run.reward).toBeNull();
+          expect(afterPick.run.tags[tagId!]).toBeGreaterThanOrEqual(1);
+          expect(await page.locator('.next-node.is-locked').count()).toBe(0);
+          // Saved run is available once a tag is picked.
+          expect(await page.evaluate(() => (window as any).__NEONINK__.getSavedRun())).not.toBeNull();
+        } else {
+          // Coming out of Supply/Refuge: the Next screen offers rooms only, no reward cards.
+          await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
+          await expect(page.locator('.next-empty-panel')).toBeVisible();
+          expect(await page.locator('.next-node.is-available').count()).toBeGreaterThan(0);
+        }
+      } else {
+        expect(at.screen).toBe('map');
+      }
+
       const choices = await mapChoices(page);
       expect(choices.length).toBeGreaterThan(0);
       // Rooms 2, 4, 6 (indices 1, 3, 5) offer a support room. Take every support room to guarantee both types.
@@ -95,20 +132,17 @@ test.describe('Roguelike systems & meta', () => {
       }
       const beforeHp = (await getState(page)).run.hp;
       const beforeTags = Object.values((await getState(page)).run.tags).reduce((a: number, b: any) => a + b, 0) as number;
-      await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
+      await chooseRoom(page, pick.id);
 
       if (pick.type === 'skirmish' || pick.type === 'elite') {
         await waitForScreen(page, 'combat');
         const res = await page.evaluate(() => (window as any).__NEONINK__.autoWinCombat());
         expect(res).toBe(true);
-        await page.waitForFunction(() => ['reward', 'results'].includes((window as any).__NEONINK__.getState().screen));
-        await expect(page.locator('.reward-grid .tag-card')).toHaveCount(3);
-        const tag = await page.locator('.reward-grid .tag-card').first().getAttribute('data-tag');
-        await page.locator('.reward-grid .tag-card').first().click();
-        await waitForScreen(page, 'map');
+        await waitForScreen(page, 'next');
         const st = await getState(page);
-        expect(st.run.tags[tag!]).toBeGreaterThanOrEqual(1);
         expect(st.run.nextStep).toBe(step + 1);
+        expect(st.run.reward).not.toBeNull();
+        expect(st.run.path[st.run.path.length - 1].nodeId).toBe(pick.id);
       } else if (pick.type === 'supply') {
         await waitForScreen(page, 'shop');
         shopSeen++;
@@ -132,9 +166,13 @@ test.describe('Roguelike systems & meta', () => {
           expect(st.run.hp).toBeGreaterThan(hpBefore);
         }
         await page.locator('[data-act="leave-shop"]').click();
-        await waitForScreen(page, 'map');
+        // Leaving Supply lands on the Next screen for the following step with no reward cards.
+        await waitForScreen(page, 'next');
         st = await getState(page);
         expect(st.run.nextStep).toBe(step + 1);
+        expect(st.run.reward).toBeNull();
+        await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
+        await expect(page.locator('.next-empty-panel')).toBeVisible();
       } else if (pick.type === 'refuge') {
         await waitForScreen(page, 'refuge');
         refugeSeen++;
@@ -146,9 +184,11 @@ test.describe('Roguelike systems & meta', () => {
         } else {
           await page.locator('[data-act="refuge-meditate"]').click();
         }
-        await waitForScreen(page, 'map');
+        await waitForScreen(page, 'next');
         const st = await getState(page);
         expect(st.run.nextStep).toBe(step + 1);
+        expect(st.run.reward).toBeNull();
+        await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
         if (canRest) expect(st.run.hp).toBeGreaterThan(beforeHp);
         else expect(Object.values(st.run.tags).reduce((a: number, b: any) => a + b, 0)).toBeGreaterThan(beforeTags);
       }
@@ -158,11 +198,14 @@ test.describe('Roguelike systems & meta', () => {
     expect(refugeSeen).toBeGreaterThanOrEqual(1);
     expect(boughtTag).toBe(true);
 
-    // Boss is now the only available node
+    // Boss step: the Next screen shows the single Curator button (reward cards only if a room reward is pending).
+    await waitForScreen(page, 'next');
+    await pickNextReward(page, ['second_wind', 'thick_skin', 'fresh_coat']);
     const choices = await mapChoices(page);
     expect(choices.map((c) => c.type)).toEqual(['boss']);
-    await expect(page.locator('.map-node.is-available[data-node="boss-curator"]')).toBeVisible();
-    await page.locator('.map-node.is-available[data-node="boss-curator"]').click();
+    await expect(page.locator('.next-node.is-available[data-node="boss-curator"]')).toBeVisible();
+    await expect(page.locator('.next-reward-grid .tag-card')).toHaveCount(0);
+    await page.locator('.next-node.is-available[data-node="boss-curator"]').click();
     await waitForScreen(page, 'combat');
     await expect(page.locator('#hud-boss')).toBeVisible();
     await expect(page.locator('#hud-boss')).toContainText('THE CURATOR');
@@ -235,8 +278,8 @@ test.describe('Roguelike systems & meta', () => {
     expect(errors).toEqual([]);
   });
 
-  test('bot completes a full run through real combat inputs and UI choices (seed QA-WIN-1, all unlocks)', async ({ page }) => {
-    test.setTimeout(180_000);
+  test('bot completes a full run through real combat inputs and the compact Next screen (seed QA-WIN-1, all unlocks)', async ({ page }) => {
+    test.setTimeout(240_000);
     const errors = await openGame(page);
     await page.evaluate(() => {
       const n = (window as any).__NEONINK__;
@@ -258,40 +301,13 @@ test.describe('Roguelike systems & meta', () => {
       return choices[0]!;
     };
 
-    const visited: string[] = [];
-    for (let guard = 0; guard < 30; guard++) {
-      const st = await getState(page);
-      if (st.screen === 'results') break;
-      if (st.screen === 'reward') {
-        const c = st.run.reward.choices as string[];
-        const pick = pickTag(c, st.run.hp / st.run.maxHp);
-        await page.locator(`.tag-card[data-tag="${pick}"]`).click();
-        await waitForScreen(page, 'map');
-        continue;
-      }
-      if (st.screen !== 'map') throw new Error(`Unexpected screen ${st.screen}`);
-      const choices = await mapChoices(page);
-      const hpRatio = st.run.hp / st.run.maxHp;
-      const tagsCount = Object.values(st.run.tags as Record<string, number>).reduce((a, b) => a + b, 0);
-      const boss = choices.find((c) => c.type === 'boss');
-      const elite = choices.find((c) => c.type === 'elite');
-      const skirmish = choices.find((c) => c.type === 'skirmish');
-      const support = choices.find((c) => c.type === 'refuge' || c.type === 'supply');
-      let pick = choices[0]!;
-      if (boss) pick = boss;
-      else if (support && hpRatio < 0.62 && (support.type === 'refuge' || st.run.chroma >= 30)) pick = support;
-      else if (elite && hpRatio > 0.72 && tagsCount >= 2) pick = elite;
-      else if (skirmish) pick = skirmish;
-      else if (elite) pick = elite;
-      else if (support) pick = support;
-      visited.push(pick.id);
-      await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
+    const visitedRoom = async (pick: { id: string; type: string }): Promise<void> => {
       const now = await page.evaluate(() => (window as any).__NEONINK__.getState().screen);
       if (now === 'combat') {
         const res = await page.evaluate(() => (window as any).__NEONINK__.autoPlayCombat(180000));
         expect(res.ended).toBe(true);
         expect(res.victory).toBe(true);
-        await page.waitForFunction(() => ['reward', 'results'].includes((window as any).__NEONINK__.getState().screen));
+        await page.waitForFunction(() => ['next', 'results'].includes((window as any).__NEONINK__.getState().screen));
       } else if (now === 'shop') {
         // Buy heal if hurt, then any affordable tag, then leave.
         for (let k = 0; k < 4; k++) {
@@ -305,13 +321,54 @@ test.describe('Roguelike systems & meta', () => {
           await page.waitForTimeout(40);
         }
         await page.locator('[data-act="leave-shop"]').click();
-        await waitForScreen(page, 'map');
+        await waitForScreen(page, 'next');
       } else if (now === 'refuge') {
         const hpNow = (await getState(page)).run;
         if (hpNow.hp < hpNow.maxHp * 0.65) await page.locator('[data-act="refuge-rest"]').click();
         else await page.locator('[data-act="refuge-meditate"]').click();
-        await waitForScreen(page, 'map');
+        await waitForScreen(page, 'next');
       }
+    };
+
+    const visited: string[] = [];
+    for (let guard = 0; guard < 40; guard++) {
+      const st = await getState(page);
+      if (st.screen === 'results') break;
+      if (st.screen === 'next') {
+        if (st.run.reward) {
+          const c = st.run.reward.choices as string[];
+          const pick = pickTag(c, st.run.hp / st.run.maxHp);
+          await page.locator(`.next-reward-grid .tag-card[data-tag="${pick}"]`).click();
+          await waitForScreen(page, 'next');
+          continue;
+        }
+        const choices = await mapChoices(page);
+        const hpRatio = st.run.hp / st.run.maxHp;
+        const tagsCount = Object.values(st.run.tags as Record<string, number>).reduce((a, b) => a + b, 0);
+        const boss = choices.find((c) => c.type === 'boss');
+        const elite = choices.find((c) => c.type === 'elite');
+        const skirmish = choices.find((c) => c.type === 'skirmish');
+        const support = choices.find((c) => c.type === 'refuge' || c.type === 'supply');
+        let pick = choices[0]!;
+        if (boss) pick = boss;
+        else if (support && hpRatio < 0.62 && (support.type === 'refuge' || st.run.chroma >= 30)) pick = support;
+        else if (elite && hpRatio > 0.72 && tagsCount >= 2) pick = elite;
+        else if (skirmish) pick = skirmish;
+        else if (elite) pick = elite;
+        else if (support) pick = support;
+        visited.push(pick.id);
+        await page.locator(`.next-node.is-available[data-node="${pick.id}"]`).click();
+        await visitedRoom(pick);
+        continue;
+      }
+      if (st.screen !== 'map') throw new Error(`Unexpected screen ${st.screen}`);
+      const choices = await mapChoices(page);
+      // Fresh runs start on the route map with a single opening skirmish.
+      expect(choices.length).toBe(1);
+      const pick = choices[0]!;
+      visited.push(pick.id);
+      await page.locator(`.map-node.is-available[data-node="${pick.id}"]`).click();
+      await visitedRoom(pick);
     }
 
     await waitForScreen(page, 'results');

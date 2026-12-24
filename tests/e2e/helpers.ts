@@ -38,6 +38,34 @@ export async function enterFirstCombat(page: Page): Promise<void> {
   await waitForScreen(page, 'combat');
 }
 
+/**
+ * Keep enemy AI passive for a test: enemies still entering override the debug calm with their
+ * opening cooldown, and a finished attack overwrites its recover cooldown — so re-apply the calm
+ * until every enemy has entered, no attack is in flight, and Rin is standing again.
+ */
+export async function calmAllEnemies(page: Page, ms = 120_000): Promise<void> {
+  const calm = () => page.evaluate((v) => (window as any).__NEONINK__.calmEnemies(v), ms);
+  for (let i = 0; i < 60; i++) {
+    await calm();
+    const settled = await page.evaluate(() => {
+      const sim = (window as any).__NEONINK__.getState().sim;
+      return !!sim && sim.enemies.length > 0 && sim.enemies.every((e: any) => e.state !== 'spawn' && e.state !== 'attack');
+    });
+    if (settled) break;
+    await page.waitForTimeout(80);
+  }
+  for (let i = 0; i < 8; i++) {
+    await calm();
+    await page.waitForTimeout(55);
+  }
+  await page.waitForFunction(() => {
+    const sim = (window as any).__NEONINK__.getState().sim;
+    if (!sim) return false;
+    return ['idle', 'move'].includes(sim.player.state) && sim.enemies.every((e: any) => !e.dead && e.state !== 'attack');
+  }, null, { timeout: 8000 }).catch(() => {});
+  await calm();
+}
+
 export async function openSettingsFromTitle(page: Page): Promise<void> {
   await page.locator('[data-act="open-settings-title"]').click();
   await expect(page.locator('.screen-title')).toContainText('CONTROLS');

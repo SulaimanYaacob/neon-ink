@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { openGame, getState, startDebugRun, enterFirstCombat } from './helpers';
+import { openGame, getState, startDebugRun, enterFirstCombat, calmAllEnemies } from './helpers';
 
 test.describe('Real-time combat, LF2 controls and performance', () => {
   test('arrows move, J/K/L attack/jump/defend, double jump, roll, pause and 60fps HUD', async ({ page }) => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-INPUT-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(1100);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
 
     await expect(page.locator('#hud')).not.toHaveClass(/is-hidden/);
     await expect(page.locator('.hud-player')).toContainText('RIN');
@@ -106,8 +105,7 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-COMMANDS-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(1000);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
 
     // Defend + Right + Attack → Chroma Wave (25 MP; MP also regenerates slowly in combat)
     const inkBeforeWave = (await getState(page)).sim.player.ink;
@@ -179,8 +177,7 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-STALE-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(1000);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
 
     // Pick up a soda first so there is enough MP for two supers.
     let p = (await getState(page)).sim.player;
@@ -210,12 +207,11 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     expect(errors).toEqual([]);
   });
 
-  test('stage clear opens the exit gate; the room does not auto-finish and running right through the gate reaches the reward', async ({ page }) => {
+  test('stage clear opens the exit gate; the room does not auto-finish and running right through the gate reaches the compact Next screen', async ({ page }) => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-EXIT-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(1000);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
     expect(await page.evaluate(() => (window as any).__NEONINK__.clearRoom())).toBe(true);
     await page.waitForFunction(() => (window as any).__NEONINK__.getState().sim?.phase === 'victory', null, { timeout: 3000 });
     let st = await getState(page);
@@ -231,11 +227,14 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     expect(st.sim.readyToFinish).toBe(false);
     // Run right: the run builds speed and crosses the exit threshold at the far right.
     await page.keyboard.down('ArrowRight');
-    await page.waitForFunction(() => (window as any).__NEONINK__.getState().screen === 'reward', null, { timeout: 7000 });
+    await page.waitForFunction(() => (window as any).__NEONINK__.getState().screen === 'next', null, { timeout: 7000 });
     await page.keyboard.up('ArrowRight');
-    await expect(page.locator('.tag-card').first()).toBeVisible();
-    expect(errors).toEqual([]);
+    // Compact Next screen: tag reward cards on the left, next-room buttons locked until a tag is picked.
+    await expect(page.locator('.screen--next')).toBeVisible();
+    await expect(page.locator('.next-reward-grid .tag-card').first()).toBeVisible();
+    await expect(page.locator('.next-node.is-locked').first()).toBeDisabled();
     expect((await getState(page)).errors).toEqual([]);
+    expect(errors).toEqual([]);
   });
 
   test('remapped keyboard keys control combat (no hardcoded keys): Attack=U, Defend=O, Pause=P', async ({ page }) => {
@@ -253,8 +252,7 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
 
     await startDebugRun(page, { seed: 'E2E-REBIND-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(900);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
     let st = await getState(page);
     expect(st.profile.keyboard.attack).toBe('KeyU');
     expect(st.profile.keyboard.defend).toBe('KeyO');
@@ -288,37 +286,31 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     expect(errors).toEqual([]);
   });
 
-  test('Perfect Parry in real time: a fresh Defend negates the hit, shows CRIT SWEEP READY, and Attack performs Crit Sweep', async ({ page }) => {
+  test('Perfect Parry in real time: a fresh Defend press negates a normal hit, exact window expiry only blocks, and Attack performs Crit Sweep', async ({ page }) => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-PARRY-1', skipIntro: true });
     await enterFirstCombat(page);
+    // Let every enemy finish entering, then keep AI quiet so only our deterministic normal-class
+    // strikes land (the strike hook goes through the real hitPlayer resolution).
+    await calmAllEnemies(page);
     const hpBefore = (await getState(page)).sim.player.hp;
-    // Wait until a Dull's swing is about to connect (startup 440ms; press Defend ~100ms before impact).
-    const swing = await page.evaluate(() => new Promise<{ x: number; y: number; t: number } | null>((resolve) => {
-      const start = performance.now();
-      const check = () => {
-        const s = (window as any).__NEONINK__.getState();
-        const sim = s.sim;
-        if (!sim || s.screen !== 'combat') { resolve(null); return; }
-        const e = sim.enemies.find((n: any) => !n.dead && n.attack === 'dull_swing' && n.attackT >= 330 && n.attackT < 439);
-        if (e) { resolve({ x: e.x, y: e.y, t: e.attackT }); return; }
-        if (performance.now() - start > 20_000) { resolve(null); return; }
-        requestAnimationFrame(check);
-      };
-      requestAnimationFrame(check);
-    }));
-    expect(swing).not.toBeNull();
+
+    // Press Defend: the fresh press arms the 180 ms Perfect Parry window.
     await page.keyboard.down('l');
     await page.waitForFunction(() => {
       const sim = (window as any).__NEONINK__.getState().sim;
-      return sim && sim.player.parryCritMs > 0;
-    }, null, { timeout: 2000 });
+      return sim && sim.player.state === 'guard' && sim.player.guardFreshMs > 60;
+    }, null, { timeout: 1500 });
+    // A normal-class hit inside the window is parried: no damage, no stagger, crit window opens.
+    const struck = await page.evaluate(() => (window as any).__NEONINK__.enemyStrike(12, { stagger: 22 }));
+    expect(struck).toBe(true);
     let st = await getState(page);
     expect(st.sim.player.state).toBe('guard');
     expect(st.sim.player.parryCritMs).toBeGreaterThan(400);
     expect(st.sim.player.guardStagger).toBe(0);
     expect(st.sim.player.hp).toBe(hpBefore);
     await expect(page.locator('#hud-hints')).toContainText('CRIT SWEEP READY');
+
     // Attack during the crit window while still holding Defend = Crit Sweep (0 MP, not Ink Burst).
     const inkBefore = st.sim.player.ink;
     await page.keyboard.press('j');
@@ -327,6 +319,21 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     st = await getState(page);
     expect(st.sim.player.parryCritMs).toBe(0);
     expect(st.sim.player.ink).toBeGreaterThanOrEqual(inkBefore);
+
+    // Wait for Crit Sweep to fully recover, then prove the window really expires: a stale held
+    // guard (pressed > 180 ms ago) only blocks the same normal strike — 20% chip + stagger, no parry.
+    await page.waitForFunction(() => ['idle', 'move'].includes((window as any).__NEONINK__.getState().sim?.player.state ?? ''), null, { timeout: 5000 });
+    const hpLate = (await getState(page)).sim.player.hp;
+    await page.keyboard.down('l');
+    await page.waitForTimeout(280);
+    await page.evaluate(() => (window as any).__NEONINK__.enemyStrike(12, { stagger: 22 }));
+    st = await getState(page);
+    expect(st.sim.player.state).toBe('guard');
+    expect(st.sim.player.parryCritMs).toBe(0);
+    expect(st.sim.player.guardStagger).toBeGreaterThan(0);
+    expect(st.sim.player.hp).toBeLessThan(hpLate);
+    expect(st.sim.player.hp).toBeGreaterThanOrEqual(hpLate - 3); // 20% chip of 12 = 2 (min 1)
+    await page.keyboard.up('l');
     expect(errors).toEqual([]);
     expect(st.errors).toEqual([]);
   });
@@ -335,8 +342,7 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     const errors = await openGame(page);
     await startDebugRun(page, { seed: 'E2E-MPFULL-1', skipIntro: true });
     await enterFirstCombat(page);
-    await page.waitForTimeout(900);
-    await page.evaluate(() => (window as any).__NEONINK__.calmEnemies(120000));
+    await calmAllEnemies(page);
 
     // Pick up sodas with Attack until MP is full (no auto-collect on touch).
     for (let i = 0; i < 3; i++) {
@@ -388,7 +394,10 @@ test.describe('Real-time combat, LF2 controls and performance', () => {
     await expect(page.locator('#hud-wave')).toContainText('WAVE 1/');
     await expect(page.locator('.hud-portrait img')).toBeVisible();
     await expect(page.locator('#hud-item')).toContainText('ITEM SLOT');
-    await expect(page.locator('#hud-stagger-bar')).toHaveClass(/is-idle/);
+    // Diegetic defense indicators replaced the old HUD stagger and boss poise bars.
+    await expect(page.locator('#hud-stagger-bar')).toHaveCount(0);
+    await expect(page.locator('#hud-boss-poise')).toHaveCount(0);
+    await expect(page.locator('#hud-badge')).toBeVisible();
     const hpWidth = await page.locator('#hud-hp-fill').evaluate((el) => (el as HTMLElement).style.width);
     expect(hpWidth).toBe('100%');
     const inkBefore = (await getState(page)).sim.player.ink;

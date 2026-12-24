@@ -37,13 +37,11 @@ import { InputManager, type CaptureHandle } from './core/input';
 import { SoundManager, type MusicMode } from './core/audio';
 import { botInputForSnapshot, makeBotState, type BotState } from './game/bot';
 
-export type ScreenName = 'title' | 'settings' | 'style' | 'intro' | 'map' | 'combat' | 'reward' | 'shop' | 'refuge' | 'results' | 'hideout';
+export type ScreenName = 'title' | 'settings' | 'style' | 'intro' | 'map' | 'combat' | 'next' | 'shop' | 'refuge' | 'results' | 'hideout';
 
 interface HudRefs {
   hpFill: HTMLElement; hpText: HTMLElement; inkBar: HTMLElement; inkFill: HTMLElement; inkText: HTMLElement;
-  staggerBar: HTMLElement; staggerFill: HTMLElement; staggerText: HTMLElement;
   chroma: HTMLElement; wave: HTMLElement; roomType: HTMLElement; bossWrap: HTMLElement; bossFill: HTMLElement;
-  bossPoise: HTMLElement; bossPoiseFill: HTMLElement; bossPoiseText: HTMLElement;
   bossPhase: HTMLElement; comboWrap: HTMLElement; comboNum: HTMLElement; hints: HTMLElement; banner: HTMLElement;
   itemSlot: HTMLElement; itemIcon: HTMLImageElement; itemText: HTMLElement; badge: HTMLElement;
 }
@@ -125,6 +123,7 @@ export class App {
   private abandonArmed = false;
   private pauseAbandonArmed = false;
   private howToOpen = false;
+  private routeOpen = false;
 
   private hudRefs: HudRefs | null = null;
   private lastCombo = 0;
@@ -343,6 +342,19 @@ export class App {
       this.leaveRefugeScreen();
       return;
     }
+    if (this.screen === 'next') {
+      if (this.routeOpen) {
+        this.routeOpen = false;
+        this.sound.play('ui_back');
+        this.renderNext();
+        return;
+      }
+      if (this.abandonArmed) {
+        this.abandonArmed = false;
+        this.renderNext();
+      }
+      return;
+    }
     if (this.screen === 'map' && this.abandonArmed) {
       this.abandonArmed = false;
       this.renderMap();
@@ -411,6 +423,7 @@ export class App {
     this.abandonArmed = false;
     this.pauseAbandonArmed = false;
     this.howToOpen = false;
+    this.routeOpen = false;
     this.savedRunExists = !!loadSavedRun();
     this.sound.setMusic('off');
     this.scene.setShowcase(1, true);
@@ -446,11 +459,11 @@ export class App {
     const LR = L === R ? L : `${L}/${R}`;
     const rows: Array<{ keys: string; name: string; desc: string }> = [
       { keys: this.kbds([A]), name: 'Attack', desc: '3-hit combo: Jab > Cross > Finisher. Running Attack: Streak. Near an item: Pick Up.' },
-      { keys: this.kbds([J]), name: 'Jump', desc: 'Press again in the air for a Double Jump. Air Attack = Dive Kick.' },
-      { keys: this.kbds([D]), name: 'Defend / Guard', desc: 'Hold to Block (chip only, no launch). Blocked hits fill STAGGER; at 100: GUARD BREAK, 1.2s vulnerable.' },
-      { keys: this.kbds([D, 'tap']), name: 'Perfect Parry', desc: 'Tap Defend just before a hit (0.18s window). Negates it, no stagger, and opens CRIT SWEEP.' },
-      { keys: this.kbds([A]), name: 'Crit Sweep', desc: 'After a Perfect Parry, press Attack within 0.6s: 0 MP radial crit that launches and shatters poise.' },
-      { keys: this.kbds([D, '+', J]), name: 'Evade Roll', desc: '0 MP · i-frames · held direction (backstep if neutral).' },
+      { keys: this.kbds([J]), name: 'Jump', desc: 'Mobility and air attacks. Press Jump again in the air: Double Jump. Air Attack = Dive Kick. Normal hits still land on airborne Rin.' },
+      { keys: this.kbds([D]), name: 'Defend / Guard', desc: 'Hold to Block normal and Roll-Breaker hits (chip only). Blocked hits crack your guard ring; when it shatters: GUARD BREAK, 1.2s exposed.' },
+      { keys: this.kbds([D, 'tap']), name: 'Perfect Parry', desc: 'Tap Defend just before a normal or Roll-Breaker hit (0.18s window). Negates it and opens CRIT SWEEP.' },
+      { keys: this.kbds([A]), name: 'Crit Sweep', desc: 'After a Perfect Parry, press Attack within 0.6s: 0 MP radial crit that launches and cracks enemy poise.' },
+      { keys: this.kbds([D, '+', J]), name: 'Evade Roll', desc: '0 MP, i-frames. Dodges normal and Guard-Breaker hits; Roll-Breaker and Low attacks still land.' },
       { keys: this.kbds([D, '+', A]), name: 'Ink Burst', desc: '35 MP · radial knockback blast with invulnerable startup. No arrow held = this super.' },
       { keys: this.kbds([D, '+', LR, '+', A]), name: 'Chroma Wave', desc: '25 MP · hold Left/Right with Defend + Attack. Pierces; turns you that way.' },
       { keys: this.kbds([D, '+', U, '+', A]), name: 'Rising Ink', desc: `30 MP${' '}· hold Up with Defend + Attack. Leaping launcher (Flow: 24 MP).` },
@@ -518,9 +531,9 @@ export class App {
           <div class="howto-grid">
             <section>
               <h3>THE RUN</h3>
-              <p>Pick a fighter, then clear six rooms and The Curator. Each room is one LF2-style arena: beat every wave, grab what you want, then run right through the EXIT gate. Skirmish and Elite rooms award one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
+              <p>Pick a fighter, then clear six rooms and The Curator. Each room is one LF2-style arena: beat every wave, then run right through the EXIT gate. Skirmish and Elite rooms award one Ink Tag; Supply sells upgrades for Chroma; Refuge heals or grants a tag. After the gate, the NEXT screen shows your tag reward and the next rooms together. Death ends the run - Ink Marks and Hideout unlocks stay.</p>
               <h3>RUN, JUMP &amp; THE EXIT</h3>
-              <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.<br><b>Exit gate:</b> when the room is clear the LOCKED gate at the far right opens. Leftover items stay on the floor, so pick up what you need, then run into the gate.</p>
+              <p><b>Run:</b> double-tap Left or Right, or hold it for 0.35s. Running Attack is <b>Streak</b>. A running jump keeps its momentum.<br><b>Double Jump:</b> press Jump again in mid-air (one free air jump). Flow jumps higher.<br><b>Jumping</b> is mobility and air-attack positioning: normal attacks still hit airborne Rin; only special classes can be jumped. Walking or running into enemies never pushes them - all bodies are solid.<br><b>Exit gate:</b> when the room is clear the LOCKED gate at the far right opens. Leftover items stay on the floor. Run through EXIT, then pick an Ink Tag and your next room on the NEXT screen.</p>
               <h3 class="howto-sub">UTILITY ITEMS - ATTACK TO PICK UP</h3>
               <div class="howto-items howto-items--side">${items}</div>
             </section>
@@ -532,8 +545,9 @@ export class App {
           </div>
           <div class="howto-notes">
             <p><b>MP</b> Start at 50, regenerate 2/s while fighting, gain +3 per clean melee hit and +20 per room clear. Steady Drip and other MP-gain tags increase regeneration.</p>
-            <p><b>DEFEND</b> Blocked hits add Stagger; at 100 you suffer a Guard Break (1.2s vulnerable). A fresh Defend tap (0.18s) is a Perfect Parry - follow with Attack within 0.6s for a free Crit Sweep.</p>
-            <p><b>POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Curator) absorb hits on a poise bar; break it with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw.</p>
+            <p><b>GUARD RING &amp; PARRY</b> Blocked normal and Roll-Breaker hits chip you and crack your guard ring. When the ring shatters: Guard Break (1.2s exposed). A fresh Defend tap (0.18s) is a Perfect Parry - negate the hit and press Attack within 0.6s for a free Crit Sweep.</p>
+            <p><b>ENEMY ATTACK CLASSES</b> <i style="color:var(--red); font-weight:700">RED</i> Guard-Breaker: block and parry fail - roll, jump or outspace. <i style="color:var(--violet); font-weight:700">PURPLE</i> Roll-Breaker: roll fails - block, parry or jump. <i style="color:var(--yellow); font-weight:700">YELLOW</i> Low: jump only - block, roll and parry fail. Normal attacks: block, roll or parry. Guard Badge absorbs one hit of any class.</p>
+            <p><b>CRACKS, POISE &amp; ITEMS</b> Strong enemies (Gilded, Neon Rusher, Curator) show visible cracks instead of bars; break them with heavy attacks and Crit Sweeps, then they fortify. Knocked-down fighters are invulnerable through getup + 0.15s. Chroma Bomb replaces your next Attack with a throw.</p>
           </div>
         </div>
       </div>`;
@@ -696,6 +710,7 @@ export class App {
     this.paused = false;
     this.activeNode = null;
     this.abandonArmed = false;
+    this.routeOpen = false;
     if (this.run.reward === null && this.run.shop === null && this.run.result === null) {
       saveRun(this.run);
       this.savedRunExists = true;
@@ -718,16 +733,27 @@ export class App {
     return { nodeId: p.nodeId, type: p.type, label: NODE_META[p.type].label };
   }
 
-  private nodeButtonHtml(run: RunState, node: MapNode, status: 'cleared' | 'available' | 'future' | 'skipped'): string {
+  private nodeTint(type: NodeType): string {
+    return type === 'skirmish' ? 'var(--cyan)' : type === 'elite' ? 'var(--yellow)' : type === 'supply' ? 'var(--green)' : type === 'refuge' ? 'var(--orange)' : 'var(--magenta)';
+  }
+
+  private nodeDetail(run: RunState, type: NodeType): string {
+    return type === 'boss'
+      ? (run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run')
+      : NODE_META[type].subtitle;
+  }
+
+  private nodeButtonHtml(
+    run: RunState, node: MapNode, status: 'cleared' | 'available' | 'current' | 'future' | 'skipped', readonly = false,
+  ): string {
     const meta = NODE_META[node.type];
     const cls = [`map-node`, `node--${node.type}`, `is-${status}`];
-    const clickable = status === 'available';
-    const disabled = !clickable ? 'disabled' : '';
+    if (readonly) cls.push('is-readonly');
+    const clickable = !readonly && status === 'available';
+    const disabled = clickable ? '' : 'disabled';
     const act = clickable ? `data-act="choose-node" data-node="${node.id}"` : '';
-    const tint = node.type === 'skirmish' ? 'var(--cyan)' : node.type === 'elite' ? 'var(--yellow)' : node.type === 'supply' ? 'var(--green)' : node.type === 'refuge' ? 'var(--orange)' : 'var(--magenta)';
-    const detail = node.type === 'boss'
-      ? (run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : 'Final boss of the Night Run')
-      : meta.subtitle;
+    const tint = this.nodeTint(node.type);
+    const detail = this.nodeDetail(run, node.type);
     const state = status === 'cleared' ? `<span class="node-state">OK</span>` : status === 'skipped' ? `<span class="node-state">-</span>` : `<span class="node-state node-state--go">&gt;</span>`;
     return `
       <button class="${cls.join(' ')}" ${act} ${disabled} data-detail="${esc(detail)}">
@@ -737,16 +763,10 @@ export class App {
       </button>`;
   }
 
-  private renderMap(): void {
-    const run = this.run;
-    if (!run) return;
-    this.screen = 'map';
-    this.input.setEnabled(false);
-    this.sound.setMusic('off');
-    this.hideHud();
+  /** District columns for the full map (interactive) and the Next screen's route panel (read-only). */
+  private routeBoardHtml(run: RunState, readonly = false): string {
     const next = run.nextStep;
-
-    const districtCols = ([1, 2, 3] as DistrictId[]).map((d) => {
+    return ([1, 2, 3] as DistrictId[]).map((d) => {
       const stepIdxs = [(d - 1) * 2, (d - 1) * 2 + 1];
       let inner = '';
       for (const s of stepIdxs) {
@@ -756,19 +776,20 @@ export class App {
         if (statusBase === 'completed') {
           const chosen = this.completePathForStep(run, s);
           for (const n of nodes) {
-            if (chosen && chosen.nodeId === n.id) rows += this.nodeButtonHtml(run, n, 'cleared');
-            else rows += this.nodeButtonHtml(run, n, 'skipped');
+            if (chosen && chosen.nodeId === n.id) rows += this.nodeButtonHtml(run, n, 'cleared', readonly);
+            else rows += this.nodeButtonHtml(run, n, 'skipped', readonly);
           }
         } else if (statusBase === 'current') {
-          for (const n of nodes) rows += this.nodeButtonHtml(run, n, 'available');
+          for (const n of nodes) rows += this.nodeButtonHtml(run, n, readonly ? 'current' : 'available', readonly);
         } else {
-          for (const n of nodes) rows += this.nodeButtonHtml(run, n, 'future');
+          for (const n of nodes) rows += this.nodeButtonHtml(run, n, 'future', readonly);
         }
-        inner += `<div class="step"><div class="step-label">Room ${String(s + 1).padStart(2, '0')}${statusBase === 'current' ? '<b> · pick one</b>' : ''}</div><div class="node-list">${rows}</div></div>`;
+        inner += `<div class="step"><div class="step-label">Room ${String(s + 1).padStart(2, '0')}${statusBase === 'current' ? `<b> · ${readonly ? 'next' : 'pick one'}</b>` : ''}</div><div class="node-list">${rows}</div></div>`;
       }
       if (d === 3) {
-        const bossStatus = next > 6 ? 'cleared' : next === 6 ? 'available' : 'future';
-        inner += `<div class="step boss-row"><div class="step-label">Final room${next === 6 ? '<b> · boss</b>' : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossStatus === 'available' ? 'available' : bossStatus === 'cleared' ? 'cleared' : 'future')}</div></div>`;
+        const bossStatus = next > 6 ? 'cleared' : next === 6 ? 'current' : 'future';
+        const bossCls = bossStatus === 'current' ? (readonly ? 'current' : 'available') : bossStatus === 'cleared' ? 'cleared' : 'future';
+        inner += `<div class="step boss-row"><div class="step-label">Final room${next === 6 ? `<b> · ${readonly ? 'next' : 'boss'}</b>` : ''}</div><div class="node-list">${this.nodeButtonHtml(run, run.map.boss, bossCls, readonly)}</div></div>`;
       }
       return `
         <div class="district-col">
@@ -776,6 +797,18 @@ export class App {
           ${inner}
         </div>`;
     }).join('');
+  }
+
+  private renderMap(): void {
+    const run = this.run;
+    if (!run) return;
+    this.screen = 'map';
+    this.input.setEnabled(false);
+    this.sound.setMusic('off');
+    this.hideHud();
+    this.routeOpen = false;
+    const next = run.nextStep;
+    const districtCols = this.routeBoardHtml(run, false);
 
     const tagEntries = Object.entries(run.tags).filter(([, c]) => c > 0);
     const tagTotal = tagEntries.reduce((a, [, c]) => a + c, 0);
@@ -812,44 +845,184 @@ export class App {
       </div>`;
   }
 
-  // ── REWARD / SHOP / REFUGE ───────────────────────────────────────────────
+  // ── NEXT (post-room hub: Ink Tag reward + next rooms) ──────────────────
 
-  private renderReward(): void {
+  /** The cleared room's type label, from the last path entry (Skirmish / Elite / Supply / Refuge). */
+  private clearedRoomLabel(run: RunState): string {
+    const last = run.path[run.path.length - 1];
+    return last ? NODE_META[last.type].label : 'Room';
+  }
+
+  private nextNodeHtml(run: RunState, node: MapNode, locked: boolean): string {
+    const meta = NODE_META[node.type];
+    const boss = node.type === 'boss';
+    const detail = this.nodeDetail(run, node.type);
+    const sub = boss && run.ascension > 0 ? `Final boss · Ascension ${run.ascension}` : meta.subtitle;
+    const metaLine = `Room ${String(node.step + 1).padStart(2, '0')} · ${DISTRICT_NAMES[node.district]}`;
+    const cls = ['map-node', 'next-node', `node--${node.type}`, locked ? 'is-locked' : 'is-available'];
+    return `
+      <button class="${cls.join(' ')}" data-act="choose-node" data-node="${node.id}" data-detail="${esc(detail)}" ${locked ? 'disabled aria-disabled="true"' : ''}>
+        <span class="node-icon" style="background:${this.nodeTint(node.type)}; color:#0a0f1c;">${meta.glyph}</span>
+        <span class="next-node-info">
+          <span class="next-node-label">${esc(meta.label)}</span>
+          <span class="next-node-meta">${esc(metaLine)}</span>
+          <span class="next-node-sub">${esc(sub)}</span>
+        </span>
+        <span class="node-state ${locked ? 'next-node-lock' : 'node-state--go'}">${locked ? 'LOCKED' : 'GO &gt;'}</span>
+      </button>`;
+  }
+
+  private renderNext(): void {
     const run = this.run;
-    if (!run || !run.reward) return;
-    this.screen = 'reward';
+    if (!run) return;
+    this.screen = 'next';
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
-    this.scene.setShowcase(this.activeNode?.district ?? this.currentDistrict(), true);
-    const reward = run.reward;
-    const node = this.activeNode;
-    const nodeLabel = node ? NODE_META[node.type].label : (reward.elite ? 'Elite' : 'Skirmish');
-    const cards = reward.choices.map((id) => {
+    this.scene.setShowcase(this.currentDistrict(), true);
+
+    const reward = run.reward && run.reward.choices.length > 0 ? run.reward : null;
+    const choices = choicesForRun(run);
+    const locked = !!reward;
+    const bossNext = run.nextStep === 6;
+    const lastCleared = run.path[run.path.length - 1];
+    const clearedLabel = this.clearedRoomLabel(run);
+    const supportCleared = lastCleared?.type === 'supply' || lastCleared?.type === 'refuge';
+    const kicker = `${supportCleared ? 'ROOM CLEARED' : 'STAGE CLEAR'}${lastCleared ? ` · ${clearedLabel}` : ''}`;
+    const roomNo = Math.min(run.path.length + 1, 7);
+    const roomLabel = `Room ${String(roomNo).padStart(2, '0')} of 7`;
+    const style = STYLE_BY_ID[run.style];
+
+    const cards = reward ? reward.choices.map((id) => {
       const def = TAG_BY_ID[id]!;
-      return tagCardHtml(def, { count: tagCount(run.tags, id), action: 'choose-reward', dataTag: `data-tag="${id}"`, footer: tagCount(run.tags, id) > 0 ? `Stack ${tagCount(run.tags, id)} > ${tagCount(run.tags, id) + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique') });
-    }).join('');
+      const owned = tagCount(run.tags, id);
+      return tagCardHtml(def, {
+        count: owned,
+        action: 'choose-reward',
+        dataTag: `data-tag="${id}"`,
+        footer: owned > 0 ? `Stack ${owned} > ${owned + 1} of ${def.maxStacks}` : (def.stackable ? `New · stack up to ${def.maxStacks}` : 'New · unique'),
+      });
+    }).join('') : '';
+
+    const rewardCol = reward ? `
+      <section class="next-col next-rewards" aria-label="Ink Tag reward">
+        <div class="next-col-head">
+          <span class="tags-label">Room reward <b>· Ink Tag</b></span>
+          <span class="next-col-note">Pick one for the rest of this run.</span>
+        </div>
+        <div class="next-reward-grid">${cards}</div>
+        <div class="reward-actions next-reward-actions">
+          <button class="btn btn--quiet btn--small" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>Reroll <span class="count">${run.rerolls}</span></button>
+          <span class="reward-hint">${run.rerolls > 0 ? `${run.rerolls} reroll token${run.rerolls === 1 ? '' : 's'} left · reroll before picking an Ink Tag` : 'No rerolls left'}</span>
+        </div>
+      </section>` : `
+      <section class="next-col next-rewards is-empty" aria-label="Next room">
+        <div class="next-empty-panel">
+          <span class="next-empty-mark" aria-hidden="true">&gt;&gt;</span>
+          <h3 class="next-empty-title">Choose your next room</h3>
+          <p class="next-empty-copy">The road is open. Pick a room on the right to keep the run moving.</p>
+          <p class="next-empty-note">${bossNext ? 'Only The Curator is left.' : 'Skirmish and Elite rooms pay an Ink Tag on clear. Supply spends Chroma; Refuge heals or grants a tag.'}</p>
+        </div>
+      </section>`;
+
+    const roomButtons = choices.map((n) => this.nextNodeHtml(run, n, locked)).join('');
+    const hintText = locked
+      ? 'Pick an Ink Tag first to unlock the next room.'
+      : bossNext
+        ? 'Final room: The Curator waits.'
+        : `Choose a room to continue · ${roomLabel}`;
+
     const owned = Object.entries(run.tags).filter(([, c]) => c > 0);
     const ownedHtml = owned.length ? owned.map(([id, c]) => miniTagHtml(id, c)).join('') : `<span class="empty-note">No tags yet</span>`;
+    const ownedTotal = owned.reduce((a, [, c]) => a + c, 0);
+
     this.uiRoot.innerHTML = `
-      <div class="screen screen--reward">
-        <div class="screen-head">
-          <div>
-            <h2 class="screen-title">Choose an <em>Ink Tag</em></h2>
-            <p class="screen-sub">${nodeLabel} cleared${reward.elite ? ' · elite rarities' : ''} · one tag for the rest of this run.</p>
+      <div class="screen screen--next ${reward ? 'has-reward' : 'no-reward'} ${this.routeOpen ? 'is-route' : ''}">
+        <div class="next-top">
+          <div class="next-heading">
+            <div class="next-kicker">${esc(kicker)} <i>·</i> ${esc(style.name)}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</div>
+            <h2 class="screen-title next-title">NEXT</h2>
           </div>
-          <div class="head-meta">Chroma <b class="yellow">${run.chroma}</b> <i>·</i> HP <b>${run.hp}/${run.maxHp}</b></div>
+          <div class="next-vitals" aria-label="Run vitals">
+            <div class="vital-text"><span>HP</span><b>${run.hp}/${run.maxHp}</b></div>
+            <div class="vital-text"><span>MP</span><b>${run.ink}/${MP_CAP}</b></div>
+            <div class="vital-text"><span>Chroma</span><b class="yellow">${run.chroma}</b></div>
+            <div class="vital-text"><span>Rerolls</span><b>${run.rerolls}</b></div>
+            <div class="vital-text"><span>Cleared</span><b>${run.path.length}/7</b></div>
+          </div>
+          <div class="next-head-actions">
+            <button class="btn btn--quiet btn--small ${this.routeOpen ? 'is-active' : ''}" data-act="toggle-route" aria-pressed="${this.routeOpen}">${this.routeOpen ? 'Hide Route' : 'View Route'}</button>
+          </div>
         </div>
-        <div class="reward-grid">${cards}</div>
-        <div class="reward-actions">
-          <button class="btn btn--quiet" data-act="reroll-reward" ${run.rerolls > 0 ? '' : 'disabled'}>Reroll <span class="count">${run.rerolls}</span></button>
-          <span class="reward-hint">${run.rerolls > 0 ? `${run.rerolls} reroll token${run.rerolls === 1 ? '' : 's'} left` : 'No rerolls left'}</span>
-        </div>
-        <div class="owned-row">
-          <span class="tags-label">Your tags</span>
+        ${this.routeOpen ? `
+        <div class="next-route-panel">
+          <div class="next-route-head">
+            <span class="tags-label">Route <b>· ${esc(style.name)}${run.ascension > 0 ? ` · Ascension ${run.ascension}` : ''}</b></span>
+            <span class="next-route-note">Seed ${esc(run.seed)} · ${bossNext ? 'The Curator is next' : `${roomLabel} is next`}</span>
+          </div>
+          <div class="map-districts next-route-districts">${this.routeBoardHtml(run, true)}</div>
+        </div>` : `
+        <div class="next-grid">
+          ${rewardCol}
+          <section class="next-col next-rooms" aria-label="${bossNext ? 'Final room' : 'Next rooms'}">
+            <div class="next-col-head">
+              <span class="tags-label">${bossNext ? 'Final room' : `Next room${choices.length === 1 ? '' : 's'}`} <b>· ${bossNext ? 'The Curator' : roomLabel}</b></span>
+              <span class="next-col-note next-room-hint ${locked ? 'is-locked' : ''}" id="next-room-hint">${esc(hintText)}</span>
+            </div>
+            <div class="next-room-grid ${choices.length === 1 ? 'is-single' : ''}">${roomButtons}</div>
+          </section>
+        </div>`}
+        <div class="owned-row next-tags">
+          <span class="tags-label">Your tags${ownedTotal > 0 ? ` <b>${ownedTotal}</b>` : ''}</span>
           <div class="owned-strip">${ownedHtml}</div>
         </div>
+        <div class="next-foot">
+          <span class="node-detail" id="node-detail">${locked ? 'Choose one Ink Tag reward to unlock the next room.' : bossNext ? 'The Curator waits in the final room.' : 'Pick a room to continue.'}</span>
+          <button class="btn btn--link ${this.abandonArmed ? 'is-danger' : ''}" data-act="abandon-run">${this.abandonArmed ? 'Confirm Abandon Run' : 'Abandon Run'}</button>
+        </div>
       </div>`;
+  }
+
+  private toggleRoute(): void {
+    if (this.screen !== 'next') return;
+    this.routeOpen = !this.routeOpen;
+    this.sound.play('ui_click');
+    this.renderNext();
+    this.refocus('[data-act="toggle-route"]');
+  }
+
+  private chooseNextNode(nodeId: string): boolean {
+    const run = this.run;
+    if (!run) return false;
+    // Reward pending: room buttons stay locked until an Ink Tag is picked.
+    if (run.reward && run.reward.choices.length > 0) {
+      this.sound.play('error');
+      return false;
+    }
+    const node = choicesForRun(run).find((n) => n.id === nodeId);
+    if (!node) return false;
+    this.routeOpen = false;
+    this.enterNode(node);
+    return true;
+  }
+
+  /** Enter a chosen room from the full map or the Next screen (combat / supply shop / refuge). */
+  private enterNode(node: MapNode): void {
+    const run = this.run;
+    if (!run) return;
+    this.activeNode = node;
+    this.abandonArmed = false;
+    if (node.type === 'skirmish' || node.type === 'elite' || node.type === 'boss') {
+      this.sound.play('select');
+      this.startCombat(node);
+    } else if (node.type === 'supply') {
+      this.sound.play('ui_click');
+      openShop(run, node);
+      this.renderShop(node);
+    } else if (node.type === 'refuge') {
+      this.sound.play('ui_click');
+      this.renderRefuge(node);
+    }
   }
 
   private renderShop(node: MapNode): void {
@@ -861,6 +1034,7 @@ export class App {
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
+    this.routeOpen = false;
     this.scene.setShowcase(node.district, true);
     const offersHtml = shop.offers.map((o) => this.shopOfferHtml(run, o)).join('');
     this.uiRoot.innerHTML = `
@@ -916,6 +1090,7 @@ export class App {
     this.input.setEnabled(false);
     this.sound.setMusic('off');
     this.hideHud();
+    this.routeOpen = false;
     this.scene.setShowcase(node.district, true);
     const healAmt = Math.ceil(run.maxHp * 0.3);
     const full = run.hp >= run.maxHp;
@@ -928,7 +1103,7 @@ export class App {
           </div>
           <div class="head-actions">
             <div class="head-meta">HP <b>${run.hp}/${run.maxHp}</b> <i>·</i> Chroma <b class="yellow">${run.chroma}</b></div>
-            <button class="btn btn--quiet btn--small" data-act="refuge-back">&lt; Map</button>
+            <button class="btn btn--quiet btn--small" data-act="refuge-back">&lt; Back</button>
           </div>
         </div>
         <div class="refuge-grid">
@@ -956,7 +1131,8 @@ export class App {
     if (this.screen !== 'refuge') return;
     this.sound.play('ui_back');
     this.activeNode = null;
-    this.enterMap();
+    this.routeOpen = false;
+    this.renderNext();
   }
 
   // ── COMBAT ───────────────────────────────────────────────────────────────
@@ -975,6 +1151,7 @@ export class App {
     });
     this.sim = sim;
     this.activeNode = node;
+    this.routeOpen = false;
     this.toastLayer.innerHTML = '';
     this.screen = 'combat';
     this.paused = false;
@@ -1004,7 +1181,6 @@ export class App {
             <div class="hud-name">RIN <span class="hud-style" style="color:${style.color}">${esc(style.name.toUpperCase())}${run.ascension > 0 ? ` · ASC ${run.ascension}` : ''}</span></div>
             <div class="bar bar-hp"><i id="hud-hp-fill"></i><span id="hud-hp-text">100 / 100</span></div>
             <div class="bar bar-mp" id="hud-ink-bar"><i id="hud-ink-fill"></i><span id="hud-ink-text">MP 50 / 100</span></div>
-            <div class="bar bar-stagger is-idle" id="hud-stagger-bar"><i id="hud-stagger-fill"></i><span id="hud-stagger-text">STAGGER 0</span></div>
             <div class="hud-utility">
               <div class="hud-item is-off" id="hud-item"><img id="hud-item-icon" alt=""><span id="hud-item-text">ITEM SLOT</span></div>
               <div class="hud-badge is-off" id="hud-badge"><img src="${itemIconDataUrl('guard_badge')}" alt=""><span>BADGE</span></div>
@@ -1014,7 +1190,6 @@ export class App {
         <div class="hud-boss is-hidden" id="hud-boss">
           <div class="hud-boss-name">THE CURATOR <span id="hud-boss-phase">PHASE 1</span></div>
           <div class="bar bar-boss"><i id="hud-boss-fill"></i></div>
-          <div class="hud-boss-poise" id="hud-boss-poise"><span>POISE</span><div class="bar bar-poise"><i id="hud-boss-poise-fill"></i></div></div>
         </div>
         <div class="hud-run">
           <div class="hud-wave"><b id="hud-wave">WAVE 1/2</b><span id="hud-room-type">${esc(NODE_META[node.type].label.toUpperCase())}</span></div>
@@ -1027,10 +1202,8 @@ export class App {
     this.hudRefs = {
       hpFill: document.getElementById('hud-hp-fill')!, hpText: document.getElementById('hud-hp-text')!,
       inkBar: document.getElementById('hud-ink-bar')!, inkFill: document.getElementById('hud-ink-fill')!, inkText: document.getElementById('hud-ink-text')!,
-      staggerBar: document.getElementById('hud-stagger-bar')!, staggerFill: document.getElementById('hud-stagger-fill')!, staggerText: document.getElementById('hud-stagger-text')!,
       chroma: document.getElementById('hud-chroma')!, wave: document.getElementById('hud-wave')!, roomType: document.getElementById('hud-room-type')!,
       bossWrap: document.getElementById('hud-boss')!, bossFill: document.getElementById('hud-boss-fill')!, bossPhase: document.getElementById('hud-boss-phase')!,
-      bossPoise: document.getElementById('hud-boss-poise')!, bossPoiseFill: document.getElementById('hud-boss-poise-fill')!, bossPoiseText: document.querySelector('#hud-boss-poise > span') as HTMLElement,
       comboWrap: document.getElementById('hud-combo')!, comboNum: document.getElementById('hud-combo-num')!,
       hints: document.getElementById('hud-hints')!, banner: document.getElementById('hud-banner')!,
       itemSlot: document.getElementById('hud-item')!, itemIcon: document.getElementById('hud-item-icon') as HTMLImageElement,
@@ -1086,16 +1259,7 @@ export class App {
     refs.inkFill.style.width = `${inkPct}%`;
     refs.inkText.textContent = `MP ${Math.floor(p.ink)} / ${MP_CAP}`;
     refs.inkBar.classList.toggle('is-full', p.ink >= 35);
-    // Guard stagger meter: visible while guarding or carrying stagger; red near the break point.
-    const guarding = p.state === 'guard';
-    const stagger = sim.guardStagger;
-    const broken = p.state === 'guardBroken';
-    refs.staggerFill.style.width = `${Math.max(0, Math.min(100, stagger))}%`;
-    refs.staggerText.textContent = broken ? 'GUARD BREAK!' : `STAGGER ${Math.round(stagger)} / 100`;
-    refs.staggerBar.classList.toggle('is-idle', !guarding && stagger <= 0.5 && !broken);
-    refs.staggerBar.classList.toggle('is-danger', stagger >= 70 || broken);
-    refs.staggerBar.classList.toggle('is-broken', broken);
-    // Item slot + Guard Badge pips
+    // Item slot + Guard Badge pip
     const held = sim.heldItem === 'chroma_bomb';
     if (held) {
       refs.itemIcon.src = itemIconDataUrl('chroma_bomb');
@@ -1124,12 +1288,6 @@ export class App {
       refs.bossWrap.classList.remove('is-hidden');
       refs.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
       refs.bossPhase.textContent = boss.ai.boss?.phase === 2 ? 'Phase 2' : 'Phase 1';
-      const fortified = boss.poiseFortifyMs > 0;
-      const poiseRatio = fortified ? 1 : boss.poiseMax > 0 ? Math.max(0, Math.min(1, boss.poise / boss.poiseMax)) : 0;
-      refs.bossPoiseFill.style.width = `${poiseRatio * 100}%`;
-      refs.bossPoise.classList.toggle('is-fortified', fortified);
-      refs.bossPoise.classList.toggle('is-broken', !fortified && boss.poise <= 0);
-      refs.bossPoiseText.textContent = fortified ? 'POISE LOCKED' : boss.poise <= 0 ? 'POISE BROKEN' : 'POISE';
     } else {
       refs.bossWrap.classList.add('is-hidden');
     }
@@ -1189,6 +1347,10 @@ export class App {
         case 'ko': if (ev.kind === 'curator') { /* bossDown handles */ } else this.sound.play('ko'); this.input.rumble(0.3, 0.2, 60); break;
         case 'swing': this.sound.play(ev.move === 'finisher' || ev.move === 'cross' || ev.move === 'rising_ink' ? 'swing_heavy' : 'swing'); break;
         case 'enemySwing': this.sound.play(ev.kind === 'curator' || ev.kind === 'gilded' ? 'swing_heavy' : 'swing'); break;
+        case 'entryStart': this.sound.play('ui_hover'); break;
+        case 'entryDone': this.sound.play('land'); break;
+        case 'evade': this.sound.play('ui_hover'); break;
+        case 'gallerySweep': this.sound.play('boss_sweep'); break;
         case 'dash':
         case 'roll': this.sound.play('dash'); break;
         case 'runStart': this.sound.play('dash'); break;
@@ -1199,6 +1361,7 @@ export class App {
         case 'parry': this.sound.play('parry'); this.input.rumble(0.4, 0.2, 60); break;
         case 'critStart': this.sound.play('select'); break;
         case 'guardBreak': this.sound.play('guard_break'); this.input.rumble(0.7, 0.4, 150); break;
+        case 'guardShattered': this.sound.play('guard_break'); this.input.rumble(0.6, 0.35, 130); break;
         case 'guardRecover': this.sound.play('ui_back'); break;
         case 'poiseBreak': this.sound.play('poise_break'); this.input.rumble(0.5, 0.3, 90); break;
         case 'poiseHit': break;
@@ -1234,8 +1397,9 @@ export class App {
         case 'shieldAbsorb': this.sound.play('shield'); break;
         case 'stainTick': this.sound.play('stain_tick'); break;
         case 'telegraph': {
+          const cls = ev.attackClass ?? 'normal';
           if (ev.kind === 'curator') this.sound.play('boss_windup');
-          else if (ev.kind === 'gilded' || ev.kind === 'neon_rusher') this.sound.play('telegraph');
+          else if (cls === 'red' || cls === 'purple' || cls === 'yellow' || ev.kind === 'gilded' || ev.kind === 'neon_rusher') this.sound.play('telegraph');
           break;
         }
         case 'waveStart': {
@@ -1309,11 +1473,19 @@ export class App {
       this.renderResults(run, summary, true, false);
       return;
     }
-    // regular victory: reward screen; reward pending blocks save (prior snapshot stays)
-    this.screen = 'reward';
+    // regular victory: one compact Next screen carries the tag reward + next rooms together
+    this.screen = 'next';
     this.activeNode = node;
-    this.scene.setShowcase(node.district, true);
-    this.renderReward();
+    this.abandonArmed = false;
+    this.routeOpen = false;
+    // Edge case: no tag choices left to offer -> unlock rooms immediately and save.
+    if (run.reward && run.reward.choices.length === 0) run.reward = null;
+    if (run.reward === null) {
+      saveRun(run);
+      this.savedRunExists = true;
+    }
+    this.scene.setShowcase(this.currentDistrict(), true);
+    this.renderNext();
   }
 
   // ── RESULTS ──────────────────────────────────────────────────────────────
@@ -1414,6 +1586,7 @@ export class App {
             <div class="pause-moves">
               <div class="pause-moves-title">COMMANDS</div>
               <div class="move-list move-list--compact">${this.moveRowsHtml(false)}</div>
+              <div class="pause-rules"><i style="color:var(--red)">RED</i> Guard-Breaker: roll, jump or outspace. <i style="color:var(--violet)">PURPLE</i> Roll-Breaker: block, parry or jump. <i style="color:var(--yellow)">YELLOW</i> Low: jump only. Normal hits: block, roll or parry. Badge absorbs one hit. Solid bodies never get pushed.</div>
             </div>
           </div>
           <div class="pause-note">${this.pauseAbandonArmed ? 'Abandoning ends this run as a defeat. Cleared-room Ink Marks are kept.' : `Resume: <b>${esc(keyLabel(this.input.keyboard.pause) || '-')}</b> / <b>${esc(PAD_BUTTON_LABELS[this.input.gamepad.pause] ?? '-')}</b>`}</div>
@@ -1855,8 +2028,14 @@ export class App {
       }
       case 'intro-back': this.cancelIntro(); break;
 
-      // map
-      case 'choose-node': if (data.node) this.chooseMapNode(data.node); break;
+      // map / next
+      case 'choose-node':
+        if (data.node) {
+          if (this.screen === 'next') this.chooseNextNode(data.node);
+          else this.chooseMapNode(data.node);
+        }
+        break;
+      case 'toggle-route': this.toggleRoute(); break;
       case 'abandon-run': this.abandonRunFromMap(); break;
 
       // refuge
@@ -1994,19 +2173,7 @@ export class App {
     if (!run) return;
     const node = choicesForRun(run).find((n) => n.id === nodeId);
     if (!node) return;
-    this.activeNode = node;
-    this.abandonArmed = false;
-    if (node.type === 'skirmish' || node.type === 'elite' || node.type === 'boss') {
-      this.sound.play('select');
-      this.startCombat(node);
-    } else if (node.type === 'supply') {
-      this.sound.play('ui_click');
-      openShop(run, node);
-      this.renderShop(node);
-    } else if (node.type === 'refuge') {
-      this.sound.play('ui_click');
-      this.renderRefuge(node);
-    }
+    this.enterNode(node);
   }
 
   private abandonRunFromMap(): void {
@@ -2015,7 +2182,12 @@ export class App {
     if (!this.abandonArmed) {
       this.abandonArmed = true;
       this.sound.play('ui_click');
-      this.renderMap();
+      if (this.screen === 'next') {
+        this.renderNext();
+        this.refocus('[data-act="abandon-run"]');
+      } else {
+        this.renderMap();
+      }
       return;
     }
     this.abandonArmed = false;
@@ -2032,17 +2204,25 @@ export class App {
     void prevWins;
   }
 
-  private pickReward(tagId: string): void {
+  /** Apply an Ink Tag reward on the Next screen: stays on Next, unlocks rooms and saves the run. */
+  private pickReward(tagId: string): boolean {
     const run = this.run;
-    if (!run || !run.reward) return;
-    if (!run.reward.choices.includes(tagId)) return;
-    if (chooseReward(run, tagId)) {
-      const def = TAG_BY_ID[tagId]!;
-      this.sound.play('select');
-      this.toast(`${def.name} added to your build.`);
-      this.activeNode = null;
-      this.enterMap();
+    if (!run || !run.reward) return false;
+    if (!run.reward.choices.includes(tagId)) return false;
+    if (!chooseReward(run, tagId)) return false;
+    const def = TAG_BY_ID[tagId]!;
+    this.sound.play('select');
+    this.toast(`${def.name} added to your build.`);
+    // Reward is resolved, so saveRun now persists (nextStep is already the next room).
+    saveRun(run);
+    this.savedRunExists = true;
+    this.activeNode = null;
+    if (this.screen === 'next') {
+      this.routeOpen = false;
+      this.renderNext();
+      this.refocus('.next-node.is-available');
     }
+    return true;
   }
 
   private doRerollReward(): void {
@@ -2050,7 +2230,10 @@ export class App {
     if (!run) return;
     if (rerollReward(run)) {
       this.sound.play('reroll');
-      this.renderReward();
+      if (this.screen === 'next') {
+        this.renderNext();
+        this.refocus(run.rerolls > 0 ? '[data-act="reroll-reward"]' : '.next-reward-grid .tag-card');
+      }
     } else {
       this.sound.play('error');
     }
@@ -2066,6 +2249,7 @@ export class App {
     }
     const res = chooseRefuge(run, node, choice);
     saveRun(run);
+    this.savedRunExists = true;
     this.sound.play(choice === 'rest' ? 'heal' : 'select');
     if (choice === 'rest') this.toast(`Rested: HP restored to ${run.hp}/${run.maxHp}.`);
     else {
@@ -2073,7 +2257,8 @@ export class App {
       this.toast(def ? `Meditated: gained ${def.name}.` : 'Meditated: no new tags available.');
     }
     this.activeNode = null;
-    this.enterMap();
+    this.routeOpen = false;
+    this.renderNext();
   }
 
   private buyOffer(offerId: string): void {
@@ -2094,9 +2279,12 @@ export class App {
     const node = this.activeNode;
     if (!run || !node) return;
     leaveShop(run, node);
+    saveRun(run);
+    this.savedRunExists = true;
     this.sound.play('ui_click');
     this.activeNode = null;
-    this.enterMap();
+    this.routeOpen = false;
+    this.renderNext();
   }
 
   private buyUnlock(unlockId: string): void {
@@ -2209,7 +2397,7 @@ export class App {
     const app = this;
     (window as unknown as { __NEONINK__: unknown }).__NEONINK__ = {
       getState: () => ({
-        ready: app.ready, screen: app.screen, paused: app.paused,
+        ready: app.ready, screen: app.screen, paused: app.paused, routeOpen: app.routeOpen,
         avgFps: app.avgFps(), p95FrameMs: app.p95FrameMs(), totalFrames: app.totalFrames,
         errors: [...app.errorLog],
         run: app.run ? app.serializeRun(app.run) : null,
@@ -2265,8 +2453,13 @@ export class App {
       autoPlayCombat: (maxMs = 180000) => app.debugAutoPlayCombat(maxMs),
       /** Advance combat in accelerated time with optional held input frame (defaults to no input). */
       advanceTime: (ms: number, frame?: Partial<InputFrameLike>) => app.debugAdvanceTime(ms, frame),
-      /** Resolve the pending reward automatically (first option). */
-      autoPickReward: () => { if (app.run?.reward) app.pickReward(app.run.reward.choices[0]!); },
+      /** Resolve the pending reward automatically (first option). Stays on the Next screen. */
+      autoPickReward: () => (app.run?.reward ? app.pickReward(app.run.reward.choices[0]!) : false),
+      /** Pick a room from the Next screen by node id (in addition to [data-act="choose-node"] buttons). */
+      nextNode: (nodeId: string) => {
+        if (app.screen !== 'next') return false;
+        return app.chooseNextNode(nodeId);
+      },
       /** Debug: auto-win current combat via real outcome summary (for flow tests only). */
       autoWinCombat: () => app.debugAutoWinCombat(),
       /** Stage a utility pickup in the active combat (for mechanics tests / icon QA). */
@@ -2448,10 +2641,17 @@ export class App {
       this.renderResults(run, summary, true, false);
       return true;
     }
-    this.screen = 'reward';
-    this.scene.setShowcase(node.district, true);
-    this.renderReward();
+    this.screen = 'next';
     this.activeNode = node;
+    this.abandonArmed = false;
+    this.routeOpen = false;
+    if (run.reward && run.reward.choices.length === 0) run.reward = null;
+    if (run.reward === null) {
+      saveRun(run);
+      this.savedRunExists = true;
+    }
+    this.scene.setShowcase(this.currentDistrict(), true);
+    this.renderNext();
     return true;
   }
 
@@ -2485,7 +2685,7 @@ export class App {
     }
     const elapsed = (simRef ? Math.max(maxTime, simRef.timeMs) - started : 0);
     return {
-      victory: this.run?.result === 'victory' || this.screen === 'reward',
+      victory: this.run?.result === 'victory' || this.screen === 'next',
       ended: this.screen !== 'combat',
       elapsedMs: Math.round(elapsed),
       screen: this.screen,

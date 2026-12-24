@@ -5,7 +5,7 @@
  */
 import type { StyleId, TagId } from './data';
 import {
-  ARENA_MAX_X, ARENA_MIN_X, BASE_INK_CAP, FLOOR_MAX_Y, FLOOR_MIN_Y,
+  ARENA_MAX_X, ARENA_MIN_X, BASE_INK_CAP, FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W,
 } from './data';
 import type { DistrictId, EnemyType, NodeType } from './map';
 import { Rng } from './rng';
@@ -41,6 +41,30 @@ export const GUARD_STAGGER_DECAY_PER_S = 15;
 export const EXIT_TRIGGER_X = ARENA_MAX_X - 8;
 export const EXIT_OPEN_DELAY_MS = 450;
 
+/** LF2-style entrance lanes: enemies stage off-screen, warn at the edge, then run in. */
+export const ENTRY_WARNING_MS = 800;
+export const ENTRY_STAGGER_MS = 420;
+export const ENTRY_OFFSCREEN_X = 34;
+export const JUMP_EVADE_Z = 26;
+export const ENEMY_DEATH_MS_REGULAR = 800;
+export const ENEMY_DEATH_MS_ELITE = 1100;
+export const ENEMY_DEATH_MS_BOSS = 1800;
+export const PLAYER_DEATH_MS = 1600;
+export const DEFEAT_DELAY_MS = 1900;
+
+/**
+ * Defense classes for enemy attacks:
+ *  - normal: block (chip), roll, parry; hits airborne Rin
+ *  - purple (Roll-Breaker): block, parry, jump; roll i-frames fail
+ *  - red (Guard-Breaker): roll, jump, outspace; block + parry fail, guard knocked away
+ *  - yellow (Low / Jump-Only): jump only; block, roll, parry fail
+ * Guard Badge absorbs one hit of any class when it would otherwise connect.
+ */
+export type AttackClass = 'normal' | 'purple' | 'red' | 'yellow';
+export const ATTACK_CLASS_LABEL: Record<AttackClass, string> = {
+  normal: 'NORMAL', purple: 'ROLL-BREAKER', red: 'GUARD-BREAKER', yellow: 'JUMP-ONLY',
+};
+
 export type EnemyKind = 'dull' | 'rusher' | 'spitter' | 'gilded' | 'neon_rusher' | 'curator';
 export type EntityKind = 'rin' | EnemyKind;
 export type FighterState =
@@ -69,6 +93,9 @@ export interface SimEvent {
   chroma?: number;
   radius?: number;
   text?: string;
+  attackClass?: AttackClass;
+  side?: 'left' | 'right';
+  deathMs?: number;
 }
 
 export interface CombatLoadout {
@@ -105,7 +132,12 @@ export interface MoveDef {
   dmgMul: number;
   launch?: boolean;
   armor?: boolean;
-  special?: 'bossSlam' | 'bossRain' | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow' | 'critSweep';
+  /** Defense class for enemy attacks; omitted means 'normal'. */
+  attackClass?: AttackClass;
+  special?:
+    | 'spitter' | 'burst' | 'wave' | 'rising' | 'slam' | 'itemThrow' | 'critSweep'
+    | 'canCrusher' | 'slideSweep' | 'geyser' | 'faultLine' | 'neonCross'
+    | 'verdict' | 'gallerySweep' | 'colorRain';
   label?: string;
 }
 
@@ -122,16 +154,27 @@ const MOVES: Record<string, MoveDef> = {
   item_throw: { id: 'item_throw', startup: 110, active: 60, recovery: 240, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 1, special: 'itemThrow', label: 'Throw' },
   crit_sweep: { id: 'crit_sweep', startup: 110, active: 130, recovery: 300, offset: 0, width: 0, depth: 0, hitstop: 140, hitstun: 520, kbX: 360, dmgMul: 1, launch: true, special: 'critSweep', label: 'Crit Sweep' },
 
-  dull_swing: { id: 'dull_swing', startup: 440, active: 100, recovery: 520, offset: 64, width: 88, depth: 60, hitstop: 60, hitstun: 360, kbX: 230, dmgMul: 1 },
-  rusher_dash: { id: 'rusher_dash', startup: 360, active: 170, recovery: 520, offset: 30, width: 68, depth: 60, moveSpeed: 640, hitstop: 75, hitstun: 380, kbX: 270, dmgMul: 1 },
-  spitter_throw: { id: 'spitter_throw', startup: 600, active: 140, recovery: 700, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 1, special: 'spitter' },
-  gilded_slam: { id: 'gilded_slam', startup: 620, active: 130, recovery: 760, offset: 70, width: 112, depth: 78, hitstop: 85, hitstun: 420, kbX: 340, dmgMul: 1, launch: true, armor: true },
-  neon_dash: { id: 'neon_dash', startup: 270, active: 180, recovery: 460, offset: 32, width: 74, depth: 60, moveSpeed: 780, hitstop: 85, hitstun: 390, kbX: 310, dmgMul: 1 },
+  // -- enemy attacks: every move carries an explicit defense class --
+  dull_swing: { id: 'dull_swing', startup: 440, active: 110, recovery: 520, offset: 66, width: 94, depth: 62, hitstop: 60, hitstun: 360, kbX: 230, dmgMul: 1, attackClass: 'normal', label: 'Mallet Swing' },
+  can_crusher: { id: 'can_crusher', startup: 720, active: 140, recovery: 820, offset: 82, width: 150, depth: 92, hitstop: 110, hitstun: 460, kbX: 390, dmgMul: 1.25, launch: true, attackClass: 'red', special: 'canCrusher', label: 'Can Crusher' },
 
-  boss_slam: { id: 'boss_slam', startup: 760, active: 140, recovery: 1000, offset: 150, width: 330, depth: 420, hitstop: 110, hitstun: 460, kbX: 390, dmgMul: 1.07, launch: true, armor: true, special: 'bossSlam', label: 'Ground Slam' },
-  boss_sweep: { id: 'boss_sweep', startup: 520, active: 200, recovery: 680, offset: 112, width: 172, depth: 98, hitstop: 95, hitstun: 380, kbX: 310, dmgMul: 0.93, armor: true, label: 'Brush Sweep' },
-  boss_charge: { id: 'boss_charge', startup: 650, active: 430, recovery: 900, offset: 34, width: 100, depth: 88, moveSpeed: 860, hitstop: 100, hitstun: 440, kbX: 430, dmgMul: 1.2, launch: true, armor: true, label: 'Paint Charge' },
-  boss_rain: { id: 'boss_rain', startup: 650, active: 160, recovery: 800, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 0.8, armor: true, special: 'bossRain', label: 'Paint Rain' },
+  rusher_dash: { id: 'rusher_dash', startup: 360, active: 170, recovery: 500, offset: 30, width: 70, depth: 60, moveSpeed: 640, hitstop: 75, hitstun: 380, kbX: 270, dmgMul: 1, attackClass: 'normal', label: 'Dash Slash' },
+  slide_sweep: { id: 'slide_sweep', startup: 430, active: 260, recovery: 520, offset: 42, width: 92, depth: 58, moveSpeed: 560, hitstop: 85, hitstun: 380, kbX: 280, dmgMul: 1.05, attackClass: 'yellow', special: 'slideSweep', label: 'Slide Sweep' },
+
+  spitter_throw: { id: 'spitter_throw', startup: 600, active: 140, recovery: 700, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 0, kbX: 0, dmgMul: 1, attackClass: 'normal', special: 'spitter', label: 'Paint Glob' },
+  sticky_geyser: { id: 'sticky_geyser', startup: 560, active: 80, recovery: 760, offset: 0, width: 0, depth: 0, hitstop: 70, hitstun: 360, kbX: 220, dmgMul: 1.12, launch: false, attackClass: 'purple', special: 'geyser', label: 'Sticky Geyser' },
+
+  gilded_slam: { id: 'gilded_slam', startup: 560, active: 140, recovery: 720, offset: 72, width: 118, depth: 78, hitstop: 85, hitstun: 420, kbX: 330, dmgMul: 1.1, launch: true, attackClass: 'normal', label: 'Piston Slam' },
+  fault_line: { id: 'fault_line', startup: 800, active: 160, recovery: 900, offset: 96, width: 192, depth: 96, hitstop: 115, hitstun: 460, kbX: 380, dmgMul: 1.35, launch: true, attackClass: 'red', special: 'faultLine', label: 'Fault Line' },
+
+  neon_dash: { id: 'neon_dash', startup: 290, active: 170, recovery: 470, offset: 32, width: 74, depth: 60, moveSpeed: 700, hitstop: 85, hitstun: 390, kbX: 310, dmgMul: 1.05, attackClass: 'normal', label: 'Neon Slash' },
+  neon_cross: { id: 'neon_cross', startup: 480, active: 80, recovery: 720, offset: 0, width: 0, depth: 0, hitstop: 80, hitstun: 430, kbX: 320, dmgMul: 1.2, launch: true, attackClass: 'purple', special: 'neonCross', label: 'Neon Cross' },
+
+  boss_sweep: { id: 'boss_sweep', startup: 520, active: 200, recovery: 680, offset: 112, width: 172, depth: 98, hitstop: 95, hitstun: 380, kbX: 310, dmgMul: 0.95, armor: true, attackClass: 'normal', label: 'Roller Sweep' },
+  boss_charge: { id: 'boss_charge', startup: 650, active: 430, recovery: 860, offset: 34, width: 100, depth: 88, moveSpeed: 860, hitstop: 100, hitstun: 440, kbX: 430, dmgMul: 1.2, launch: true, armor: true, attackClass: 'normal', label: 'Paint Charge' },
+  verdict: { id: 'verdict', startup: 860, active: 160, recovery: 980, offset: 110, width: 300, depth: 160, hitstop: 120, hitstun: 460, kbX: 400, dmgMul: 1.12, launch: true, armor: true, attackClass: 'red', special: 'verdict', label: "Curator's Verdict" },
+  gallery_sweep: { id: 'gallery_sweep', startup: 640, active: 80, recovery: 820, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 360, kbX: 280, dmgMul: 0.95, launch: false, armor: true, attackClass: 'yellow', special: 'gallerySweep', label: 'Gallery Sweep' },
+  color_rain: { id: 'color_rain', startup: 620, active: 80, recovery: 760, offset: 0, width: 0, depth: 0, hitstop: 0, hitstun: 360, kbX: 260, dmgMul: 0.8, launch: false, armor: true, attackClass: 'purple', special: 'colorRain', label: 'Color Rain' },
 };
 
 const MOVE_ORDER = ['jab', 'cross', 'finisher'] as const;
@@ -180,13 +223,35 @@ export const POISE_DAMAGE: Partial<Record<DamageSource, number>> = {
 /** Guard stagger added by enemy attacks (used when hitPlayer isn't given an explicit value). */
 const ENEMY_ATTACK_STAGGER: Record<string, number> = {
   dull_swing: 22,
+  can_crusher: 45,
   rusher_dash: 24,
+  slide_sweep: 26,
   gilded_slam: 34,
+  fault_line: 48,
   neon_dash: 28,
-  boss_slam: 45,
   boss_sweep: 32,
   boss_charge: 38,
+  verdict: 50,
 };
+
+const BOSS_PHASE1_PATTERN = ['verdict', 'boss_sweep', 'boss_charge', 'boss_sweep'];
+const BOSS_PHASE2_PATTERN = ['color_rain', 'gallery_sweep', 'verdict', 'boss_charge', 'boss_sweep', 'gallery_sweep'];
+
+/** Cooldown between enemy signature specials (normal attacks remain the default pressure). */
+const SPECIAL_COOLDOWN_MS: Record<EnemyKind, number> = {
+  dull: 3000, rusher: 2800, spitter: 3200, gilded: 3600, neon_rusher: 3200, curator: 0,
+};
+const ENTRY_RUN_SPEED: Record<EnemyKind, number> = {
+  dull: 360, rusher: 520, spitter: 380, gilded: 300, neon_rusher: 500, curator: 300,
+};
+const ENTRY_OPENING_COOLDOWN: Record<EnemyKind, number> = {
+  dull: 620, rusher: 520, spitter: 640, gilded: 640, neon_rusher: 540, curator: 520,
+};
+export function enemyDeathDuration(kind: EnemyKind): number {
+  if (kind === 'curator') return ENEMY_DEATH_MS_BOSS;
+  if (kind === 'gilded' || kind === 'neon_rusher') return ENEMY_DEATH_MS_ELITE;
+  return ENEMY_DEATH_MS_REGULAR;
+}
 
 export function isEnemyKind(kind: EntityKind): kind is EnemyKind {
   return kind !== 'rin';
@@ -205,13 +270,38 @@ export interface AttackRuntime {
   moveDir?: 1 | -1;
 }
 
+/** Side-lane staging info for an enemy that warns then runs into the arena. */
+export interface EntryInfo {
+  side: 'left' | 'right';
+  laneY: number;
+  targetX: number;
+  targetY: number;
+  /** Remaining warning time before the run-in starts (0 once entering). */
+  warnMs: number;
+  warnTotalMs: number;
+  entering: boolean;
+  done: boolean;
+  speed: number;
+}
+
+export interface SpawnWarning {
+  id: number;
+  kind: EnemyKind;
+  side: 'left' | 'right';
+  laneY: number;
+  remainingMs: number;
+  totalMs: number;
+}
+
 export interface FighterAI {
   token: boolean;
   cooldownMs: number;
   attackId: string | null;
   orbitDir: 1 | -1;
   orbitPhase: number;
-  spawnMs: number;
+  /** Cooldown before the next signature special. */
+  specialCooldownMs: number;
+  entryOrder?: number;
   hitWall?: boolean;
   boss?: {
     phase: 1 | 2;
@@ -246,8 +336,15 @@ export interface Fighter {
   moving: boolean;
   flashMs: number;
   invulnMs: number;
+  /** Roll-only i-frames (normal and RED attacks whiff; PURPLE/YELLOW ignore them). */
+  rollIFramesMs: number;
   dead: boolean;
   deathMs: number;
+  /** Length of the tiered death sequence (0 while alive). */
+  deathDurationMs: number;
+  deathDir: 1 | -1;
+  /** Side-lane staging/entry plan (enemies only; set while state === 'spawn'). */
+  entry?: EntryInfo;
   /** Remaining free air jumps (player only; reset on landing). */
   airJumpsLeft: number;
   /** True from the moment the double jump fires until landing — drives the flip frames. */
@@ -301,7 +398,8 @@ export interface TimedBlast {
   elapsedMs: number;
   damage: number;
   source: 'player' | 'enemy';
-  kind: 'puddle' | 'glob' | 'rain' | 'bomb';
+  kind: 'puddle' | 'glob' | 'rain' | 'bomb' | 'geyser' | 'cross' | 'gallery' | 'colorRain';
+  attackClass?: AttackClass;
   fromX?: number;
   fromY?: number;
   travelMs?: number;
@@ -356,12 +454,18 @@ export interface CombatDebugSnapshot {
     attackPhase: string | null;
     guardStagger: number; guardFreshMs: number; parryCritMs: number; guardLockMs: number;
     mpRegenPerS: number;
+    rollIFramesMs: number; dead: boolean; deathMs: number; deathDurationMs: number;
   };
+  warnings: SpawnWarning[];
   enemies: Array<{
     id: number; kind: EnemyKind; x: number; y: number; z: number; hp: number; maxHp: number; state: FighterState;
-    facing: number; attack: string | null; attackT: number; token: boolean; dead: boolean; armor: boolean;
+    facing: number; attack: string | null; attackT: number; attackClass: AttackClass | null;
+    token: boolean; dead: boolean; armor: boolean;
     markedMs: number; stainStacks: number; elite: boolean; isBoss: boolean; invulnMs: number;
     poise: number; poiseMax: number; poiseFortifyMs: number;
+    deathMs: number; deathDurationMs: number; deathDir: number;
+    entrySide: 'left' | 'right' | null; entryWarnMs: number; entryWarnTotalMs: number;
+    entryEntering: boolean; entryLaneY: number;
   }>;
   heldItem: ItemKind | null;
   pickupPrompt: { id: number; kind: ItemKind; usable: boolean; reason: string | null } | null;
@@ -373,7 +477,7 @@ export interface CombatDebugSnapshot {
   projectiles: number;
   zones: number;
   rawChroma: number;
-  blastInfo: Array<{ x: number; y: number; radius: number; remainingMs: number; source: 'player' | 'enemy'; kind: string; fromX?: number; fromY?: number; travelMs?: number }>;
+  blastInfo: Array<{ x: number; y: number; radius: number; remainingMs: number; source: 'player' | 'enemy'; kind: string; attackClass?: AttackClass; fromX?: number; fromY?: number; travelMs?: number }>;
   zoneInfo: Array<{ x: number; y: number; radius: number; msLeft: number }>;
   playerProjectiles: number;
 }
@@ -494,12 +598,12 @@ export class CombatSim {
       radius: 24, scale: 1.0,
       hp: Math.min(this.loadout.hp, this.loadout.maxHp), maxHp: this.loadout.maxHp, ink: 0, damage: 0,
       state: 'idle', stateMs: 0, attack: null, moving: false,
-      flashMs: 0, invulnMs: 0, dead: false, deathMs: 0,
+      flashMs: 0, invulnMs: 0, rollIFramesMs: 0, dead: false, deathMs: 0, deathDurationMs: 0, deathDir: 1,
       airJumpsLeft: 1, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: false, shield: 0, shieldMs: 0, chromaValue: 0, elite: false, isBoss: false,
       poise: 0, poiseMax: 0, poiseFortifyMs: 0, poiseRegenDelayMs: 0,
-      ai: { token: false, cooldownMs: 0, attackId: null, orbitDir: 1, orbitPhase: 0, spawnMs: 0 },
+      ai: { token: false, cooldownMs: 0, attackId: null, orbitDir: 1, orbitPhase: 0, specialCooldownMs: 0 },
     };
   }
 
@@ -763,6 +867,7 @@ export class CombatSim {
       }
     }
     if (p.rollCooldownMs > 0) p.rollCooldownMs = Math.max(0, p.rollCooldownMs - dt);
+    if (p.rollIFramesMs > 0) p.rollIFramesMs = Math.max(0, p.rollIFramesMs - dt);
     if (this.guardLockMs > 0) this.guardLockMs = Math.max(0, this.guardLockMs - dt);
     if (this.guardFreshMs > 0) this.guardFreshMs = Math.max(0, this.guardFreshMs - dt);
     if (this.parryCritMs > 0) this.parryCritMs = Math.max(0, this.parryCritMs - dt);
@@ -786,6 +891,7 @@ export class CombatSim {
         if (f.shieldMs <= 0) f.shield = 0;
       }
       if (f.ai.cooldownMs > 0) f.ai.cooldownMs = Math.max(0, f.ai.cooldownMs - dt);
+      if (f.side === 'enemy' && f.ai.specialCooldownMs > 0) f.ai.specialCooldownMs = Math.max(0, f.ai.specialCooldownMs - dt);
       if (f.side === 'enemy' && f.ai.boss && f.ai.boss.attackCooldownMs > 0 && (f.state === 'idle' || f.state === 'move')) {
         f.ai.boss.attackCooldownMs = Math.max(0, f.ai.boss.attackCooldownMs - dt);
       }
@@ -803,11 +909,16 @@ export class CombatSim {
         }
       }
     }
-    // dead cleanup
+    // dead cleanup: keep bodies alive for the full tiered death sequence + ink dissolve
     for (const e of this.enemies) {
       if (e.dead) e.deathMs += dt;
     }
-    this.enemies = this.enemies.filter((e) => !e.dead || e.deathMs < 1800 || e.isBoss);
+    this.enemies = this.enemies.filter((e) => {
+      if (!e.dead) return true;
+      if (e.isBoss) return true;
+      const hold = e.deathDurationMs > 0 ? e.deathDurationMs + 380 : 1800;
+      return e.deathMs < hold;
+    });
   }
 
   // ── player ───────────────────────────────────────────────────────────────
@@ -843,6 +954,29 @@ export class CombatSim {
       }
     }
     if (best) p.facing = best.x >= p.x ? 1 : -1;
+  }
+
+  /** True if Rin's solid body (grounded, not rolling) would overlap a live enemy body at its destination. */
+  private playerBlockedAt(nx: number, ny: number): boolean {
+    const p = this.player;
+    if (p.z > 20 || p.dead) return false;
+    for (const e of this.enemies) {
+      if (e.dead || e.state === 'spawn' || e.state === 'down' || e.state === 'getup' || e.z > 18) continue;
+      const minDx = (e.radius + p.radius) * 0.78;
+      if (Math.abs(nx - e.x) < minDx && Math.abs(ny - e.y) < 26) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Solid player movement: walking/running into an enemy stops Rin at contact and never
+   * displaces the enemy. Axes resolve separately so Rin can slide around a body.
+   */
+  private movePlayer(dx: number, dy: number): void {
+    const p = this.player;
+    if (p.z > 20) { p.x += dx; p.y += dy; return; }
+    if (!this.playerBlockedAt(p.x + dx, p.y)) p.x += dx;
+    if (!this.playerBlockedAt(p.x, p.y + dy)) p.y += dy;
   }
 
   private updatePlayer(dt: number, input: InputFrameLike, cleared = false): void {
@@ -933,8 +1067,7 @@ export class CombatSim {
         const my = input.moveY;
         const mag = Math.hypot(mx, my);
         if (mag > 0.08) {
-          p.x += mx * speed * (dt / 1000);
-          p.y += my * speed * 0.72 * (dt / 1000);
+          this.movePlayer(mx * speed * (dt / 1000), my * speed * 0.72 * (dt / 1000));
           if (Math.abs(mx) > 0.25) p.facing = mx > 0 ? 1 : -1;
           p.moving = true;
           p.state = 'move';
@@ -994,8 +1127,7 @@ export class CombatSim {
           break;
         }
         p.facing = this.runDir;
-        p.x += this.runDir * this.runSpeed() * (dt / 1000);
-        p.y += input.moveY * this.moveSpeed() * 0.34 * (dt / 1000);
+        this.movePlayer(this.runDir * this.runSpeed() * (dt / 1000), input.moveY * this.moveSpeed() * 0.34 * (dt / 1000));
         this.runDustMs -= dt;
         if (this.runDustMs <= 0) {
           this.runDustMs = 120;
@@ -1407,7 +1539,8 @@ export class CombatSim {
     p.vy = vy * 430;
     p.z = 0;
     p.vz = 0;
-    p.invulnMs = Math.max(p.invulnMs, this.rollIFrames());
+    // Roll i-frames are tracked separately: normal + RED attacks whiff, PURPLE/YELLOW ignore them.
+    p.rollIFramesMs = this.rollIFrames();
     p.rollCooldownMs = this.rollCooldownMs();
     p.airJumpsLeft = 1;
     p.doubleJumped = false;
@@ -2085,61 +2218,90 @@ export class CombatSim {
     noThorns?: boolean;
     /** Guard stagger added by this hit when blocked. Defaults to a damage/weight estimate. */
     stagger?: number;
+    /** Defense class. Omitted = normal. RED/YELLOW bypass guard; PURPLE/YELLOW ignore roll i-frames. */
+    attackClass?: AttackClass;
   }): boolean {
     const p = this.player;
+    const cls = opts.attackClass ?? 'normal';
     if (this.phase !== 'fighting' || p.dead) return false;
-    if (p.invulnMs > 0) return false;
     if (p.state === 'down' || p.state === 'getup') return false;
+    // Jumping avoids special classes only (normal attacks connect against airborne Rin in-footprint).
+    if (cls !== 'normal' && p.z > JUMP_EVADE_Z) return false;
+    // True invulnerability: Burst startup, wake grace, Second Wind, Guard Badge i-frames, post-hit grace.
+    if (p.invulnMs > 0) return false;
+
+    // Roll i-frames dodge normal and RED attacks; PURPLE (Roll-Breaker) and YELLOW ignore them.
+    if (p.state === 'roll' && p.rollIFramesMs > 0 && (cls === 'normal' || cls === 'red')) {
+      this.emit({ type: 'evade', x: p.x, y: p.y, text: 'ROLL', attackClass: cls });
+      return false;
+    }
 
     const dirIn: 1 | -1 = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
+    const parryable = cls === 'normal' || cls === 'purple';
 
-    // ── Perfect Parry: a hit inside the fresh-guard window is negated and opens the crit window ──
-    if (p.state === 'guard' && this.guardFreshMs > 0) {
-      this.resolveParry(rawDamage, attacker, dirIn, opts.hitstop);
-      return true;
-    }
-
-    // ── Block: holding Defend absorbs most of a hit as chip damage, no launch; blocked hits fill stagger ──
     if (p.state === 'guard') {
-      let chip = rawDamage * 0.2;
-      const tough = this.t('tough_hide');
-      if (tough > 0) chip *= Math.max(0.5, 1 - 0.1 * tough);
-      chip = Math.max(1, Math.round(chip));
-      p.hp -= chip;
-      p.flashMs = Math.max(p.flashMs, 90);
-      if (attacker && !attacker.dead) p.facing = attacker.x >= p.x ? 1 : -1;
-      if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, Math.min(50, opts.hitstop));
-      const stagger = opts.stagger ?? Math.max(10, Math.round(rawDamage * 1.1 + (opts.launch ? 6 : 0)));
-      const broke = this.addGuardStagger(stagger);
-      this.emit({ type: 'guardHit', x: p.x, y: p.y, amount: chip, dir: dirIn, radius: stagger });
-      if (p.hp <= 0) {
-        if (this.t('second_wind') > 0 && !this.secondWindUsed) {
-          this.secondWindUsed = true;
-          p.hp = Math.max(1, Math.round(p.maxHp * 0.3));
-          p.invulnMs = 1500;
-          p.attack = null;
-          p.state = 'idle';
-          p.stateMs = 0;
-          p.vx = 0; p.vy = 0; p.z = 0; p.vz = 0;
-          this.guardFreshMs = 0;
-          this.emit({ type: 'secondWind', x: p.x, y: p.y });
+      if (parryable) {
+        // Perfect Parry: a hit inside the fresh-guard window is negated and opens the crit window.
+        if (this.guardFreshMs > 0) {
+          this.resolveParry(rawDamage, attacker, dirIn, opts.hitstop);
           return true;
         }
-        this.killPlayer();
+        // Block: holding Defend absorbs most of a hit as chip damage, no launch; blocked hits fill stagger.
+        let chip = rawDamage * 0.2;
+        const tough = this.t('tough_hide');
+        if (tough > 0) chip *= Math.max(0.5, 1 - 0.1 * tough);
+        chip = Math.max(1, Math.round(chip));
+        p.hp -= chip;
+        p.flashMs = Math.max(p.flashMs, 90);
+        if (attacker && !attacker.dead) p.facing = attacker.x >= p.x ? 1 : -1;
+        if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, Math.min(50, opts.hitstop));
+        const stagger = opts.stagger ?? Math.max(10, Math.round(rawDamage * 1.1 + (opts.launch ? 6 : 0)));
+        const broke = this.addGuardStagger(stagger);
+        this.emit({ type: 'guardHit', x: p.x, y: p.y, amount: chip, dir: dirIn, radius: stagger, attackClass: cls });
+        if (p.hp <= 0) {
+          if (this.t('second_wind') > 0 && !this.secondWindUsed) {
+            this.secondWindUsed = true;
+            p.hp = Math.max(1, Math.round(p.maxHp * 0.3));
+            p.invulnMs = 1500;
+            p.attack = null;
+            p.state = 'idle';
+            p.stateMs = 0;
+            p.vx = 0; p.vy = 0; p.z = 0; p.vz = 0;
+            this.guardFreshMs = 0;
+            this.emit({ type: 'secondWind', x: p.x, y: p.y });
+            return true;
+          }
+          this.killPlayer(dirIn);
+          return true;
+        }
+        if (broke) this.breakGuard(dirIn);
         return true;
       }
-      if (broke) this.breakGuard(dirIn);
-      return true;
+      // RED Guard-Breaker / YELLOW Low: guard is bypassed and knocked away. Fall through to
+      // Guard Badge (a true one-hit shield) and then normal damage if no badge is active.
+      p.state = 'idle';
+      p.stateMs = 0;
+      p.attack = null;
+      p.moving = false;
+      p.vx = 0;
+      p.vy = 0;
+      this.guardFreshMs = 0;
+      this.guardStagger = 0;
+      this.guardStaggerQuietMs = 0;
+      this.needDefendRelease = true;
+      this.guardLockMs = Math.max(this.guardLockMs, 280);
+      if (attacker && !attacker.dead) p.facing = attacker.x >= p.x ? 1 : -1;
+      this.emit({ type: 'guardShattered', x: p.x, y: p.y, dir: dirIn, attackClass: cls });
     }
 
-    // ── Guard Badge: fully absorbs the next hit and grants 0.5s of invulnerability ──
+    // Guard Badge: a true one-hit shield that absorbs any class when an unguarded hit connects.
     if (p.shield > 0) {
       p.shield = 0;
       p.shieldMs = 0;
       p.flashMs = Math.max(p.flashMs, 80);
       p.invulnMs = Math.max(p.invulnMs, 500);
       if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, 60);
-      this.emit({ type: 'shieldAbsorb', x: p.x, y: p.y, amount: Math.round(rawDamage), text: 'GUARD BADGE' });
+      this.emit({ type: 'shieldAbsorb', x: p.x, y: p.y, amount: Math.round(rawDamage), text: 'GUARD BADGE', attackClass: cls });
       this.emit({ type: 'shieldBreak', x: p.x, y: p.y });
       return true;
     }
@@ -2148,6 +2310,7 @@ export class CombatSim {
     const tough = this.t('tough_hide');
     if (tough > 0) dmg *= Math.max(0.5, 1 - 0.1 * tough);
     dmg = Math.max(1, Math.round(dmg));
+    const dir: 1 | -1 = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
 
     p.hp -= dmg;
     this.stats.damageTaken += dmg;
@@ -2176,20 +2339,22 @@ export class CombatSim {
       p.vx = 0;
       p.vy = 0;
       p.z = 0;
+      p.rollIFramesMs = 0;
+      this.guardFreshMs = 0;
+      this.guardStagger = 0;
       if (opts.hitstop) this.hitstopMs = Math.max(this.hitstopMs, opts.hitstop);
       this.emit({ type: 'secondWind', x: p.x, y: p.y });
       return true;
     }
 
     if (opts.hitstop && opts.hitstop > 0) this.hitstopMs = Math.max(this.hitstopMs, opts.hitstop);
-    this.emit({ type: 'playerHit', x: p.x, y: p.y, amount: dmg, heavy: !!opts.launch, dir: opts.dir ?? 1 });
+    this.emit({ type: 'playerHit', x: p.x, y: p.y, amount: dmg, heavy: !!opts.launch, dir, attackClass: cls });
 
     if (p.hp <= 0) {
-      this.killPlayer();
+      this.killPlayer(dir);
       return true;
     }
 
-    const dir = opts.dir ?? (attacker ? (p.x >= attacker.x ? 1 : -1) : 1);
     const kb = opts.kbX ?? 240;
     const hitstun = opts.hitstun ?? 360;
     p.attack = null;
@@ -2209,27 +2374,35 @@ export class CombatSim {
     return true;
   }
 
-  private killPlayer(): void {
+  private killPlayer(dir: 1 | -1 = 1): void {
     const p = this.player;
     p.hp = 0;
     p.dead = true;
     p.deathMs = 0;
+    p.deathDurationMs = PLAYER_DEATH_MS;
+    p.deathDir = dir;
+    p.rollIFramesMs = 0;
     p.state = 'dead';
     p.attack = null;
     p.vx = 0;
     p.vy = 0;
     p.vz = 0;
     this.phase = 'defeat';
-    this.finishTimerMs = 1000;
-    this.emit({ type: 'playerDown', x: p.x, y: p.y });
+    this.finishTimerMs = DEFEAT_DELAY_MS;
+    this.emit({ type: 'playerDown', x: p.x, y: p.y, dir, deathMs: PLAYER_DEATH_MS });
   }
 
   private killEnemy(e: Fighter): void {
     if (e.dead) return;
+    const deathDir: 1 | -1 = e.x >= this.player.x ? 1 : -1;
+    const deathMs = e.kind === 'rin' ? PLAYER_DEATH_MS : enemyDeathDuration(e.kind as EnemyKind);
     e.dead = true;
     e.hp = 0;
     e.state = 'dead';
     e.deathMs = 0;
+    e.deathDurationMs = deathMs;
+    e.deathDir = deathDir;
+    e.rollIFramesMs = 0;
     e.attack = null;
     e.armor = false;
     e.ai.token = false;
@@ -2240,7 +2413,10 @@ export class CombatSim {
     if (e.elite) this.stats.elitesKilled += 1;
     this.rawChroma += e.chromaValue;
     this.maybeDropPickup(e);
-    this.emit({ type: 'ko', x: e.x, y: e.y, kind: e.kind, elite: e.elite, chroma: e.chromaValue, heavy: e.isBoss });
+    this.emit({
+      type: 'ko', x: e.x, y: e.y, kind: e.kind, elite: e.elite, chroma: e.chromaValue,
+      heavy: e.isBoss, dir: deathDir, deathMs,
+    });
 
     if (e.kind === 'curator') {
       // Boss defeated: all remaining adds collapse too.
@@ -2295,7 +2471,13 @@ export class CombatSim {
     return d === 1 ? 1 : d === 2 ? 1.12 : 1.24;
   }
 
-  private makeEnemy(kind: EnemyKind, x: number, y: number, opts: { spawnMs?: number; isAdd?: boolean } = {}): Fighter {
+  /**
+   * Create an enemy staged in a side lane. `targetX/targetY` is where it stops after running in;
+   * the actual spawn position is off-screen on `side`, with `warnMs` of edge warning first.
+   */
+  private makeEnemy(kind: EnemyKind, targetX: number, targetY: number, opts: {
+    isAdd?: boolean; side?: 'left' | 'right'; warnMs?: number; spawnMs?: number; entryOrder?: number;
+  } = {}): Fighter {
     const base = ENEMY_BASE[kind];
     const asc = this.loadout.ascension;
     const hpMul = 1 + 0.12 * asc;
@@ -2303,33 +2485,45 @@ export class CombatSim {
     const hp = Math.max(1, Math.round(base.hp * this.districtHpMul(this.encounterDistrict) * hpMul));
     const dmg = base.dmg * this.districtDmgMul(this.encounterDistrict) * dmgMul;
     const isBoss = kind === 'curator';
+    const order = opts.entryOrder ?? 0;
+    const side: 'left' | 'right' = opts.side ?? (order % 2 === 0 ? 'left' : 'right');
+    const tx = Math.max(ARENA_MIN_X + 60, Math.min(ARENA_MAX_X - 60, targetX));
+    const ty = Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 12, targetY));
+    const warn = opts.warnMs ?? opts.spawnMs ?? (isBoss ? 900 : ENTRY_WARNING_MS + order * ENTRY_STAGGER_MS);
+    const entry: EntryInfo = {
+      side, laneY: ty, targetX: tx, targetY: ty,
+      warnMs: warn, warnTotalMs: warn, entering: false, done: false,
+      speed: ENTRY_RUN_SPEED[kind],
+    };
+    const offX = side === 'left' ? -ENTRY_OFFSCREEN_X : VIEW_W + ENTRY_OFFSCREEN_X;
     const ai: FighterAI = {
-      // Short opening grace so the player can read the room and test movement before the first swing.
-      token: false, cooldownMs: kind === 'rusher' || kind === 'neon_rusher' ? 700 : 600,
-      attackId: null, orbitDir: this.rng.chance(0.5) ? 1 : -1,
+      token: false,
+      cooldownMs: isBoss ? 999999 : ENTRY_OPENING_COOLDOWN[kind],
+      attackId: null,
+      orbitDir: this.rng.chance(0.5) ? 1 : -1,
       orbitPhase: this.rng.next() * Math.PI * 2,
-      spawnMs: opts.spawnMs ?? 420,
+      specialCooldownMs: kind === 'curator' ? 0 : 1500 + (order % 2) * 500,
+      entryOrder: order,
     };
     if (isBoss) {
       ai.orbitDir = 1;
       ai.orbitPhase = 0;
-      ai.spawnMs = opts.spawnMs ?? 850;
-      const p1 = ['boss_slam', 'boss_sweep', 'boss_charge', 'boss_sweep'];
       ai.boss = {
         phase: 1,
-        pattern: p1,
-        patternIndex: this.rng.int(0, 0),
-        attackCooldownMs: 450,
+        pattern: [...BOSS_PHASE1_PATTERN],
+        patternIndex: 0,
+        attackCooldownMs: 480,
         phase2Triggered: false,
         summonDone: false,
       };
     }
     const f: Fighter = {
-      id: this.nextId++, kind, side: 'enemy', x, y, z: 0, vx: 0, vy: 0, vz: 0,
-      facing: x > 640 ? -1 : 1, radius: base.radius, scale: base.scale,
+      id: this.nextId++, kind, side: 'enemy', x: offX, y: ty, z: 0, vx: 0, vy: 0, vz: 0,
+      facing: side === 'left' ? 1 : -1, radius: base.radius, scale: base.scale,
       hp, maxHp: hp, ink: 0, damage: dmg,
       state: 'spawn', stateMs: 0, attack: null, moving: false,
-      flashMs: 0, invulnMs: 0, dead: false, deathMs: 0,
+      flashMs: 0, invulnMs: 0, rollIFramesMs: 0, dead: false, deathMs: 0, deathDurationMs: 0, deathDir: 1,
+      entry,
       airJumpsLeft: 0, doubleJumped: false, airAttackUsed: false, rollCooldownMs: 0,
       stainStacks: 0, stainMs: 0, stainTickMs: 0, stainMax: 0, markedMs: 0,
       armor: isBoss, shield: 0, shieldMs: 0, chromaValue: base.chroma,
@@ -2346,18 +2540,19 @@ export class CombatSim {
     const wave = this.waves[index];
     if (!wave) return;
     this.emit({ type: 'waveStart', amount: index + 1 });
-    let side = 1;
     let k = 0;
     for (const kind of wave) {
+      const order = k++;
       if (kind === 'curator') {
-        this.makeEnemy('curator', 965, 575, { spawnMs: 850 });
+        const side: 'left' | 'right' = this.player.x < 640 ? 'right' : 'left';
+        this.makeEnemy('curator', side === 'right' ? 930 : 350, 590, { side, warnMs: 900, entryOrder: 0 });
         continue;
       }
-      const x = side > 0 ? 1160 - k * 55 : 120 + k * 55;
-      const y = 540 + ((k * 47 + index * 23) % 82);
-      this.makeEnemy(kind, Math.min(ARENA_MAX_X - 30, Math.max(ARENA_MIN_X + 30, x)), Math.min(FLOOR_MAX_Y - 10, Math.max(FLOOR_MIN_Y + 10, y)), { spawnMs: 420 + k * 95 });
-      side *= -1;
-      k++;
+      const side: 'left' | 'right' = (order + index) % 2 === 0 ? 'left' : 'right';
+      const slot = Math.floor(order / 2);
+      const x = side === 'left' ? 150 + slot * 64 : ARENA_MAX_X - 70 - slot * 64;
+      const y = 532 + ((order * 43 + index * 29) % 92);
+      this.makeEnemy(kind, x, y, { side, entryOrder: order, warnMs: ENTRY_WARNING_MS + order * ENTRY_STAGGER_MS });
     }
   }
 
@@ -2372,11 +2567,47 @@ export class CombatSim {
 
       switch (e.state) {
         case 'spawn': {
-          e.ai.spawnMs -= dt;
-          if (e.ai.spawnMs <= 0) {
+          // LF2-style side-lane entry: edge warning first, then a run-in from off-screen.
+          const en = e.entry;
+          if (!en || en.done) {
             e.state = 'idle';
             e.armor = e.isBoss;
             e.moving = false;
+            break;
+          }
+          if (en.warnMs > 0) {
+            en.warnMs = Math.max(0, en.warnMs - dt);
+            e.moving = false;
+            if (en.warnMs <= 0) {
+              en.entering = true;
+              e.x = en.side === 'left' ? -ENTRY_OFFSCREEN_X : VIEW_W + ENTRY_OFFSCREEN_X;
+              e.y = en.targetY;
+              this.emit({ type: 'entryStart', x: en.side === 'left' ? 0 : VIEW_W, y: en.targetY, side: en.side, kind: e.kind });
+            }
+            break;
+          }
+          en.entering = true;
+          const dx = en.targetX - e.x;
+          const dy = en.targetY - e.y;
+          const d = Math.hypot(dx, dy);
+          e.facing = dx >= 0 ? 1 : -1;
+          e.moving = true;
+          const step = en.speed * (dt / 1000);
+          if (d <= step + 0.01) {
+            e.x = en.targetX;
+            e.y = en.targetY;
+            en.entering = false;
+            en.done = true;
+            e.moving = false;
+            e.state = 'idle';
+            e.stateMs = 0;
+            e.armor = e.isBoss;
+            e.ai.cooldownMs = e.isBoss ? 999999 : ENTRY_OPENING_COOLDOWN[e.kind as EnemyKind];
+            if (e.isBoss && e.ai.boss) e.ai.boss.attackCooldownMs = 480;
+            this.emit({ type: 'entryDone', x: e.x, y: e.y, kind: e.kind });
+          } else {
+            e.x += (dx / d) * step;
+            e.y += (dy / d) * step;
           }
           break;
         }
@@ -2524,6 +2755,10 @@ export class CombatSim {
       if (e.ai.token && e.ai.cooldownMs <= 0) {
         // Start throw once roughly in a reasonable range or after a short approach
         if (adx > 150 && adx < 620) {
+          if (e.ai.specialCooldownMs <= 0) {
+            this.startEnemyAttack(e, 'sticky_geyser');
+            return;
+          }
           this.startEnemyAttack(e, 'spitter_throw');
           return;
         }
@@ -2547,6 +2782,12 @@ export class CombatSim {
       if (kind === 'dull' || kind === 'gilded') {
         const range = kind === 'gilded' ? 78 : 68;
         const depthTol = kind === 'gilded' ? 22 : 18;
+        const specialRange = kind === 'gilded' ? 156 : 116;
+        const specialTol = kind === 'gilded' ? 26 : 22;
+        if (e.ai.specialCooldownMs <= 0 && adx <= specialRange && ady <= specialTol) {
+          this.startEnemyAttack(e, kind === 'gilded' ? 'fault_line' : 'can_crusher');
+          return;
+        }
         if (adx <= range && ady <= depthTol) {
           this.startEnemyAttack(e, kind === 'gilded' ? 'gilded_slam' : 'dull_swing');
           return;
@@ -2559,6 +2800,12 @@ export class CombatSim {
       }
       // rusher / neon
       if (kind === 'rusher' || kind === 'neon_rusher') {
+        // Neon Cross is a targeted delayed slash field: usable from mid range without y alignment.
+        if (kind === 'neon_rusher' && e.ai.specialCooldownMs <= 0 && adx > 110 && adx < 440 && ady < 56) {
+          e.facing = dx >= 0 ? 1 : -1;
+          this.startEnemyAttack(e, 'neon_cross');
+          return;
+        }
         if (ady > 16) {
           // align y first
           stepTo(p.x - Math.sign(dx || 1) * 200, p.y, speed * 1.1);
@@ -2578,8 +2825,12 @@ export class CombatSim {
           setMove(tx - e.x, p.y - e.y);
           return;
         }
-        // in position: dash
+        // in position: Slide Sweep (YELLOW jump-only) if ready, otherwise the normal dash slash
         e.facing = dx >= 0 ? 1 : -1;
+        if (kind === 'rusher' && e.ai.specialCooldownMs <= 0) {
+          this.startEnemyAttack(e, 'slide_sweep');
+          return;
+        }
         this.startEnemyAttack(e, kind === 'neon_rusher' ? 'neon_dash' : 'rusher_dash');
         return;
       }
@@ -2610,37 +2861,75 @@ export class CombatSim {
     e.vy = 0;
     e.facing = p.x >= e.x ? 1 : -1;
     e.armor = !!def.armor || e.isBoss;
+    const cls = def.attackClass ?? 'normal';
+    if (cls !== 'normal' && !e.isBoss) {
+      e.ai.specialCooldownMs = SPECIAL_COOLDOWN_MS[e.kind as EnemyKind] ?? 3000;
+    }
     const a: AttackRuntime = {
       id: moveId, def, t: 0, hit: new Set(), effectDone: false, advanced: false, connected: false,
     };
+    const clampX = (x: number): number => Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, x));
+    const clampY = (y: number): number => Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 18, y));
     if (moveId === 'spitter_throw') {
       a.targetX = p.x;
       a.targetY = p.y;
-      // Marker appears immediately at windup; glob lands after windup + travel.
+      // Marker appears immediately at windup; glob lands after windup + travel. Normal class: hits air.
       this.blasts.push({
-        id: this.nextEffectId++, x: p.x, y: p.y, radius: 70, delayMs: def.startup + 560,
-        elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'glob',
-        fromX: e.x, fromY: e.y - 66, travelMs: 560, exploded: false,
+        id: this.nextEffectId++, x: clampX(p.x), y: clampY(p.y), radius: 70, delayMs: def.startup + 560,
+        elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'glob', attackClass: 'normal',
+        fromX: e.x, fromY: e.y - 66, travelMs: 560, exploded: false, launch: false,
       });
-    } else if (moveId === 'boss_rain') {
-      const tx1 = Math.max(ARENA_MIN_X + 40, Math.min(ARENA_MAX_X - 40, p.x));
-      const tx2 = Math.max(ARENA_MIN_X + 40, Math.min(ARENA_MAX_X - 40, p.x - 150));
-      const tx3 = Math.max(ARENA_MIN_X + 40, Math.min(ARENA_MAX_X - 40, p.x + 150));
+    } else if (moveId === 'sticky_geyser') {
+      // PURPLE roll-breaker: bursts under Rin; block/parry/jump save, roll i-frames do not.
+      const tx = clampX(p.x); const ty = clampY(p.y);
+      a.targetX = tx; a.targetY = ty;
+      this.blasts.push({
+        id: this.nextEffectId++, x: tx, y: ty, radius: 78, delayMs: def.startup + 620,
+        elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'geyser', attackClass: 'purple',
+        exploded: false, launch: false,
+      });
+    } else if (moveId === 'neon_cross') {
+      // PURPLE roll-breaker: delayed slash cross centred on Rin's position.
+      const tx = clampX(p.x); const ty = clampY(p.y);
+      a.targetX = tx; a.targetY = ty;
+      this.blasts.push({
+        id: this.nextEffectId++, x: tx, y: ty, radius: 88, delayMs: def.startup + 560,
+        elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'cross', attackClass: 'purple',
+        exploded: false, launch: true,
+      });
+    } else if (moveId === 'color_rain') {
+      // PURPLE roll-breaker: three tracking paint drops around Rin.
+      const tx1 = clampX(p.x);
+      const tx2 = clampX(p.x - 150);
+      const tx3 = clampX(p.x + 150);
       const targets: Array<[number, number]> = [
-        [tx1, p.y], [tx2, Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 18, p.y - 26))],
-        [tx3, Math.max(FLOOR_MIN_Y + 18, Math.min(FLOOR_MAX_Y - 18, p.y + 26))],
+        [tx1, clampY(p.y)], [tx2, clampY(p.y - 26)], [tx3, clampY(p.y + 26)],
       ];
       for (const [tx, ty] of targets) {
         this.blasts.push({
-          id: this.nextEffectId++, x: tx, y: ty, radius: 74, delayMs: def.startup + 620,
-          elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'rain',
-          exploded: false,
+          id: this.nextEffectId++, x: tx, y: ty, radius: 74, delayMs: def.startup + 700,
+          elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'colorRain', attackClass: 'purple',
+          exploded: false, launch: false,
         });
       }
       this.emit({ type: 'bossRain', x: e.x, y: e.y });
+    } else if (moveId === 'gallery_sweep') {
+      // YELLOW jump-only floor wave: a row of low paint waves rolling down Rin's lane.
+      const dir = e.facing;
+      const laneY = clampY(p.y);
+      const startX = clampX(e.x + dir * 100);
+      for (let k = 0; k < 5; k++) {
+        const bx = Math.max(ARENA_MIN_X + 26, Math.min(ARENA_MAX_X - 26, startX + dir * k * 112));
+        this.blasts.push({
+          id: this.nextEffectId++, x: bx, y: laneY, radius: 66, delayMs: def.startup + k * 155,
+          elapsedMs: 0, damage: e.damage * def.dmgMul, source: 'enemy', kind: 'gallery', attackClass: 'yellow',
+          exploded: false, launch: false,
+        });
+      }
+      this.emit({ type: 'gallerySweep', x: e.x, y: laneY, dir, attackClass: 'yellow' });
     }
     e.attack = a;
-    this.emit({ type: 'telegraph', kind: e.kind, move: moveId, x: e.x, y: e.y });
+    this.emit({ type: 'telegraph', kind: e.kind, move: moveId, x: e.x, y: e.y, attackClass: cls });
   }
 
   private updateEnemyAttack(e: Fighter, dt: number): void {
@@ -2651,14 +2940,14 @@ export class CombatSim {
     }
     const def = a.def;
     const p = this.player;
+    const cls = def.attackClass ?? 'normal';
     a.t += dt;
     const activeStart = def.startup;
     const activeEnd = def.startup + def.active;
     const total = def.startup + def.active + def.recovery;
-
     const isBossAttack = e.isBoss;
 
-    // Charge movement
+    // Charge / slide movement
     if (def.moveSpeed && a.t >= activeStart && a.t < activeEnd) {
       const dir = a.moveDir ?? e.facing;
       e.x += dir * def.moveSpeed * (dt / 1000);
@@ -2673,45 +2962,35 @@ export class CombatSim {
     // Active start effects
     if (a.t >= activeStart && !a.effectDone) {
       a.effectDone = true;
-      if (!def.special && (def.id === 'dull_swing' || def.id === 'gilded_slam' || def.id === 'boss_sweep' || def.id === 'rusher_dash' || def.id === 'neon_dash')) {
-        // Role-coloured swing arc so enemy melee releases read at a glance (distinct from player arcs).
-        this.emit({ type: 'enemySwing', x: e.x, y: e.y, dir: e.facing, kind: e.kind, move: def.id });
+      if (def.moveSpeed) a.moveDir = e.facing;
+      if (def.width > 0) {
+        // Role/class-coloured swing arc so enemy releases read at a glance (distinct from player arcs).
+        this.emit({ type: 'enemySwing', x: e.x, y: e.y, dir: e.facing, kind: e.kind, move: def.id, attackClass: cls });
       }
-      if (def.moveSpeed) {
-        a.moveDir = e.facing;
-      }
-      if (def.id === 'spitter_throw') {
+      if (def.id === 'spitter_throw' || def.id === 'sticky_geyser') {
         this.emit({ type: 'shoot', x: e.x, y: e.y });
-      } else if (def.special === 'bossSlam') {
-        const cx = e.x + e.facing * def.offset;
-        this.emit({ type: 'bossSlam', x: cx, y: e.y, dir: e.facing, radius: def.width / 2 });
-        if (p.z <= 40 && Math.abs(p.x - cx) <= def.width / 2 + p.radius * 0.5) {
-          const dir: 1 | -1 = p.x >= cx ? 1 : -1;
-          const hit = this.hitPlayer(e.damage * def.dmgMul, e, {
-            hitstop: def.hitstop, hitstun: def.hitstun, kbX: def.kbX, launch: true, dir,
-            stagger: ENEMY_ATTACK_STAGGER[def.id] ?? 40,
-          });
-          if (hit) a.hit.add(0);
-        }
-      } else if (def.special === 'bossRain') {
-        // blasts already scheduled; nothing else.
       }
     }
 
-    // Regular hitbox attacks
-    if (!def.special && a.t >= activeStart && a.t < activeEnd && !a.hit.has(0)) {
-      if (p.z <= 34) {
-        const dir = e.facing;
-        const cx = e.x + dir * def.offset;
-        const halfW = def.width / 2;
-        const x1 = cx - halfW;
-        const x2 = cx + halfW;
-        const withinY = Math.abs(p.y - e.y) <= def.depth / 2 + p.radius * 0.55;
-        const overlapX = p.x + p.radius * 0.8 > x1 && p.x - p.radius * 0.8 < x2;
-        if (withinY && overlapX) {
+    // Melee hitboxes (normal attacks + RED melee specials + dashes/slides/charges).
+    if (def.width > 0 && a.t >= activeStart && a.t < activeEnd && !a.hit.has(0)) {
+      const dir = e.facing;
+      const cx = e.x + dir * def.offset;
+      const halfW = def.width / 2;
+      const x1 = cx - halfW;
+      const x2 = cx + halfW;
+      const withinY = Math.abs(p.y - e.y) <= def.depth / 2 + p.radius * 0.55;
+      const overlapX = p.x + p.radius * 0.8 > x1 && p.x - p.radius * 0.8 < x2;
+      if (withinY && overlapX) {
+        if (cls !== 'normal' && p.z > JUMP_EVADE_Z) {
+          // Jump evasion: RED/PURPLE/YELLOW specials whiff once Rin is clearly airborne.
+          a.hit.add(0);
+          this.emit({ type: 'evade', x: p.x, y: p.y, text: 'JUMP', attackClass: cls });
+        } else {
           const hitDir: 1 | -1 = p.x >= e.x ? 1 : -1;
           const hit = this.hitPlayer(e.damage * def.dmgMul, e, {
             hitstop: def.hitstop, hitstun: def.hitstun, kbX: def.kbX, launch: !!def.launch, dir: hitDir,
+            attackClass: cls,
             stagger: ENEMY_ATTACK_STAGGER[def.id] ?? Math.max(12, Math.round(e.damage * 1.4 + (def.launch ? 6 : 0))),
           });
           if (hit) a.hit.add(0);
@@ -2723,7 +3002,6 @@ export class CombatSim {
     if (!isBossAttack && a.t >= activeEnd) e.armor = false;
 
     if (a.t >= total) {
-      // end attack
       e.state = 'idle';
       e.stateMs = 0;
       e.attack = null;
@@ -2731,11 +3009,11 @@ export class CombatSim {
       e.ai.cooldownMs = this.enemyRecoverCooldown(e);
       if (isBossAttack && e.ai.boss) {
         e.armor = true;
-        e.ai.boss.attackCooldownMs = e.ai.boss.phase === 2 ? 330 : 560;
+        e.ai.boss.attackCooldownMs = e.ai.boss.phase === 2 ? 380 : 560;
         e.ai.boss.patternIndex += 1;
         e.ai.boss.pattern = e.ai.boss.phase === 2
-          ? ['boss_rain', 'boss_slam', 'boss_charge', 'boss_sweep', 'boss_rain', 'boss_charge', 'boss_sweep']
-          : ['boss_slam', 'boss_sweep', 'boss_charge', 'boss_sweep'];
+          ? BOSS_PHASE2_PATTERN
+          : BOSS_PHASE1_PATTERN;
         if (e.ai.boss.patternIndex >= e.ai.boss.pattern.length) e.ai.boss.patternIndex = 0;
       } else {
         e.ai.token = false;
@@ -2800,9 +3078,10 @@ export class CombatSim {
     const moveId = boss.pattern[boss.patternIndex % boss.pattern.length]!;
     const def = MOVES[moveId]!;
 
-    if (moveId === 'boss_slam' || moveId === 'boss_sweep') {
-      // approach until in a useful range
-      if (adx > 235) {
+    if (moveId === 'boss_sweep' || moveId === 'verdict') {
+      // approach until in a useful range (Verdict is the wide RED guard-breaker slam)
+      const wantRange = moveId === 'verdict' ? 255 : 235;
+      if (adx > wantRange) {
         const targetX = p.x - Math.sign(dx || 1) * 190;
         const tx = Math.max(ARENA_MIN_X + 90, Math.min(ARENA_MAX_X - 90, targetX));
         const ddx = tx - e.x;
@@ -2836,9 +3115,9 @@ export class CombatSim {
       this.startEnemyAttack(e, moveId);
       return;
     }
-    // boss_rain can start immediately
-    this.startEnemyAttack(e, moveId);
+    // color_rain and gallery_sweep are ranged specials: they can start from any distance.
     void def;
+    this.startEnemyAttack(e, moveId);
   }
 
   private triggerBossPhase(e: Fighter): void {
@@ -2847,6 +3126,7 @@ export class CombatSim {
     boss.phase = 2;
     boss.phase2Triggered = true;
     boss.patternIndex = 0;
+    boss.pattern = [...BOSS_PHASE2_PATTERN];
     boss.attackCooldownMs = 320;
     e.state = 'phase';
     e.stateMs = 900;
@@ -2862,9 +3142,10 @@ export class CombatSim {
     this.emit({ type: 'bossPhase', x: e.x, y: e.y });
     if (!boss.summonDone) {
       boss.summonDone = true;
-      const d1 = this.makeEnemy('dull', 150, 548, { spawnMs: 380, isAdd: true });
+      // Phase adds are announced on the side lanes and run in, like every other entry.
+      const d1 = this.makeEnemy('dull', 170, 546, { side: 'left', warnMs: 420, entryOrder: 0, isAdd: true });
       d1.hp = d1.maxHp = Math.max(1, Math.round(d1.maxHp * 0.85));
-      const d2 = this.makeEnemy('dull', 1130, 612, { spawnMs: 520, isAdd: true });
+      const d2 = this.makeEnemy('dull', 1090, 616, { side: 'right', warnMs: 760, entryOrder: 1, isAdd: true });
       d2.hp = d2.maxHp = Math.max(1, Math.round(d2.maxHp * 0.85));
     }
     this.tokenGrantCooldownMs = Math.max(this.tokenGrantCooldownMs, 500);
@@ -3067,13 +3348,20 @@ export class CombatSim {
           }
           if (bombHits > 0) this.hitstopMs = Math.max(this.hitstopMs, 90);
         } else {
-          this.emit({ type: 'blast', x: b.x, y: b.y, radius: b.radius, kind: b.kind });
-          if (p.z <= 40 && Math.hypot(p.x - b.x, (p.y - b.y) * 1.15) <= b.radius + p.radius * 0.35) {
-            const dir: 1 | -1 = p.x >= b.x ? 1 : -1;
-            this.hitPlayer(b.damage, null, {
-              hitstop: 70, hitstun: 340, kbX: 240, launch: false, dir, noThorns: true,
-              stagger: b.kind === 'glob' ? 14 : 10,
-            });
+          const cls = b.attackClass ?? 'normal';
+          this.emit({ type: 'blast', x: b.x, y: b.y, radius: b.radius, kind: b.kind, attackClass: cls });
+          if (Math.hypot(p.x - b.x, (p.y - b.y) * 1.15) <= b.radius + p.radius * 0.35) {
+            if (cls !== 'normal' && p.z > JUMP_EVADE_Z) {
+              // Jump evasion for special blasts (geyser/cross/color rain/gallery waves).
+              this.emit({ type: 'evade', x: p.x, y: p.y, text: 'JUMP', attackClass: cls, kind: b.kind });
+            } else {
+              const dir: 1 | -1 = p.x >= b.x ? 1 : -1;
+              const stagger = b.kind === 'colorRain' ? 10 : b.kind === 'gallery' ? 26 : b.kind === 'glob' ? 14 : 24;
+              this.hitPlayer(b.damage, null, {
+                hitstop: 70, hitstun: 340, kbX: b.launch ? 320 : 240, launch: !!b.launch, dir, noThorns: true,
+                stagger, attackClass: cls,
+              });
+            }
           }
         }
         continue;
@@ -3165,20 +3453,16 @@ export class CombatSim {
             o.x += push * wO;
           }
         }
-        // enemy vs player
+        // enemy vs player: Rin never pushes enemies by walking/running. Her own movement is
+        // blocked before overlap; any residual overlap is resolved by nudging the enemy out.
         if (this.canPush(p)) {
           const minDx = (e.radius + p.radius) * 0.78;
           const dx = p.x - e.x;
           const dyAbs = Math.abs(p.y - e.y);
           if (Math.abs(dx) < minDx && dyAbs < 26) {
-            const overlap = (minDx - Math.abs(dx)) * 0.55;
+            const overlap = (minDx - Math.abs(dx)) * (e.isBoss ? 0.12 : 0.65);
             const dir = dx >= 0 ? 1 : -1;
-            const pWeight = e.isBoss ? 0.9 : 0.35;
-            const eWeight = e.isBoss ? 0.08 : 0.65;
-            if (!(p.state === 'attack' && p.attack && p.attack.connected)) {
-              p.x += dir * overlap * pWeight;
-            }
-            e.x -= dir * overlap * eWeight;
+            e.x -= dir * overlap;
           }
         }
       }
@@ -3193,6 +3477,8 @@ export class CombatSim {
     };
     clampF(this.player);
     for (const e of this.enemies) {
+      // Staged/entering enemies live outside the arena until their run-in finishes.
+      if (e.state === 'spawn' || e.dead) continue;
       // Boss gets a wider margin from edges
       e.x = Math.max(ARENA_MIN_X + (e.isBoss ? 60 : 0), Math.min(ARENA_MAX_X - (e.isBoss ? 60 : 0), e.x));
       e.y = Math.max(FLOOR_MIN_Y, Math.min(FLOOR_MAX_Y, e.y));
@@ -3274,15 +3560,30 @@ export class CombatSim {
         guardStagger: Math.round(this.guardStagger), guardFreshMs: Math.round(this.guardFreshMs),
         parryCritMs: Math.round(this.parryCritMs), guardLockMs: Math.round(this.guardLockMs),
         mpRegenPerS: Number(this.mpRegenRate().toFixed(2)),
+        rollIFramesMs: Math.round(this.player.rollIFramesMs),
+        dead: this.player.dead, deathMs: Math.round(this.player.deathMs),
+        deathDurationMs: this.player.deathDurationMs,
       },
+      warnings: this.enemies
+        .filter((e) => !e.dead && e.state === 'spawn' && e.entry && e.entry.warnMs > 0)
+        .map((e) => ({
+          id: e.id, kind: e.kind as EnemyKind, side: e.entry!.side, laneY: Math.round(e.entry!.targetY),
+          remainingMs: Math.ceil(e.entry!.warnMs), totalMs: Math.round(e.entry!.warnTotalMs),
+        })),
       enemies: this.enemies.map((e) => ({
         id: e.id, kind: e.kind as EnemyKind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z),
         hp: Math.round(e.hp), maxHp: e.maxHp, state: e.state, facing: e.facing,
-        attack: e.attack?.id ?? null, attackT: Math.round(e.attack?.t ?? 0), token: e.ai.token,
+        attack: e.attack?.id ?? null, attackT: Math.round(e.attack?.t ?? 0),
+        attackClass: e.attack ? (e.attack.def.attackClass ?? 'normal') : null,
+        token: e.ai.token,
         dead: e.dead, armor: e.armor, markedMs: Math.round(e.markedMs), stainStacks: e.stainStacks,
         elite: e.elite, isBoss: e.isBoss, invulnMs: Math.round(e.invulnMs),
         poise: Math.round(e.poise * 10) / 10, poiseMax: e.poiseMax,
         poiseFortifyMs: Math.round(e.poiseFortifyMs),
+        deathMs: Math.round(e.deathMs), deathDurationMs: e.deathDurationMs, deathDir: e.deathDir,
+        entrySide: e.entry?.side ?? null, entryWarnMs: Math.round(e.entry?.warnMs ?? 0),
+        entryWarnTotalMs: Math.round(e.entry?.warnTotalMs ?? 0),
+        entryEntering: !!e.entry?.entering, entryLaneY: Math.round(e.entry?.targetY ?? e.y),
       })),
       heldItem: this.heldItem,
       pickupPrompt: this.pickupPrompt(),
@@ -3296,7 +3597,7 @@ export class CombatSim {
       rawChroma: this.rawChroma,
       blastInfo: this.blasts.map((b) => ({
         x: Math.round(b.x), y: Math.round(b.y), radius: b.radius, remainingMs: Math.round(b.delayMs - b.elapsedMs),
-        source: b.source, kind: b.kind, fromX: b.fromX, fromY: b.fromY, travelMs: b.travelMs,
+        source: b.source, kind: b.kind, attackClass: b.attackClass, fromX: b.fromX, fromY: b.fromY, travelMs: b.travelMs,
       })),
       zoneInfo: this.zones.map((z) => ({ x: Math.round(z.x), y: Math.round(z.y), radius: z.radius, msLeft: Math.round(z.msLeft) })),
       playerProjectiles: this.projectiles.length,

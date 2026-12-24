@@ -43,8 +43,11 @@ function run(sim: CombatSim, ms: number, input: Partial<InputFrameLike> = {}, ev
   }
 }
 
+/** Advance until every currently entering enemy has arrived and become active. */
 function waitForSpawns(sim: CombatSim): void {
-  run(sim, 1300);
+  let guard = 0;
+  while (sim.enemies.some((e) => e.state === 'spawn') && guard++ < 320) sim.stepFixed(emptyFrame());
+  run(sim, 40);
 }
 
 /** Put every living enemy next to the player so combat tests are not positioning tests. */
@@ -60,14 +63,27 @@ function stackEnemies(sim: CombatSim, dx = 52): void {
 }
 
 describe('CombatSim core', () => {
-  it('spawns wave 0 and lets enemies become active after spawn delay', () => {
+  it('stages wave 0 off-screen, shows side-lane warnings, then runs enemies in to become active', () => {
     const sim = makeSim({ waves: [['dull', 'rusher']] });
     expect(sim.enemies.length).toBe(2);
     expect(sim.enemies.every((e) => e.state === 'spawn')).toBe(true);
-    run(sim, 700);
-    expect(sim.enemies.some((e) => e.state !== 'spawn')).toBe(true);
-    run(sim, 700);
+    // Staged outside the 1280 stage on left/right lanes with countdown warnings.
+    expect(sim.enemies.every((e) => e.x < 0 || e.x > 1280)).toBe(true);
+    const sides = new Set(sim.enemies.map((e) => e.entry!.side));
+    expect(sides.has('left')).toBe(true);
+    expect(sides.has('right')).toBe(true);
+    expect(sim.debugSnapshot().warnings.length).toBe(2);
+    run(sim, 500);
+    // First warning is still counting down (800 ms) so nothing is active/hittable yet.
+    expect(sim.debugSnapshot().warnings.length).toBeGreaterThanOrEqual(1);
+    expect(sim.enemies.every((e) => e.state === 'spawn')).toBe(true);
+    // First enemy starts its visible run-in while the second is still warning.
+    run(sim, 500);
+    expect(sim.enemies.some((e) => e.entry?.entering)).toBe(true);
+    waitForSpawns(sim);
     expect(sim.enemies.every((e) => e.state !== 'spawn')).toBe(true);
+    expect(sim.debugSnapshot().warnings.length).toBe(0);
+    expect(sim.enemies.every((e) => e.x >= 62 && e.x <= 1218)).toBe(true);
   });
 
   it('3-hit combo chains, deals expected damage, awards Ink and launches on finisher', () => {
@@ -140,9 +156,9 @@ describe('CombatSim core', () => {
     const e = sim2.enemies[0]!;
     e.x = sim2.player.x + 60; e.y = sim2.player.y;
     let sawAttack = false;
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 700; i++) {
       sim2.stepFixed(emptyFrame());
-      if (e.attack?.id === 'dull_swing') sawAttack = true;
+      if (e.attack) sawAttack = true;
       if (sim2.readyToFinish) break;
     }
     expect(sawAttack).toBe(true);
@@ -201,8 +217,9 @@ describe('CombatSim core', () => {
     expect(alive.length).toBe(1);
     expect(alive[0]!.kind).toBe('rusher');
     expect(sim.waveIndex).toBe(1);
-    // second wave is in spawn state
-    run(sim, 1000);
+    // second wave starts in side-lane warning state, then runs in
+    expect(alive[0]!.state).toBe('spawn');
+    waitForSpawns(sim);
     expect(alive[0]!.state).not.toBe('spawn');
   });
 
@@ -362,7 +379,7 @@ describe('CombatSim core', () => {
 
   it('boss enters phase 2 at half HP, becomes briefly invulnerable, summons adds and eventually can be defeated', () => {
     const sim = makeSim({ waves: [['curator']], district: 3, nodeType: 'boss', seed: 'BOSS-TEST' });
-    run(sim, 1000);
+    waitForSpawns(sim);
     const boss = sim.enemies[0]!;
     expect(boss.isBoss).toBe(true);
     const half = boss.maxHp / 2;

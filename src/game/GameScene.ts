@@ -4,12 +4,15 @@
  * flat-colour pixel FX and chunky damage numbers. All positions snap to 2 px.
  */
 import Phaser from 'phaser';
-import type { CombatSim, EntityKind, Fighter, SimEvent, TimedBlast, PaintZone } from './combat';
-import { COMBAT_MOVES, ROLL_MS, PICKUP_MS, GUARD_BREAK_MS, CRIT_RADIUS, EXIT_TRIGGER_X, EXIT_OPEN_DELAY_MS } from './combat';
-import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H, ARENA_MAX_X } from './data';
+import type { AttackClass, CombatSim, EntityKind, Fighter, MoveDef, SimEvent, TimedBlast, PaintZone } from './combat';
+import {
+  COMBAT_MOVES, ROLL_MS, PICKUP_MS, GUARD_BREAK_MS, GUARD_STAGGER_MAX, CRIT_RADIUS, EXIT_TRIGGER_X, EXIT_OPEN_DELAY_MS,
+} from './combat';
+import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H, ARENA_MAX_X, ARENA_MIN_X } from './data';
 import { bgKey, ensureBackground, type District } from './backgrounds';
 import {
-  animsForVariant, baseKindOf, ensurePixelArt, pixelTextureKey, PIXEL_HEIGHT, PIXEL_ORIGIN_Y,
+  animsForVariant, baseKindOf, ensurePixelArt, headTextureKey, pixelTextureKey,
+  PIXEL_ANIM_FRAMES, PIXEL_HEIGHT, PIXEL_ORIGIN_Y,
   type PixelAnim, type SpriteVariant,
 } from './pixelChars';
 import { ensureItemTextures, itemTextureKey } from './pixelItems';
@@ -47,9 +50,20 @@ export interface ViewEntity {
   poiseMax?: number;
   poiseFortifyMs?: number;
   parryMs?: number;
+  attackClass: AttackClass | null;
+  entrySide: 'left' | 'right' | null;
+  entryWarnMs: number;
+  entryWarnTotalMs: number;
+  entryEntering: boolean;
+  deathDurationMs: number;
+  deathDir: 1 | -1;
 }
 
-export type LineupState = 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'roll' | 'pickup' | 'parry' | 'crit' | 'guardBroken' | 'broken' | 'spawn' | 'hurt' | 'down' | 'getup';
+export type LineupState =
+  | 'idle' | 'move' | 'run' | 'attack' | 'burst' | 'jump' | 'guard' | 'roll' | 'pickup' | 'parry' | 'crit'
+  | 'guardBroken' | 'broken' | 'death' | 'hurt' | 'down' | 'getup'
+  | 'canCrusher' | 'slideSweep' | 'geyser' | 'faultLine' | 'neonCross' | 'verdict' | 'gallerySweep'
+  | 'colorRain' | 'bossCharge' | 'phase' | 'throw';
 
 export interface LineupOptions {
   state?: LineupState;
@@ -60,24 +74,188 @@ export interface LineupOptions {
 }
 
 const LINEUP_ORDER: EntityKind[] = ['rin', 'dull', 'rusher', 'spitter', 'gilded', 'neon_rusher', 'curator'];
-const LINEUP_ATTACK: Record<EntityKind, { id: string; t: number }> = {
-  rin: { id: 'finisher', t: 235 },
-  dull: { id: 'dull_swing', t: 480 },
-  rusher: { id: 'rusher_dash', t: 430 },
-  spitter: { id: 'spitter_throw', t: 650 },
-  gilded: { id: 'gilded_slam', t: 680 },
-  neon_rusher: { id: 'neon_dash', t: 330 },
-  curator: { id: 'boss_slam', t: 800 },
+const LINEUP_ATTACK: Record<EntityKind, string> = {
+  rin: 'finisher',
+  dull: 'dull_swing',
+  rusher: 'rusher_dash',
+  spitter: 'spitter_throw',
+  gilded: 'gilded_slam',
+  neon_rusher: 'neon_dash',
+  curator: 'boss_sweep',
 };
+
+/** Line-up states that pin a specific move id for every fighter (variants without the anim fall back to idle). */
+const LINEUP_STATE_MOVE: Partial<Record<LineupState, string>> = {
+  burst: 'burst',
+  crit: 'crit_sweep',
+  canCrusher: 'can_crusher',
+  slideSweep: 'slide_sweep',
+  geyser: 'sticky_geyser',
+  faultLine: 'fault_line',
+  neonCross: 'neon_cross',
+  verdict: 'verdict',
+  gallerySweep: 'gallery_sweep',
+  colorRain: 'color_rain',
+  bossCharge: 'boss_charge',
+  throw: 'spitter_throw',
+};
+
+/** Representative strike frame: late in the active window so the move's hit pose is on screen. */
+function lineupAttackT(moveId: string): number {
+  const def = COMBAT_MOVES[moveId];
+  if (!def) return 0;
+  return def.startup + def.active * 0.85;
+}
+
+function lineupDeathMs(kind: EntityKind): number {
+  if (kind === 'curator') return 1800;
+  if (kind === 'gilded' || kind === 'neon_rusher') return 1100;
+  return 800;
+}
 
 const COLORS = {
   ink: 0x080c17, midnight: 0x0b1120, magenta: 0xe58fa8, cyan: 0x79d8f0, yellow: 0xf2d79a,
   paper: 0xf1ece2, green: 0xa8dcc4, violet: 0xb3bfe6, orange: 0xf0b784, red: 0xe88a96, white: 0xffffff, slate: 0x3b4460,
+  // Attack-class palette: purple = Roll-Breaker, red = Guard-Breaker, yellow = Jump-Only.
+  classViolet: 0xb06cff, classVioletLight: 0xeb9cb5, classRed: 0xff5468, classGold: 0xf2d79a, classGoldLight: 0xfff3c8,
+  amber: 0xffc24d,
+};
+
+/** Shared colour + text treatment per enemy attack class. */
+const CLASS_STYLE: Record<AttackClass, { main: number; light: number; hex: string; lightHex: string }> = {
+  normal: { main: COLORS.orange, light: COLORS.paper, hex: '#f0b784', lightHex: '#f1ece2' },
+  purple: { main: COLORS.classViolet, light: COLORS.classVioletLight, hex: '#b06cff', lightHex: '#eb9cb5' },
+  red: { main: COLORS.classRed, light: COLORS.classGold, hex: '#ff5468', lightHex: '#f2d79a' },
+  yellow: { main: COLORS.classGold, light: COLORS.classGoldLight, hex: '#f2d79a', lightHex: '#fff3c8' },
 };
 
 export const BACKDROP_COLORS = {
   ink: '#0b1220', paper: '#f1ece2', mask: '#ff00ff',
 };
+
+// ── chunky pixel drawing helpers ───────────────────────────────────────────
+
+function snap2(v: number): number {
+  return Math.round(v / 2) * 2;
+}
+
+/** Filled pixel diamond (2r px tall, 2r px wide at its middle) built from 2 px strips. */
+function fillDiamond(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number, color: number, alpha = 1): void {
+  g.fillStyle(color, alpha);
+  const x = snap2(cx); const y = snap2(cy);
+  for (let j = 0; j < r; j++) {
+    const d = Math.abs(j - (r - 1) / 2);
+    const half = Math.max(1, Math.round(r - d * 2));
+    g.fillRect(x - half, y - r + j * 2, half * 2, 2);
+  }
+}
+
+/** Filled pixel triangle pointing up (2r px tall, ~2r px wide at the base). */
+function fillTriangleUp(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number, color: number, alpha = 1): void {
+  g.fillStyle(color, alpha);
+  const x = snap2(cx); const y = snap2(cy);
+  for (let j = 0; j < r; j++) {
+    const w = Math.max(2, Math.round(((j + 1) / r) * r * 1.8 / 2) * 2);
+    g.fillRect(x - w / 2, y - r + j * 2, w, 2);
+  }
+}
+
+/** Filled square with 4 px die-cut corner notches. */
+function fillNotchedSquare(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number, color: number, alpha = 1): void {
+  const x = snap2(cx); const y = snap2(cy);
+  g.fillStyle(color, alpha);
+  g.fillRect(x - r, y - r + 4, r * 2, r * 2 - 8);
+  g.fillRect(x - r + 4, y - r, r * 2 - 8, r * 2);
+}
+
+/** Tiny block glyphs: '!' guard-breaker, 'x' roll-breaker, '^' jump-only, 'o' normal. */
+function fillGlyph(g: Phaser.GameObjects.Graphics, glyph: 'x' | '!' | '^' | 'o', cx: number, cy: number, color: number, alpha = 1): void {
+  const x = snap2(cx); const y = snap2(cy);
+  g.fillStyle(color, alpha);
+  if (glyph === '!') {
+    g.fillRect(x - 2, y - 9, 4, 11);
+    g.fillRect(x - 2, y + 5, 4, 4);
+  } else if (glyph === 'x') {
+    for (const [dx, dy] of [[-6, -6], [-2, -2], [2, 2], [6, 6], [-6, 6], [-2, 2], [2, -2], [6, -6]]) {
+      g.fillRect(x + dx - 2, y + dy - 2, 4, 4);
+    }
+  } else if (glyph === '^') {
+    g.fillRect(x - 2, y - 8, 4, 4);
+    g.fillRect(x - 6, y - 4, 4, 4); g.fillRect(x + 2, y - 4, 4, 4);
+    g.fillRect(x - 10, y, 4, 4); g.fillRect(x + 6, y, 4, 4);
+    g.fillRect(x - 10, y + 4, 4, 4); g.fillRect(x + 6, y + 4, 4, 4);
+  } else {
+    g.fillRect(x - 2, y - 2, 4, 4);
+    g.fillRect(x - 6, y - 2, 4, 4); g.fillRect(x + 2, y - 2, 4, 4);
+    g.fillRect(x - 2, y - 6, 4, 4); g.fillRect(x - 2, y + 2, 4, 4);
+  }
+}
+
+/** Block chevron whose tip points along `dir`; unit = block size (bbox 3u × 5u). */
+function strokeChevronBlocks(g: Phaser.GameObjects.Graphics, cx: number, cy: number, dir: 1 | -1, unit: number, color: number, alpha: number): void {
+  const x = snap2(cx); const y = snap2(cy);
+  const pts: Array<[number, number]> = [[0, -2], [1, -1], [2, 0], [1, 1], [0, 2]];
+  g.fillStyle(color, alpha);
+  for (const [k, j] of pts) g.fillRect(x + dir * k * unit - unit / 2, y + j * unit - unit / 2, unit, unit);
+}
+
+/** Dashed pixel ring around an ellipse (ground markers, guard ring, shells). */
+function strokeEllipseBlocks(
+  g: Phaser.GameObjects.Graphics, cx: number, cy: number, rx: number, ry: number,
+  count: number, size: number, color: number, alpha: number, phase = 0, skipEvery = 0,
+): void {
+  g.fillStyle(color, alpha);
+  for (let i = 0; i < count; i++) {
+    if (skipEvery > 0 && i % skipEvery === 0) continue;
+    const ang = (Math.PI * 2 * i) / count + phase;
+    const px = snap2(cx + Math.cos(ang) * rx);
+    const py = snap2(cy + Math.sin(ang) * ry);
+    g.fillRect(px - size / 2, py - size / 2, size, size);
+  }
+}
+
+/** Diagonal X made of chunky blocks, used for the neon cross marker/blast. */
+function strokeXBlocks(g: Phaser.GameObjects.Graphics, cx: number, cy: number, hw: number, hh: number, color: number, alpha: number, size = 4, stepX = 10): void {
+  const x = snap2(cx); const y = snap2(cy);
+  const n = Math.max(2, Math.floor((hw * 2) / stepX));
+  g.fillStyle(color, alpha);
+  for (let i = 0; i <= n; i++) {
+    const t = -1 + (2 * i) / n;
+    const px = snap2(x + t * hw);
+    const py1 = snap2(y + t * hh);
+    const py2 = snap2(y - t * hh);
+    g.fillRect(px - size / 2, py1 - size / 2, size, size);
+    g.fillRect(px - size / 2, py2 - size / 2, size, size);
+  }
+}
+
+/** Dotted straight line (targeting links, traces). */
+function strokeDottedLink(g: Phaser.GameObjects.Graphics, x0: number, y0: number, x1: number, y1: number, color: number, alpha: number, dots = 5, size = 4): void {
+  g.fillStyle(color, alpha);
+  for (let i = 1; i <= dots; i++) {
+    const t = i / (dots + 1);
+    const px = snap2(x0 + (x1 - x0) * t);
+    const py = snap2(y0 + (y1 - y0) * t);
+    g.fillRect(px - size / 2, py - size / 2, size, size);
+  }
+}
+
+const SHARD_ROWS = [2, 4, 6, 6, 6, 6, 4, 2];
+/** Standing poise crystal (ink-backed). size 1 ≈ 16 px tall. */
+function fillShard(g: Phaser.GameObjects.Graphics, cx: number, cy: number, size: number, color: number, alpha: number, inkBacking = true): void {
+  const x = snap2(cx); const y = snap2(cy);
+  const rows = SHARD_ROWS.map((w) => Math.max(2, Math.round((w * size) / 2) * 2));
+  if (inkBacking) {
+    g.fillStyle(COLORS.ink, 0.92 * alpha);
+    rows.forEach((w, i) => g.fillRect(x - w / 2 - 2, y - rows.length + i * 2, w + 4, 2));
+    g.fillRect(x - 4, y - rows.length - 2, 8, 2);
+    g.fillRect(x - 4, y + rows.length, 8, 2);
+  }
+  g.fillStyle(color, alpha);
+  rows.forEach((w, i) => g.fillRect(x - w / 2, y - rows.length + i * 2, w, 2));
+  g.fillStyle(COLORS.paper, 0.5 * alpha);
+  g.fillRect(x - 2, y - rows.length + 4, 2, 6);
+}
 
 function sourceColor(src?: string): number {
   switch (src) {
@@ -123,9 +301,28 @@ function toView(f: Fighter, isPlayer: boolean): ViewEntity {
     id: f.id, kind: f.kind, x: f.x, y: f.y, z: f.z, vz: f.vz, facing: f.facing, scale: f.scale, radius: f.radius,
     hp: f.hp, maxHp: f.maxHp, state: f.state, stateMs: f.stateMs, attackId: f.attack?.id ?? null,
     attackT: f.attack?.t ?? 0, moving: f.moving, flashMs: f.flashMs, dead: f.dead, deathMs: f.deathMs,
+    deathDurationMs: f.deathDurationMs, deathDir: f.deathDir,
     invulnMs: f.invulnMs, markedMs: f.markedMs, stainStacks: f.stainStacks, shield: f.shield,
     armor: f.armor, elite: f.elite, isBoss: f.isBoss, doubleJumped: f.doubleJumped, isPlayer,
     poise: f.poise, poiseMax: f.poiseMax, poiseFortifyMs: f.poiseFortifyMs,
+    attackClass: f.attack ? (f.attack.def.attackClass ?? 'normal') : null,
+    entrySide: f.entry?.side ?? null,
+    entryWarnMs: f.entry?.warnMs ?? 0,
+    entryWarnTotalMs: f.entry?.warnTotalMs ?? 0,
+    entryEntering: !!f.entry?.entering,
+  };
+}
+
+/** Blank view entity for showcase / rig line-up staging (overrides fill in the staged fields). */
+function blankView(over: Partial<ViewEntity> = {}): ViewEntity {
+  return {
+    id: 1, kind: 'rin', x: 640, y: 600, z: 0, vz: 0, facing: 1, scale: 1, radius: 24,
+    hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
+    flashMs: 0, dead: false, deathMs: 0, deathDurationMs: 0, deathDir: 1, invulnMs: 0,
+    markedMs: 0, stainStacks: 0, shield: 0, armor: false, elite: false, isBoss: false,
+    doubleJumped: false, isPlayer: false, poise: 0, poiseMax: 0, poiseFortifyMs: 0,
+    attackClass: null, entrySide: null, entryWarnMs: 0, entryWarnTotalMs: 0, entryEntering: false,
+    ...over,
   };
 }
 
@@ -140,27 +337,54 @@ function attackAnim(id: string | null): PixelAnim {
     case 'burst': return 'burst';
     case 'chroma_wave': return 'wave';
     case 'rising_ink': return 'rising';
-    case 'paint_slam': case 'boss_slam': return 'slam';
+    case 'paint_slam': return 'slam';
     case 'item_throw': return 'itemThrow';
     case 'crit_sweep': return 'crit';
     case 'dull_swing': case 'gilded_slam': case 'boss_sweep': return 'swing';
+    case 'can_crusher': return 'canCrusher';
+    case 'slide_sweep': return 'slideSweep';
     case 'spitter_throw': return 'throw';
+    case 'sticky_geyser': return 'geyser';
+    case 'fault_line': return 'faultLine';
+    case 'neon_cross': return 'neonCross';
     case 'boss_charge': return 'bossCharge';
-    case 'boss_rain': return 'bossRain';
+    case 'verdict': return 'verdict';
+    case 'gallery_sweep': return 'gallerySweep';
+    case 'color_rain': return 'colorRain';
     default: return 'jab';
   }
 }
 
 interface FramePick { anim: PixelAnim; frame: number; rim: boolean; }
 
-function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: SpriteVariant): FramePick {
+/** Frame inside the 6-frame `death` anim from the tiered death timer. */
+function deathFrame(e: ViewEntity): number {
+  const dur = e.deathDurationMs > 0 ? e.deathDurationMs : 800;
+  const k = Math.max(0, Math.min(1, e.deathMs / dur));
+  if (k < 0.17) return 0; // hit snap
+  if (k < 0.34) return 1; // stagger back
+  if (k < 0.50) return 2; // bounce
+  if (k < 0.74) return 3; // settle
+  return k < 0.87 ? 4 : 5; // hold before dissolve finishes
+}
+
+/** Fraction of the death sequence elapsed (0..1). */
+function deathProgress(e: ViewEntity): number {
+  const dur = e.deathDurationMs > 0 ? e.deathDurationMs : 800;
+  return Math.max(0, Math.min(1, e.deathMs / dur));
+}
+
+function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, _variant: SpriteVariant): FramePick {
   // Positive phase offset so showcase/lineup actors with negative ids never index a negative frame.
   const off = Math.abs(e.id * 173 + 97);
   switch (e.state) {
     case 'dead':
-      return { anim: 'ko', frame: 0, rim: false };
-    case 'spawn':
-      return { anim: 'spawn', frame: Math.floor((timeMs + off) / 110) % 3, rim: false };
+      return { anim: 'death', frame: deathFrame(e), rim: false };
+    case 'spawn': {
+      // Enemies in the off-screen side-lane run-in sprint toward their arena slot.
+      const cycle = Math.floor((timeMs + off) / 78 + Math.abs(e.x) / 44) % 6;
+      return { anim: 'run', frame: cycle, rim: false };
+    }
     case 'idle': {
       if (e.attackId) break;
       return { anim: 'idle', frame: Math.floor((timeMs + off) / 230) % 4, rim: false };
@@ -178,14 +402,8 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: Sprit
     }
     case 'divekick':
       return { anim: 'dive', frame: Math.floor(timeMs / 85) % 2, rim: false };
-    case 'attack': {
-      const anim = attackAnim(e.attackId);
-      if (variant === 'dull' || variant === 'rusher' || variant === 'spitter' || variant === 'gilded' || variant === 'neon_rusher' || variant === 'curator') {
-        if (variant === 'curator' && e.attackId === 'boss_slam') return { anim: 'bossSlam', frame: attackFrame(e), rim: false };
-        if (anim === 'jab' && (variant === 'rusher' || variant === 'neon_rusher')) return { anim: 'streak', frame: attackFrame(e), rim: false };
-      }
-      return { anim, frame: attackFrame(e), rim: false };
-    }
+    case 'attack':
+      return { anim: attackAnim(e.attackId), frame: attackFrame(e), rim: false };
     case 'guard':
       if ((e.parryMs ?? 0) > 0) {
         return { anim: 'parry', frame: (e.parryMs ?? 0) > 110 ? 0 : 1, rim: false };
@@ -234,17 +452,22 @@ function pickFrame(e: ViewEntity, timeMs: number, flipMs: number, variant: Sprit
 function attackFrame(e: ViewEntity): number {
   const id = e.attackId ?? 'jab';
   const def = COMBAT_MOVES[id];
-  if (!def) return 1;
   const anim = attackAnim(id);
-  if (anim === 'crit') {
-    const total = def.startup + def.active + def.recovery;
-    const k = Math.max(0, Math.min(0.999, e.attackT / total));
-    return Math.min(4, Math.floor(k * 5));
+  const frames = PIXEL_ANIM_FRAMES[anim] ?? 3;
+  if (!def) return Math.min(1, frames - 1);
+  const t = e.attackT;
+  if (frames <= 1) return 0;
+  // Short 2–3 frame moves keep the readable startup / active / recovery mapping.
+  if (frames === 2) return t < def.startup ? 0 : 1;
+  if (frames === 3) {
+    if (t < def.startup) return 0;
+    if (t < def.startup + def.active) return 1;
+    return 2;
   }
-  if (anim === 'rising' || anim === 'itemThrow') return e.attackT < def.startup ? 0 : 1;
-  if (e.attackT < def.startup) return 0;
-  if (e.attackT < def.startup + def.active) return 1;
-  return 2;
+  // 4–6 frame moves (finisher, specials, crit, boss kit) spread all frames over startup + active + recovery.
+  const total = Math.max(1, def.startup + def.active + def.recovery);
+  const k = Math.max(0, Math.min(0.9999, t / total));
+  return Math.max(0, Math.min(frames - 1, Math.floor(k * frames)));
 }
 
 // ── actor view ─────────────────────────────────────────────────────────────
@@ -314,7 +537,8 @@ class ActorView {
       this.textureKey = key;
       this.sprite.setTexture(key);
     }
-    const flipped = e.facing < 0;
+    // Dead bodies fall away from the hit (flip by deathDir); living fighters face by facing.
+    const flipped = e.dead ? e.deathDir < 0 : e.facing < 0;
     if (flipped !== this.lastFlip) {
       this.lastFlip = flipped;
       this.sprite.setFlipX(flipped);
@@ -327,21 +551,26 @@ class ActorView {
     this.sprite.setPosition(drawX, drawY);
     this.sprite.setDepth(e.y + 1);
 
-    // pixel shadow blob
-    const zShrink = 1 - Math.min(0.45, e.z / 520);
-    const deadFade = e.dead ? Math.max(0, 1 - Math.max(0, e.deathMs - 1100) / 500) : 1;
+    // Dead entities dissolve over their tiered death duration (bosses persist at alpha 0 once it ends).
+    const deadK = e.dead ? deathProgress(e) : 0;
+    const deadFade = e.dead ? (deadK < 0.55 ? 1 : deadK >= 1 ? 0 : Math.max(0, 1 - (deadK - 0.55) / 0.45)) : 1;
+    // Enemies waiting on their edge warning stay hidden; entering enemies are real sprites moving in.
+    const warnHidden = e.state === 'spawn' && !e.entryEntering;
     let alpha = 1;
-    if (e.state === 'spawn') alpha = 0.85;
+    if (warnHidden) alpha = 0;
     else if (e.dead) alpha = deadFade;
     else if (e.state === 'roll') alpha = 0.86;
     else if (e.flashMs > 0 && !this.tintSupported) alpha = 0.7;
     this.sprite.setAlpha(Math.max(0, alpha));
     this.sprite.setVisible(alpha > 0.02);
 
-    this.shadow.setVisible(!this.hiddenShadow && deadFade > 0.02);
+    // pixel shadow blob
+    const zShrink = 1 - Math.min(0.45, e.z / 520);
+    const shadowVisible = !this.hiddenShadow && !warnHidden && alpha > 0.02 && deadFade > 0.02;
+    this.shadow.setVisible(shadowVisible);
     this.shadow.setPosition(drawX, Math.round(e.y / 2) * 2 + 2);
     this.shadow.setScale((1.35 * (e.radius / 24)) * (scale > 1.5 ? 1.7 : 1) * zShrink, 1.1 * zShrink * (scale > 1.5 ? 1.6 : 1));
-    this.shadow.setAlpha(0.7 * (e.state === 'spawn' ? 0.5 : 1) * deadFade);
+    this.shadow.setAlpha(0.7 * (e.state === 'spawn' ? 0.6 : 1) * deadFade * (warnHidden ? 0 : 1));
     this.shadow.setDepth(e.y - 1);
 
     // small pale glint while wake-up invulnerability is active (early stand)
@@ -363,6 +592,7 @@ interface Spark {
 }
 interface RingFx { x: number; y: number; radius: number; maxRadius: number; life: number; maxLife: number; color: number; aspect: number; }
 interface SlashFx { x: number; y: number; dir: number; radius: number; start: number; end: number; life: number; maxLife: number; color: number; }
+interface CrossFx { x: number; y: number; radius: number; life: number; maxLife: number; color: number; light: number; }
 interface Floater { text: string; x: number; y: number; vy: number; life: number; maxLife: number; color: string; size: number; bornMs: number; obj?: Phaser.GameObjects.Text; }
 interface FlashFx { color: number; alpha: number; life: number; maxLife: number; }
 
@@ -376,6 +606,11 @@ export class BattleScene extends Phaser.Scene {
   private bgLit!: Phaser.GameObjects.Image;
   private groundFx!: Phaser.GameObjects.Graphics;
   private airFx!: Phaser.GameObjects.Graphics;
+  private warnFx!: Phaser.GameObjects.Graphics;
+  private warnHeads = new Map<number, Phaser.GameObjects.Image>();
+  private guardFlashMs = 0;
+  private poiseFlash = new Map<number, number>();
+  private poiseBreakAt = new Map<number, number>();
   private actors = new Map<number, ActorView>();
   private pickupViews = new Map<number, Phaser.GameObjects.Image>();
   private showcaseActor: ActorView | null = null;
@@ -397,6 +632,7 @@ export class BattleScene extends Phaser.Scene {
   private sparks: Spark[] = [];
   private rings: RingFx[] = [];
   private slashes: SlashFx[] = [];
+  private crossMarks: CrossFx[] = [];
   private floaterPool: Phaser.GameObjects.Text[] = [];
   private floaterUsed = new Set<Phaser.GameObjects.Text>();
   private floaters: Floater[] = [];
@@ -420,6 +656,7 @@ export class BattleScene extends Phaser.Scene {
     this.bgBase = this.add.image(0, 0, bgKey(1, false)).setOrigin(0, 0).setDepth(0);
     this.bgLit = this.add.image(0, 0, bgKey(1, true)).setOrigin(0, 0).setDepth(1).setAlpha(1);
     this.groundFx = this.add.graphics().setDepth(100);
+    this.warnFx = this.add.graphics().setDepth(8800);
     this.airFx = this.add.graphics().setDepth(9000);
     this.exitLabel = this.add.text(1242, 378, 'CLOSED', {
       fontFamily: FONT, fontStyle: 'normal', fontSize: '12px', color: '#7d88a6',
@@ -469,9 +706,11 @@ export class BattleScene extends Phaser.Scene {
     this.sim = null;
     this.clearActors();
     this.clearPickups();
+    this.resetCombatTracking();
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.crossMarks = [];
     this.flashes = [];
     this.floatsClear();
     this.lineupKinds = opts.only && opts.only.length ? [...opts.only] : [...LINEUP_ORDER];
@@ -506,9 +745,11 @@ export class BattleScene extends Phaser.Scene {
     this.exitLabel.setVisible(false);
     this.clearActors();
     this.clearPickups();
+    this.resetCombatTracking();
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.crossMarks = [];
     this.flashes = [];
     this.floatsClear();
     this.setBackground(district, lit ? 1 : 0.35, true);
@@ -530,6 +771,7 @@ export class BattleScene extends Phaser.Scene {
     this.sim = sim;
     this.clearActors();
     this.clearPickups();
+    this.resetCombatTracking();
     if (this.showcaseActor) {
       this.showcaseActor.sprite.setVisible(false);
       this.showcaseActor.shadow.setVisible(false);
@@ -538,6 +780,7 @@ export class BattleScene extends Phaser.Scene {
     this.sparks = [];
     this.rings = [];
     this.slashes = [];
+    this.crossMarks = [];
     this.floatsClear();
     this.flashes = [];
     this.parryPoseMs = 0;
@@ -573,6 +816,19 @@ export class BattleScene extends Phaser.Scene {
   private clearActors(): void {
     for (const a of this.actors.values()) a.destroy();
     this.actors.clear();
+  }
+
+  /** Hide pooled edge-warning heads and clear their plates (mode switches). */
+  private hideWarningHeads(): void {
+    if (this.warnFx) this.warnFx.clear();
+    for (const img of this.warnHeads.values()) img.setVisible(false);
+  }
+
+  private resetCombatTracking(): void {
+    this.hideWarningHeads();
+    this.guardFlashMs = 0;
+    this.poiseFlash.clear();
+    this.poiseBreakAt.clear();
   }
 
   private clearPickups(): void {
@@ -625,10 +881,32 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'guardHit': {
+        this.guardFlashMs = 130;
         this.sparkBurst(x + (ev.dir ?? 1) * 16, y - 52, 5, [COLORS.cyan, COLORS.paper], 180, 1.5);
         this.addRing(x + (ev.dir ?? 1) * 22, y - 48, 14, 40, 130, COLORS.cyan, 2, 0.9);
         this.addFloater(`BLOCK ${ev.amount ?? 0}`, x, y - 118, '#79d8f0', 12);
         this.shake(0.4, 45);
+        break;
+      }
+      case 'guardShattered': {
+        // A RED/YELLOW attack bypassed the guard outright: bigger, hotter shatter than a normal break.
+        this.sparkBurst(x, y - 48, 13, [COLORS.classRed, COLORS.classGold, COLORS.classVioletLight, COLORS.paper], 340, 2.2);
+        this.addRing(x, y - 44, 18, 98, 270, COLORS.classRed, 3.6, 0.6);
+        this.addRing(x, y - 44, 10, 62, 200, COLORS.classGold, 2.4, 0.6);
+        this.addFloater('GUARD BROKEN!', x, y - 136, '#ff5468', 17);
+        this.flashes.push({ color: COLORS.classRed, alpha: 0.07, life: 120, maxLife: 120 });
+        this.shake(1.35, 140);
+        break;
+      }
+      case 'evade': {
+        // Clean dodge of a classed attack: tip text in the class colour + a quick slip ring.
+        const cls = ev.attackClass ?? 'normal';
+        const style = CLASS_STYLE[cls];
+        const label = ev.text === 'ROLL' ? 'ROLL!' : 'JUMP!';
+        this.addRing(x, y - 26, 10, 46, 170, style.main, 2, 0.5);
+        this.addRing(x, y - 26, 6, 28, 130, style.light, 2, 0.5);
+        this.addFloater(label, x, y - 112, style.lightHex === '#f1ece2' ? style.hex : style.lightHex, 13);
+        this.sparkBurst(x, y - 30, 3, [style.main, COLORS.paper], 110, 1.2, 0.1);
         break;
       }
       case 'parry': {
@@ -669,21 +947,31 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'poiseBreak': {
-        const col = enemyInkColor(ev.kind);
-        this.addRing(x, y - 54, 12, 68, 230, col, 3, 0.62);
-        this.sparkBurst(x, y - 58, 8, [col, COLORS.yellow, COLORS.paper], 260, 2.0);
-        this.addFloater('BREAK!', x, y - 126, '#f2d79a', 17);
+        const target = this.nearestEnemy(x, y);
+        if (target) {
+          this.poiseFlash.set(target.id, this.clockMs);
+          this.poiseBreakAt.set(target.id, this.clockMs);
+        }
+        this.addRing(x, y - 50, 12, 72, 240, COLORS.cyan, 3, 0.62);
+        this.addRing(x, y - 50, 8, 48, 190, COLORS.classGold, 2.2, 0.62);
+        this.sparkBurst(x, y - 54, 10, [COLORS.cyan, COLORS.classGold, COLORS.paper], 280, 2.0);
+        this.addFloater('BREAK!', x, y - 128, '#f2d79a', 17);
         this.shake(1.0, 100);
         break;
       }
       case 'poiseHit': {
         // Hits absorbed by strong-enemy armour get a tiny square "clink" instead of a flinch spark.
-        this.sparkBurst(x, y - 58, 2, [COLORS.paper, COLORS.yellow], 90, 1.0, 0.2);
+        const target = this.nearestEnemy(x, y);
+        if (target) this.poiseFlash.set(target.id, this.clockMs);
+        this.sparkBurst(x, y - 54, 3, [COLORS.paper, COLORS.classGold, COLORS.cyan], 100, 1.1, 0.2);
+        this.addRing(x, y - 50, 6, 26, 110, COLORS.cyan, 2, 0.6);
         break;
       }
       case 'poiseRestore': {
-        const col = enemyInkColor(ev.kind);
-        this.addRing(x, y - 52, 10, 52, 190, col, 2.2, 0.62);
+        // Poise refilled + fortify lock armed: golden shell snaps on.
+        this.addRing(x, y - 52, 10, 62, 210, COLORS.classGold, 2.6, 0.68);
+        this.addRing(x, y - 52, 6, 38, 160, COLORS.paper, 1.8, 0.68);
+        this.sparkBurst(x, y - 54, 6, [COLORS.classGold, COLORS.paper], 150, 1.5, 0.15);
         break;
       }
       case 'exitOpen': {
@@ -698,7 +986,9 @@ export class BattleScene extends Phaser.Scene {
       case 'ko': {
         const col = enemyInkColor(ev.kind);
         const big = ev.elite || ev.kind === 'curator';
-        if (big) this.addRing(x, y - 40, 18, 108, 240, col, 3, 0.5);
+        const deathMs = ev.deathMs ?? (ev.kind === 'curator' ? 1800 : big ? 1100 : 800);
+        // Longer death sequence = bigger send-off ring.
+        this.addRing(x, y - 40, 18, 78 + Math.min(70, deathMs / 16), 250, col, 3, 0.5);
         this.sparkBurst(x, y - 50, big ? 10 : 6, [col, COLORS.paper], 270, 2.0);
         this.shake(big ? 1.1 : 0.45, 90);
         break;
@@ -715,17 +1005,41 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'enemySwing': {
-        const dir = ev.dir ?? 1;
-        const kind = ev.kind;
-        const col = enemyInkColor(kind);
-        const radius = ev.move === 'boss_sweep' ? 98 : ev.move === 'gilded_slam' ? 86 : ev.move === 'neon_dash' ? 82 : 72;
+        const dir: 1 | -1 = (ev.dir ?? 1) >= 0 ? 1 : -1;
+        const move = ev.move ?? '';
+        const cls = ev.attackClass ?? 'normal';
+        const style = CLASS_STYLE[cls];
+        // Special classes always use their class colour; normal moves keep the attacker's ink colour.
+        const col = cls === 'normal' ? enemyInkColor(ev.kind) : style.main;
+        const light = cls === 'normal' ? COLORS.paper : style.light;
+        let radius = 76;
+        if (move === 'verdict') radius = 158;
+        else if (move === 'fault_line') radius = 142;
+        else if (move === 'can_crusher') radius = 124;
+        else if (move === 'boss_sweep') radius = 116;
+        else if (move === 'boss_charge') radius = 104;
+        else if (move === 'gilded_slam') radius = 98;
+        else if (move === 'slide_sweep') radius = 86;
+        else if (move === 'neon_dash') radius = 86;
+        else if (move === 'rusher_dash') radius = 82;
+        const low = move === 'slide_sweep';
+        const cy = low ? y - 24 : y - 54;
         this.slashes.push({
-          x, y: y - 54, dir, radius, start: -0.95, end: 0.85,
-          life: 120, maxLife: 120, color: col,
+          x, y: cy, dir, radius, start: low ? -0.95 : -0.95, end: low ? 0.95 : 0.85,
+          life: low ? 160 : 120, maxLife: low ? 160 : 120, color: col,
         });
-        if (ev.move === 'gilded_slam' || ev.move === 'boss_sweep' || ev.move === 'neon_dash') {
-          this.sparkBurst(x + dir * 46, y - 34, 4, [col, COLORS.paper], 170, 1.5, 0.4);
+        const bigMove = move === 'verdict' || move === 'fault_line' || move === 'can_crusher';
+        if (bigMove) {
+          this.slashes.push({
+            x, y: cy, dir, radius: radius * 0.68, start: -0.8, end: 0.72,
+            life: 140, maxLife: 140, color: light,
+          });
         }
+        if (bigMove || move === 'gilded_slam' || move === 'boss_sweep' || move === 'boss_charge' || move === 'neon_dash' || move === 'slide_sweep') {
+          this.sparkBurst(x + dir * Math.min(64, radius * 0.5), low ? y - 16 : y - 34, bigMove ? 6 : 4, [col, light], bigMove ? 210 : 170, 1.5, 0.4);
+        }
+        if (move === 'slide_sweep') this.shake(0.5, 70);
+        if (bigMove) this.shake(0.9, 90);
         break;
       }
       case 'specialStart': {
@@ -794,15 +1108,81 @@ export class BattleScene extends Phaser.Scene {
       case 'puddleBurst':
       case 'blast': {
         const r = ev.radius ?? 80;
-        const isBomb = ev.kind === 'bomb' || ev.kind === 'glob';
-        const col = ev.type === 'puddleBurst' ? (ev.kind === 'bomb' ? COLORS.yellow : COLORS.cyan) : isBomb ? COLORS.green : COLORS.magenta;
-        this.addRing(x, y - 20, 14, r + 8, 200, col, 2.6, 0.5);
-        this.sparkBurst(x, y - 24, isBomb ? 9 : 6, [col, COLORS.paper], 260, 1.8, 0.7);
-        if (isBomb) {
-          this.flashes.push({ color: col, alpha: 0.045, life: 70, maxLife: 70 });
-          this.addRing(x, y - 20, 10, r * 0.6, 160, COLORS.orange, 2, 0.5);
+        const kind = ev.kind ?? '';
+        if (ev.type === 'puddleBurst') {
+          // Player paint puddle / chroma bomb bursts keep their cyan / yellow read.
+          const isBomb = kind === 'bomb';
+          const col = isBomb ? COLORS.yellow : COLORS.cyan;
+          this.addRing(x, y - 20, 14, r + 8, 200, col, 2.6, 0.5);
+          this.sparkBurst(x, y - 24, isBomb ? 9 : 6, [col, COLORS.paper], 260, 1.8, 0.7);
+          if (isBomb) {
+            this.flashes.push({ color: col, alpha: 0.045, life: 70, maxLife: 70 });
+            this.addRing(x, y - 20, 10, r * 0.6, 160, COLORS.orange, 2, 0.5);
+          }
+          this.shake(isBomb ? 1.1 : 0.6, 70);
+          break;
         }
-        this.shake(isBomb ? 1.1 : 0.6, 70);
+        // Enemy blasts are class-coloured: glob green, geyser/cross/colorRain violet, gallery gold.
+        const cls = ev.attackClass ?? 'normal';
+        const style = CLASS_STYLE[cls];
+        if (kind === 'glob') {
+          this.addRing(x, y - 20, 14, r + 8, 200, COLORS.green, 2.6, 0.5);
+          this.addRing(x, y - 20, 8, Math.round(r * 0.55), 150, COLORS.paper, 2, 0.5);
+          this.sparkBurst(x, y - 24, 7, [COLORS.green, COLORS.paper], 240, 1.8, 0.7);
+          this.shake(0.55, 70);
+          break;
+        }
+        if (kind === 'geyser') {
+          this.addRing(x, y - 14, 16, r * 0.92, 230, style.main, 3.2, 0.5);
+          this.addRing(x, y - 14, 10, r * 0.46, 170, style.light, 2.4, 0.5);
+          // violet spout shooting upward out of the ground marker
+          for (let i = 0; i < 12; i++) {
+            const col = i % 2 === 0 ? style.main : style.light;
+            this.sparks.push({
+              x: this.snap2(x + (Math.random() * 2 - 1) * r * 0.55),
+              y: this.snap2(y - 6 - Math.random() * 12),
+              vx: (Math.random() * 2 - 1) * 46,
+              vy: -260 - Math.random() * 240,
+              gravity: 560,
+              life: 220 + Math.random() * 150,
+              maxLife: 370,
+              size: 6 + Math.round(Math.random() * 2) * 2,
+              color: col,
+              streak: i % 3 === 0,
+            });
+          }
+          if (this.sparks.length > 110) this.sparks.splice(0, this.sparks.length - 110);
+          this.shake(0.7, 80);
+          break;
+        }
+        if (kind === 'cross') {
+          this.addRing(x, y - 18, 14, r * 0.85, 190, style.main, 2.8, 0.5);
+          this.crossMarks.push({
+            x: this.snap2(x), y: this.snap2(y - 20), radius: r * 0.9,
+            life: 200, maxLife: 200, color: style.main, light: style.light,
+          });
+          this.sparkBurst(x, y - 22, 7, [style.main, style.light, COLORS.paper], 260, 1.8, 0.5);
+          this.shake(0.75, 80);
+          break;
+        }
+        if (kind === 'gallery') {
+          // Low rolling gold wave: wide flat ring just above the floor.
+          this.addRing(x, y - 8, 12, r + 16, 190, COLORS.classGold, 2.6, 0.3);
+          this.addRing(x, y - 8, 8, r * 0.6, 150, COLORS.classGoldLight, 2, 0.3);
+          this.sparkBurst(x, y - 8, 5, [COLORS.classGold, COLORS.classGoldLight, COLORS.paper], 170, 1.5, 0.9);
+          this.shake(0.4, 60);
+          break;
+        }
+        if (kind === 'colorRain') {
+          this.addRing(x, y - 16, 12, r * 0.82, 200, style.main, 2.8, 0.55);
+          this.addRing(x, y - 16, 8, r * 0.46, 150, style.light, 2.2, 0.55);
+          this.sparkBurst(x, y - 20, 6, [style.main, style.light, COLORS.paper], 220, 1.7, 0.7);
+          this.shake(0.45, 60);
+          break;
+        }
+        this.addRing(x, y - 18, 14, r + 8, 200, style.main, 2.6, 0.5);
+        this.sparkBurst(x, y - 22, 6, [style.main, style.light, COLORS.paper], 240, 1.8, 0.7);
+        this.shake(0.6, 70);
         break;
       }
       case 'pickupDrop': {
@@ -881,6 +1261,32 @@ export class BattleScene extends Phaser.Scene {
         this.shake(1.8, 220);
         break;
       }
+      case 'entryStart': {
+        // An off-screen lane warning just flipped into a run-in.
+        const col = enemyInkColor(ev.kind);
+        this.sparkBurst(x, y - 8, 6, [COLORS.slate, COLORS.paper, col], 170, 1.5, 0.05);
+        this.addRing(x + (ev.side === 'left' ? 18 : -18), y - 10, 8, 38, 150, col, 2, 0.4);
+        break;
+      }
+      case 'entryDone': {
+        this.sparkBurst(x, y - 6, 3, [COLORS.slate, 0x56617d], 80, 1.2, 0.05);
+        break;
+      }
+      case 'telegraph': {
+        // Enemy windup started: small class-coloured snap at their feet.
+        const style = CLASS_STYLE[ev.attackClass ?? 'normal'];
+        this.addRing(x, y - 10, 10, 44, 200, style.main, 2, 0.42);
+        break;
+      }
+      case 'gallerySweep': {
+        const dir = ev.dir ?? 1;
+        this.addRing(x + dir * 26, y - 10, 12, 62, 210, COLORS.classGold, 2.4, 0.36);
+        break;
+      }
+      case 'shoot': {
+        this.sparkBurst(x, y - 56, 3, [COLORS.green, COLORS.paper], 110, 1.3, 0.2);
+        break;
+      }
       case 'thud': {
         if (ev.heavy) this.shake(0.8, 80);
         break;
@@ -888,6 +1294,21 @@ export class BattleScene extends Phaser.Scene {
       default:
         break;
     }
+  }
+
+  /** Closest living enemy to an event position (for matching poise feedback to its actor). */
+  private nearestEnemy(x: number, y: number): Fighter | null {
+    const sim = this.sim;
+    if (!sim) return null;
+    let best: Fighter | null = null;
+    let bestD = 80 * 80;
+    for (const e of sim.enemies) {
+      if (e.dead) continue;
+      const dx = e.x - x; const dy = e.y - y;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
   }
 
   private snap2(v: number): number {
@@ -990,31 +1411,49 @@ export class BattleScene extends Phaser.Scene {
       const actor = this.actors.get(i);
       if (!actor) continue;
       const x = 640 + (i - (n - 1) / 2) * step;
-      const view: ViewEntity = {
-        id: i + 1, kind, x, y: baseY, z: 0, vz: 0, facing: this.lineupFacing, scale: 1, radius: 24,
-        hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
-        flashMs: 0, dead: false, deathMs: 0, invulnMs: 0, markedMs: 0, stainStacks: 0, shield: 0,
-        armor: false, elite: kind === 'gilded' || kind === 'neon_rusher', isBoss: kind === 'curator', doubleJumped: false, isPlayer: kind === 'rin',
-        poise: 0, poiseMax: kind === 'gilded' ? 70 : kind === 'neon_rusher' ? 50 : kind === 'curator' ? 140 : 0, poiseFortifyMs: 0,
-      };
+      const view = blankView({
+        id: i + 1, kind, x, y: baseY, facing: this.lineupFacing,
+        elite: kind === 'gilded' || kind === 'neon_rusher', isBoss: kind === 'curator', isPlayer: kind === 'rin',
+        poiseMax: kind === 'gilded' ? 70 : kind === 'neon_rusher' ? 50 : kind === 'curator' ? 140 : 0,
+        poise: 0,
+      });
       let time = 300 + i * 250;
-      switch (this.lineupState) {
+      const stateMove = LINEUP_STATE_MOVE[this.lineupState];
+      if (stateMove) {
+        // Pinned special / super / crit move at its representative hit frame.
+        view.state = 'attack';
+        view.attackId = stateMove;
+        view.attackT = lineupAttackT(stateMove);
+        view.attackClass = COMBAT_MOVES[stateMove]?.attackClass ?? 'normal';
+        time = 0;
+      } else switch (this.lineupState) {
         case 'move': view.state = 'move'; view.moving = true; time = 300 + i * 45; break;
         case 'run': view.state = 'run'; view.moving = true; time = 140 + i * 25; break;
         case 'attack': {
-          const atk = LINEUP_ATTACK[kind];
-          view.state = 'attack'; view.attackId = atk.id; view.attackT = atk.t; time = 0; break;
+          const moveId = LINEUP_ATTACK[kind];
+          view.state = 'attack';
+          view.attackId = moveId;
+          view.attackT = lineupAttackT(moveId);
+          view.attackClass = COMBAT_MOVES[moveId]?.attackClass ?? 'normal';
+          time = 0;
+          break;
         }
-        case 'burst': view.state = 'attack'; view.attackId = 'burst'; view.attackT = 200; time = 0; break;
         case 'jump': view.state = 'jump'; view.vz = 1; view.z = 24; time = 0; break;
         case 'guard': view.state = 'guard'; time = 100; break;
         case 'roll': view.state = 'roll'; view.stateMs = 160; time = 0; break;
         case 'pickup': view.state = 'pickup'; view.stateMs = PICKUP_MS * 0.45; time = 0; break;
         case 'parry': view.state = 'guard'; view.parryMs = 200; time = 100; break;
-        case 'crit': view.state = 'attack'; view.attackId = 'crit_sweep'; view.attackT = 270; time = 0; break;
         case 'guardBroken': view.state = 'guardBroken'; view.stateMs = GUARD_BREAK_MS * 0.55; time = 0; break;
         case 'broken': view.state = 'hurt'; view.poise = 0; view.poiseMax = Math.max(1, view.poiseMax ?? 0); view.stateMs = 500; time = 0; break;
-        case 'spawn': view.state = 'spawn'; time = 160; break;
+        case 'death': {
+          // Mid-bounce of the tiered death sequence (before the dissolve starts) so the pose reads clearly.
+          const dur = lineupDeathMs(kind);
+          view.state = 'dead'; view.dead = true; view.hp = 0;
+          view.deathDurationMs = dur; view.deathMs = dur * 0.42; view.deathDir = 1;
+          time = 0;
+          break;
+        }
+        case 'phase': view.state = 'phase'; view.stateMs = 450; time = 260; break;
         case 'hurt': view.state = 'hurt'; view.stateMs = 0; time = 0; break;
         case 'down': view.state = 'down'; view.invulnMs = 300; time = 300; break;
         case 'getup': view.state = 'getup'; view.stateMs = 200; view.invulnMs = 180; time = 100; break;
@@ -1027,8 +1466,10 @@ export class BattleScene extends Phaser.Scene {
   private renderVisuals(dt: number): void {
     const sim = this.sim;
     if (this.parryPoseMs > 0) this.parryPoseMs = Math.max(0, this.parryPoseMs - dt);
+    if (this.guardFlashMs > 0) this.guardFlashMs = Math.max(0, this.guardFlashMs - dt);
     if (this.mode === 'lineup') {
       this.exitLabel.setVisible(false);
+      this.hideWarningHeads();
       this.groundFx.clear();
       this.airFx.clear();
       this.bgBase.setVisible(false);
@@ -1059,7 +1500,9 @@ export class BattleScene extends Phaser.Scene {
       this.drawActorsOverlay(sim);
       this.drawProjectiles(sim);
       this.drawFallingBlasts(sim);
+      this.drawWarnings(sim);
     } else {
+      this.hideWarningHeads();
       this.exitLabel.setVisible(false);
       if (this.showcaseActor) this.showcaseActor.hiddenShadow = false;
       this.drawShowcase();
@@ -1117,12 +1560,7 @@ export class BattleScene extends Phaser.Scene {
   private drawShowcase(): void {
     if (!this.showcaseActor) return;
     this.showcaseActor.extraScale = 2;
-    const fake: ViewEntity = {
-      id: -7, kind: 'rin', x: 1002, y: 624, z: 0, vz: 0, facing: -1, scale: 1, radius: 24,
-      hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
-      flashMs: 0, dead: false, deathMs: 0, invulnMs: 0, markedMs: 0, stainStacks: 0, shield: 0,
-      armor: false, elite: false, isBoss: false, doubleJumped: false, isPlayer: true,
-    };
+    const fake = blankView({ id: -7, kind: 'rin', x: 1002, y: 624, facing: -1, isPlayer: true });
     this.showcaseActor.update(fake, 16.7, this.clockMs);
   }
 
@@ -1153,24 +1591,31 @@ export class BattleScene extends Phaser.Scene {
       g.fillRect(cx - 6, cy - r, 12, 4); g.fillRect(cx - 6, cy + r, 12, 4);
     }
     for (const z of sim.zones) this.drawZone(g, z);
-    for (const b of sim.blasts) this.drawBlastMarker(g, b);
+    for (const b of sim.blasts) this.drawBlastMarker(g, b, sim);
     this.drawExitGate(g, sim);
     for (const e of sim.enemies) {
       if (e.dead) continue;
       if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
-        this.drawTelegraph(g, e, e.attack.id, e.attack.def.startup, e.attack.t);
+        this.drawTelegraph(g, e, e.attack.id, e.attack.def, e.attack.t, sim);
       } else if (e.state === 'phase') {
         g.lineStyle(4, COLORS.magenta, 0.35);
         g.strokeRect(this.snap2(e.x) - 86, this.snap2(e.y) - 22, 172, 44);
       }
-      // Spawn ink puddle while an enemy materialises.
-      if (e.state === 'spawn') {
-        const ex = this.snap2(e.x); const ey = this.snap2(e.y);
-        const pulse = Math.floor(this.clockMs / 120) % 2;
-        g.fillStyle(COLORS.ink, 0.62);
-        g.fillRect(ex - 22, ey - 4, 44, 8);
-        g.fillStyle(enemyInkColor(e.kind), 0.75);
-        g.fillRect(ex - 14 - pulse * 4, ey - 2, 28 + pulse * 8, 4);
+      // Side-lane entry: floor lane marker for enemies still in their off-screen edge warning.
+      if (e.state === 'spawn' && e.entry && !e.entry.entering && e.entry.warnMs > 0) {
+        const side = e.entry.side;
+        const ly = this.snap2(e.entry.targetY);
+        const col = e.isBoss ? COLORS.classRed : enemyInkColor(e.kind);
+        const blink = Math.floor(this.clockMs / 130) % 2 === 0;
+        const len = 44 + (blink ? 8 : 0);
+        const dir: 1 | -1 = side === 'left' ? 1 : -1;
+        g.fillStyle(COLORS.ink, 0.55);
+        g.fillRect(side === 'left' ? 0 : VIEW_W - len - 4, ly + 6, len + 4, 12);
+        g.fillStyle(col, blink ? 0.85 : 0.45);
+        g.fillRect(side === 'left' ? 0 : VIEW_W - len, ly + 9, len, 4);
+        const cx = side === 'left' ? 30 : VIEW_W - 30;
+        strokeChevronBlocks(g, cx, ly + 11, dir, 3, col, blink ? 0.95 : 0.55);
+        if (e.isBoss) strokeChevronBlocks(g, cx + dir * 14, ly + 11, dir, 3, COLORS.yellow, 0.95);
       }
       // Phase-2 Curator aura: pulsing magenta braces under the boss so the phase change reads in Canvas too.
       if (e.isBoss && e.ai.boss?.phase === 2 && e.state !== 'phase') {
@@ -1245,96 +1690,328 @@ export class BattleScene extends Phaser.Scene {
     g.strokeRect(z.x - rx, z.y - ry, rx * 2, ry * 2);
   }
 
-  private drawBlastMarker(g: Phaser.GameObjects.Graphics, b: TimedBlast): void {
+  /** Ground warning marker for a timed blast; colour + shape encode its attack class. */
+  private drawBlastMarker(g: Phaser.GameObjects.Graphics, b: TimedBlast, sim: CombatSim): void {
     const isPlayer = b.source === 'player';
-    const col = isPlayer ? (b.kind === 'bomb' ? COLORS.yellow : COLORS.cyan) : b.kind === 'glob' ? COLORS.green : COLORS.magenta;
-    const progress = Math.min(1, b.elapsedMs / b.delayMs);
-    const rx = this.snap2(b.radius); const ry = this.snap2(b.radius * 0.42);
-    g.fillStyle(col, isPlayer ? 0.07 : 0.07 + 0.08 * progress);
-    g.fillRect(b.x - rx, b.y - ry, rx * 2, ry * 2);
-    g.lineStyle(4, col, isPlayer ? 0.5 : 0.55 + 0.25 * progress);
-    g.strokeRect(b.x - rx, b.y - ry, rx * 2, ry * 2);
-    if (!isPlayer) {
-      const inner = 1 - progress * 0.94;
-      g.lineStyle(2, COLORS.paper, 0.22 + 0.28 * progress);
-      g.strokeRect(b.x - Math.round(rx * inner), b.y - Math.round(ry * inner), Math.round(rx * 2 * inner), Math.round(ry * 2 * inner));
-    } else {
+    const progress = Math.max(0, Math.min(1, b.elapsedMs / Math.max(1, b.delayMs)));
+    const bx = this.snap2(b.x);
+    const by = this.snap2(b.y);
+    const rx = Math.max(8, this.snap2(b.radius));
+    const ry = Math.max(6, this.snap2(b.radius * 0.42));
+
+    if (isPlayer) {
+      // Player paint puddle (cyan) and Chroma Bomb (yellow) keep their original markers.
+      const col = b.kind === 'bomb' ? COLORS.yellow : COLORS.cyan;
+      g.fillStyle(col, 0.07);
+      g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
+      g.lineStyle(4, col, 0.5);
+      g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
       const k = 0.35 + 0.55 * progress;
       g.fillStyle(col, 0.14 * progress);
-      g.fillRect(b.x - Math.round(rx * k), b.y - Math.round(ry * k), Math.round(rx * 2 * k), Math.round(ry * 2 * k));
+      g.fillRect(bx - Math.round(rx * k), by - Math.round(ry * k), Math.round(rx * 2 * k), Math.round(ry * 2 * k));
+      return;
     }
+
+    const cls: AttackClass = b.attackClass ?? 'normal';
+    const style = CLASS_STYLE[cls];
+    // Blink near detonation so the timing reads.
+    const pulse = progress > 0.72 ? (Math.floor(this.clockMs / 70) % 2 === 0 ? 1 : 0.68) : 1;
+    const a = (0.72 + 0.28 * progress) * pulse;
+
+    if (b.kind === 'glob') {
+      // Normal glob: green rectangle with a shrinking paper timer box (existing behaviour).
+      g.fillStyle(COLORS.green, 0.07 + 0.08 * progress);
+      g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
+      g.lineStyle(4, COLORS.green, 0.55 + 0.25 * progress);
+      g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
+      const inner = 1 - progress * 0.94;
+      g.lineStyle(2, COLORS.paper, 0.22 + 0.28 * progress);
+      g.strokeRect(bx - Math.round(rx * inner), by - Math.round(ry * inner), Math.round(rx * 2 * inner), Math.round(ry * 2 * inner));
+      return;
+    }
+
+    if (b.kind === 'geyser') {
+      // PURPLE: filled ground diamond + dashed rings + inner shrinking timer square.
+      fillDiamond(g, bx, by, rx, style.main, (0.10 + 0.16 * progress) * pulse);
+      strokeEllipseBlocks(g, bx, by, rx * 0.84, ry * 0.84, 18, 5, style.main, 0.75 * a, progress * 2.4);
+      strokeEllipseBlocks(g, bx, by, rx * 1.02, ry * 1.02, 16, 4, style.light, 0.55 * a, -progress * 1.8);
+      const inner = Math.max(0.12, 1 - progress * 0.9);
+      const iw = Math.max(4, Math.round((rx * inner) / 2) * 2);
+      const ih = Math.max(4, Math.round((ry * inner) / 2) * 2);
+      g.lineStyle(4, style.light, 0.9 * pulse);
+      g.strokeRect(bx - iw, by - ih, iw * 2, ih * 2);
+      fillDiamond(g, bx, by, 8, style.light, 0.9 * pulse);
+      return;
+    }
+
+    if (b.kind === 'cross') {
+      // PURPLE: square field with X-slash lines growing to the corners.
+      const hw = Math.max(10, this.snap2(rx * 0.78));
+      const hh = Math.max(8, this.snap2(ry * 0.82));
+      g.fillStyle(style.main, (0.09 + 0.14 * progress) * pulse);
+      g.fillRect(bx - hw, by - hh, hw * 2, hh * 2);
+      g.lineStyle(4, style.main, (0.72 + 0.28 * progress) * pulse);
+      g.strokeRect(bx - hw, by - hh, hw * 2, hh * 2);
+      const grow = 0.45 + 0.55 * progress;
+      strokeXBlocks(g, bx, by, hw * grow, hh * grow, style.light, 0.95 * pulse, 4, 10);
+      g.fillStyle(style.light, 0.9 * pulse);
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        g.fillRect(bx + sx * hw - (sx > 0 ? 0 : 4), by + sy * hh - (sy > 0 ? 0 : 4), 4, 4);
+      }
+      return;
+    }
+
+    if (b.kind === 'gallery') {
+      // YELLOW: low horizontal floor stripe with marching chevrons pointing away from the Curator.
+      const boss = sim.enemies.find((e) => e.kind === 'curator' && !e.dead);
+      const dir: 1 | -1 = boss && Math.abs(bx - boss.x) > 6 ? (bx >= boss.x ? 1 : -1) : 1;
+      const halfW = rx; const h = 22;
+      g.fillStyle(style.main, (0.10 + 0.16 * progress) * pulse);
+      g.fillRect(bx - halfW, by - h / 2, halfW * 2, h);
+      const fillW = Math.round((halfW * 2 * progress) / 2) * 2;
+      g.fillStyle(style.light, 0.18 + 0.16 * progress);
+      g.fillRect(dir > 0 ? bx - halfW : bx + halfW - fillW, by - h / 2 + 2, fillW, h - 4);
+      g.lineStyle(3, style.main, (0.78 + 0.22 * progress) * pulse);
+      g.strokeRect(bx - halfW, by - h / 2, halfW * 2, h);
+      const drift = Math.floor(this.clockMs / 90) % 4;
+      for (let i = 0; i < 3; i++) {
+        const span = halfW * 2 - 30;
+        const frac = (i / 3 + drift * 0.04) % 1;
+        const cxp = bx - halfW + 15 + (dir > 0 ? frac : 1 - frac) * span;
+        strokeChevronBlocks(g, cxp, by, dir, 3, style.light, 0.85 * pulse);
+      }
+      return;
+    }
+
+    if (b.kind === 'colorRain') {
+      // PURPLE: square rain marker with inner timer box and falling drop pips.
+      const halfW = Math.max(12, this.snap2(rx * 0.72));
+      const halfH = Math.max(10, this.snap2(ry * 0.78));
+      g.fillStyle(style.main, (0.09 + 0.14 * progress) * pulse);
+      g.fillRect(bx - halfW, by - halfH, halfW * 2, halfH * 2);
+      g.lineStyle(4, style.main, (0.75 + 0.25 * progress) * pulse);
+      g.strokeRect(bx - halfW, by - halfH, halfW * 2, halfH * 2);
+      const inner = Math.max(0.18, 1 - progress * 0.86);
+      const iw = Math.max(4, Math.round((halfW * inner) / 2) * 2);
+      const ih = Math.max(4, Math.round((halfH * inner) / 2) * 2);
+      g.lineStyle(2, style.light, 0.7 * pulse);
+      g.strokeRect(bx - iw, by - ih, iw * 2, ih * 2);
+      for (let i = 0; i < 3; i++) {
+        const dx = this.snap2(bx + (i - 1) * Math.max(10, halfW * 0.52));
+        const ph = (progress * 1.5 + i * 0.33) % 1;
+        const dy = this.snap2(by - halfH * 0.55 + ph * halfH * 1.05);
+        g.fillStyle(style.light, 0.95 * pulse);
+        g.fillRect(dx - 3, dy - 4, 6, 10);
+        g.fillRect(dx - 1, dy - 8, 2, 4);
+      }
+      return;
+    }
+
+    // Fallback (future enemy blasts): class-coloured rectangle with shrinking inner timer.
+    g.fillStyle(style.main, 0.08 + 0.1 * progress);
+    g.fillRect(bx - rx, by - ry, rx * 2, ry * 2);
+    g.lineStyle(4, style.main, (0.6 + 0.3 * progress) * pulse);
+    g.strokeRect(bx - rx, by - ry, rx * 2, ry * 2);
+    const inner = 1 - progress * 0.94;
+    g.lineStyle(2, style.light, 0.25 + 0.3 * progress);
+    g.strokeRect(bx - Math.round(rx * inner), by - Math.round(ry * inner), Math.round(rx * 2 * inner), Math.round(ry * 2 * inner));
   }
 
-  private drawTelegraph(g: Phaser.GameObjects.Graphics, e: Fighter, moveId: string, startup: number, t: number): void {
-    const k = Math.min(1, t / startup);
-    const def = COMBAT_MOVES[moveId];
-    if (!def) return;
-    const alpha = 0.09 + 0.10 * k;
-    const dir = e.facing;
-    const drawRectWarn = (cx: number, cy: number, w: number, h: number, col: number): void => {
-      const x = this.snap2(cx - w / 2); const y = this.snap2(cy - h / 2);
-      g.fillStyle(col, alpha);
-      g.fillRect(x, y, w, h);
-      g.fillStyle(col, 0.12 + 0.16 * k);
-      g.fillRect(x, y, Math.round(w * k / 2) * 2, h);
-      g.lineStyle(4, col, 0.6 + 0.3 * k);
-      g.strokeRect(x, y, w, h);
+  /** Class-coloured ground windup telegraphs for every enemy move (normal / purple / red / yellow). */
+  private drawTelegraph(g: Phaser.GameObjects.Graphics, e: Fighter, moveId: string, def: MoveDef, t: number, sim: CombatSim): void {
+    const k = Math.max(0, Math.min(1, t / Math.max(1, def.startup)));
+    const dir: 1 | -1 = e.facing;
+    const cls: AttackClass = def.attackClass ?? 'normal';
+    const style = CLASS_STYLE[cls];
+    const pulse = k > 0.68 && Math.floor(this.clockMs / 90) % 2 === 0 ? 0.72 : 1;
+
+    const drawRectWarn = (cx: number, cy: number, w: number, h: number, col: number, opts: { light?: number; chevrons?: boolean; big?: boolean } = {}): void => {
+      const sw = Math.max(8, Math.round(w / 2) * 2);
+      const sh = Math.max(8, Math.round(h / 2) * 2);
+      const x = this.snap2(cx - sw / 2);
+      const y = this.snap2(cy - sh / 2);
+      const light = opts.light ?? COLORS.paper;
+      g.fillStyle(col, ((opts.big ? 0.13 : 0.09) + 0.11 * k) * pulse);
+      g.fillRect(x, y, sw, sh);
+      // progress sweep from the attacker toward the strike end
+      const fillW = Math.round((sw * k) / 2) * 2;
+      g.fillStyle(light, (0.10 + 0.15 * k) * pulse);
+      g.fillRect(dir > 0 ? x : x + sw - fillW, y, fillW, sh);
+      if (fillW > 4 && fillW < sw - 4) {
+        g.fillStyle(light, 0.55 * pulse);
+        g.fillRect(dir > 0 ? x + fillW - 4 : x + sw - fillW, y, 4, sh);
+      }
+      g.lineStyle(4, col, (0.64 + 0.3 * k) * pulse);
+      g.strokeRect(x, y, sw, sh);
+      if (opts.big) {
+        g.lineStyle(2, light, (0.42 + 0.35 * k) * pulse);
+        g.strokeRect(x + 6, y + 6, sw - 12, sh - 12);
+      }
+      if (opts.chevrons && sw >= 80) {
+        const n = sw >= 240 ? 4 : sw >= 140 ? 3 : 2;
+        const cyMid = y + Math.round(sh / 4) * 2;
+        const slide = (Math.floor(this.clockMs / 100) % 3) * 3;
+        for (let i = 0; i < n; i++) {
+          const frac = (i + 0.5) / n;
+          const px = dir > 0 ? x + 16 + frac * (sw - 32) : x + sw - 16 - frac * (sw - 32);
+          strokeChevronBlocks(g, px + dir * slide, cyMid, dir, 3, light, (0.5 + 0.32 * k) * pulse);
+        }
+      }
     };
+
     switch (moveId) {
       case 'dull_swing':
-      case 'gilded_slam':
-        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 44, COLORS.red);
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 54, COLORS.red, { light: COLORS.paper });
         break;
-      case 'rusher_dash':
-      case 'neon_dash': {
-        const len = (def.moveSpeed ?? 600) * (def.active / 1000) + 40;
-        drawRectWarn(e.x + dir * (20 + len / 2), e.y, len, 52, COLORS.magenta);
+      case 'gilded_slam':
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, 52, COLORS.orange, { light: COLORS.yellow });
+        break;
+      case 'can_crusher':
+        // RED guard-breaker: wide hot-red front cone/rect.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width + 12, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        break;
+      case 'fault_line': {
+        // RED guard-breaker: long fault lane with a gold crack running down the middle.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        const x0 = this.snap2(e.x + dir * 18);
+        const x1 = this.snap2(e.x + dir * (def.offset + def.width / 2 - 10));
+        const segs = 9;
+        for (let i = 0; i <= segs; i++) {
+          if (i / segs > 0.12 + k * 0.88) break;
+          const px = this.snap2(x0 + ((x1 - x0) * i) / segs);
+          const py = this.snap2(e.y + (i % 2 === 0 ? -8 : 8));
+          g.fillStyle(COLORS.ink, 0.7);
+          g.fillRect(px - 6, py - 6, 12, 12);
+          g.fillStyle(COLORS.classGold, 0.9 * pulse);
+          g.fillRect(px - 4, py - 4, 8, 8);
+        }
         break;
       }
-      case 'boss_slam': {
-        const cx = e.x + dir * def.offset;
-        drawRectWarn(cx, (FLOOR_MIN_Y + FLOOR_MAX_Y) / 2 + 8, def.width, FLOOR_MAX_Y - FLOOR_MIN_Y + 64, COLORS.magenta);
+      case 'verdict':
+        // RED guard-breaker: huge front slam zone with a gold inner core.
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth, COLORS.classRed, { light: COLORS.classGold, chevrons: true, big: true });
+        g.lineStyle(3, COLORS.classGold, (0.5 + 0.35 * k) * pulse);
+        g.strokeRect(this.snap2(e.x + dir * def.offset - 64), this.snap2(e.y - 46), 128, 92);
+        break;
+      case 'slide_sweep': {
+        // YELLOW jump-only: low gold forward lane.
+        const len = (def.moveSpeed ?? 560) * (def.active / 1000) + 72;
+        drawRectWarn(e.x + dir * (24 + len / 2), e.y, len, 52, COLORS.classGold, { light: COLORS.classGoldLight, chevrons: true });
+        break;
+      }
+      case 'rusher_dash': {
+        const len = (def.moveSpeed ?? 600) * (def.active / 1000) + 44;
+        drawRectWarn(e.x + dir * (20 + len / 2), e.y, len, 52, COLORS.magenta, { chevrons: true });
+        break;
+      }
+      case 'neon_dash': {
+        const len = (def.moveSpeed ?? 600) * (def.active / 1000) + 44;
+        drawRectWarn(e.x + dir * (20 + len / 2), e.y, len, 52, COLORS.green, { chevrons: true });
         break;
       }
       case 'boss_sweep':
-        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth + 16, COLORS.orange);
+        drawRectWarn(e.x + dir * def.offset, e.y, def.width, def.depth + 8, COLORS.orange, { chevrons: true });
         break;
       case 'boss_charge': {
         const len = (def.moveSpeed ?? 800) * (def.active / 1000);
         const x0 = e.x + dir * 30; let x1 = x0 + dir * len;
         x1 = Math.max(40, Math.min(1240, x1));
-        drawRectWarn((x0 + x1) / 2, e.y, Math.abs(x1 - x0), 64, COLORS.magenta);
+        drawRectWarn((x0 + x1) / 2, e.y, Math.abs(x1 - x0), 64, COLORS.magenta, { chevrons: true });
         break;
       }
-      default: break;
+      case 'sticky_geyser': {
+        // PURPLE roll-breaker: target circle marker at the geyser blast spot.
+        const tx = this.snap2(e.attack?.targetX ?? Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, e.x + dir * 140)));
+        const ty = this.snap2(e.attack?.targetY ?? e.y);
+        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, 0.55 + 0.3 * k, 6, 4);
+        strokeEllipseBlocks(g, tx, ty, 78, 32, 20, 6, COLORS.classViolet, 0.85 * pulse, k * 2.4);
+        strokeEllipseBlocks(g, tx, ty, 62, 25, 14, 4, COLORS.classVioletLight, 0.85 * pulse, -k * 1.8);
+        fillDiamond(g, tx, ty, 12, COLORS.classVioletLight, 0.85 * pulse);
+        fillDiamond(g, tx, ty, 6, COLORS.ink, 0.95);
+        break;
+      }
+      case 'neon_cross': {
+        // PURPLE roll-breaker: diamond/square target marker with pre-drawn X slashes.
+        const tx = this.snap2(e.attack?.targetX ?? Math.max(ARENA_MIN_X + 36, Math.min(ARENA_MAX_X - 36, e.x + dir * 140)));
+        const ty = this.snap2(e.attack?.targetY ?? e.y);
+        strokeDottedLink(g, e.x + dir * 20, e.y - 44, tx, ty - 10, COLORS.classViolet, 0.55 + 0.3 * k, 6, 4);
+        strokeEllipseBlocks(g, tx, ty, 82, 32, 18, 4, COLORS.classViolet, 0.55 + 0.3 * k, k * 2, 3);
+        strokeXBlocks(g, tx, ty, 56, 24, COLORS.classViolet, 0.9 * pulse, 4, 10);
+        strokeXBlocks(g, tx, ty, 34, 15, COLORS.classVioletLight, 0.95 * pulse, 4, 12);
+        fillDiamond(g, tx, ty, 10, COLORS.classVioletLight, 0.9 * pulse);
+        fillDiamond(g, tx, ty, 5, COLORS.ink, 0.95);
+        break;
+      }
+      case 'color_rain': {
+        // PURPLE roll-breaker: vertical sky-drop lines above each timed rain marker.
+        for (const b of sim.blasts) {
+          if (b.source !== 'enemy' || b.kind !== 'colorRain') continue;
+          const bx = this.snap2(b.x); const by = this.snap2(b.y);
+          const top = Math.max(170, by - 300);
+          for (let yy = top; yy < by - 30; yy += 28) {
+            const shimmer = (Math.floor(this.clockMs / 70 + yy / 14) % 2) * 8;
+            g.fillStyle(COLORS.classViolet, 0.3 + 0.3 * k);
+            g.fillRect(bx - 2, yy + shimmer, 4, 12);
+            g.fillStyle(COLORS.classVioletLight, 0.4 + 0.3 * k);
+            g.fillRect(bx - 3, yy + shimmer + 10, 6, 4);
+          }
+          fillDiamond(g, bx, by, 12, COLORS.classVioletLight, 0.85 * pulse);
+          fillDiamond(g, bx, by, 6, COLORS.ink, 0.95);
+        }
+        break;
+      }
+      case 'gallery_sweep': {
+        // YELLOW jump-only: low gold lane stripe from the boss along the wave path.
+        const gal = sim.blasts.find((b) => b.source === 'enemy' && b.kind === 'gallery');
+        const laneY = this.snap2(gal?.y ?? e.y);
+        const startX = this.snap2(e.x + dir * 66);
+        const len = 360;
+        const x = dir > 0 ? startX : startX - len;
+        g.fillStyle(COLORS.classGold, (0.08 + 0.09 * k) * pulse);
+        g.fillRect(x, laneY - 12, len, 24);
+        g.lineStyle(3, COLORS.classGold, (0.55 + 0.3 * k) * pulse);
+        g.strokeRect(x, laneY - 12, len, 24);
+        const drift = (this.clockMs / 700) % 1;
+        for (let i = 0; i < 4; i++) {
+          const tpos = (i / 4 + drift) % 1;
+          const cx = startX + dir * (24 + tpos * (len - 48));
+          strokeChevronBlocks(g, cx, laneY, dir, 3, COLORS.classGoldLight, 0.65 + 0.25 * k);
+        }
+        break;
+      }
+      default:
+        // Safety net for any future classed melee move: class-coloured front rectangle.
+        if (cls !== 'normal' && def.width > 0) {
+          drawRectWarn(e.x + dir * def.offset, e.y, def.width, Math.max(44, def.depth), style.main, { light: style.light, chevrons: true });
+        }
+        break;
     }
   }
 
-  // ── overlay layer (bars, status, projectiles) ────────────────────────────
+  // ── overlay layer (health strips, diegetic defense, class badges, entry FX, warnings) ──
 
   private drawActorsOverlay(sim: CombatSim): void {
     const g = this.airFx;
+    this.drawPlayerGuard(g, sim);
     for (const e of sim.enemies) {
       if (e.dead || e.state === 'spawn') continue;
       const height = PIXEL_HEIGHT[e.kind];
       const topY = this.snap2(e.y - e.z - height - 12);
       const w = e.elite || e.isBoss ? 54 : 32;
-      if (!e.isBoss && (e.hp < e.maxHp || e.poiseMax > 0 || e.elite)) {
+      // Simple health strip for non-boss enemies (strong enemies no longer carry a second HUD poise bar).
+      if (!e.isBoss && (e.hp < e.maxHp || e.elite)) {
         const x = this.snap2(e.x - w / 2);
         g.fillStyle(COLORS.ink, 0.9);
-        g.fillRect(x - 2, topY - 2, w + 4, e.poiseMax > 0 ? 13 : 8);
+        g.fillRect(x - 2, topY - 2, w + 4, 8);
         g.fillStyle(e.elite ? COLORS.yellow : COLORS.magenta, 1);
         g.fillRect(x, topY, Math.max(0, Math.round((w * Math.max(0, e.hp / e.maxHp)) / 2) * 2), 4);
-        if (e.poiseMax > 0) {
-          // Poise bar: cyan while breakable, pulsing paper while fortified, red flash when broken (empty).
-          const fortified = e.poiseFortifyMs > 0;
-          const ratio = fortified ? 1 : Math.max(0, Math.min(1, e.poise / e.poiseMax));
-          g.fillStyle(COLORS.ink, 0.95);
-          g.fillRect(x, topY + 5, w, 4);
-          const col = fortified ? (Math.floor(this.clockMs / 170) % 2 === 0 ? COLORS.paper : COLORS.slate) : COLORS.cyan;
-          g.fillStyle(col, 1);
-          g.fillRect(x, topY + 5, Math.max(0, Math.round((w * ratio) / 2) * 2), 4);
-        }
+      }
+      // Strong enemies: diegetic poise shards / golden shell / broken fragments around the torso.
+      if (e.poiseMax > 0) this.drawEnemyPoise(g, e);
+      // Windup class badge above the strip: normal / roll-breaker (X) / guard-breaker (!) / jump-only (^).
+      if (e.state === 'attack' && e.attack && e.attack.t < e.attack.def.startup) {
+        const cls: AttackClass = e.attack.def.attackClass ?? 'normal';
+        this.drawClassBadge(g, this.snap2(e.x), this.snap2(topY - 24), cls, e.attack.t / Math.max(1, e.attack.def.startup));
       }
       if (e.markedMs > 0) {
         g.fillStyle(COLORS.magenta, 1);
@@ -1354,6 +2031,419 @@ export class BattleScene extends Phaser.Scene {
         g.fillStyle(0x9ce6ff, 0.9);
         g.fillRect(e.x - 2, topY - 12, 4, 4);
       }
+    }
+    this.drawEntryFx(g, sim);
+  }
+
+  /**
+   * Diegetic guard meter around Rin:
+   *  - guarding: 6 chunky arc segments around the torso (cyan → gold → pulsing red as stagger climbs, gone as it fills)
+   *  - guardBroken: the ring shatters outward in red/paper shards
+   *  - not guarding but stagger remains: a small cracked shield icon beside Rin fading with the stagger
+   */
+  private drawPlayerGuard(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    const p = sim.player;
+    if (p.dead) return;
+    const stagger = Math.max(0, Math.min(GUARD_STAGGER_MAX, sim.guardStagger));
+    const cx = this.snap2(p.x);
+    const cy = this.snap2(p.y - p.z - 60);
+    const rx = 60; const ry = 22;
+
+    if (p.state === 'guardBroken') {
+      const k = 1 - Math.max(0, Math.min(1, p.stateMs / GUARD_BREAK_MS));
+      const alpha = Math.max(0, 1 - k * 0.85);
+      const flash = k < 0.3;
+      for (let i = 0; i < 12; i++) {
+        const ang = (Math.PI * 2 * i) / 12 + 0.26;
+        const dist = 1 + k * 1.9;
+        const px = this.snap2(cx + Math.cos(ang) * rx * dist * 1.12);
+        const py = this.snap2(cy + Math.sin(ang) * ry * dist + k * k * 54);
+        const sz = i % 2 === 0 ? 8 : 6;
+        g.fillStyle(COLORS.ink, 0.85 * alpha);
+        g.fillRect(px - sz / 2 - 2, py - sz / 2 - 2, sz + 4, sz + 4);
+        g.fillStyle(i % 3 === 0 ? COLORS.classRed : flash ? COLORS.paper : COLORS.red, alpha);
+        g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+      }
+      if (k < 0.35) {
+        g.lineStyle(4, COLORS.classRed, 0.85 * (1 - k / 0.35));
+        g.strokeEllipse(cx, cy, rx * 2.1, ry * 2.1);
+      }
+      return;
+    }
+
+    if (p.state === 'guard') {
+      const integrity = Math.max(0, Math.min(1, 1 - stagger / GUARD_STAGGER_MAX));
+      const fresh = sim.guardFreshMs > 0;
+      const hitFlash = this.guardFlashMs > 0;
+      const pulse = Math.floor(this.clockMs / 110) % 2 === 0;
+      const col = fresh ? (pulse ? COLORS.paper : COLORS.yellow)
+        : stagger >= 70 ? (pulse ? COLORS.classRed : 0xff9aa6)
+        : stagger >= 40 ? COLORS.amber : COLORS.cyan;
+      const segs = 6;
+      const filled = integrity * segs;
+      for (let s = 0; s < segs; s++) {
+        const mid = -Math.PI / 2 + (Math.PI * 2 * s) / segs;
+        const halfSpan = (Math.PI * 2 / segs) * 0.37;
+        const segFill = Math.max(0, Math.min(1, filled - s));
+        if (segFill <= 0.02) continue;
+        const blocks = 4;
+        for (let j = 0; j < blocks; j++) {
+          const tp = j / (blocks - 1);
+          if (segFill < 1 && tp > segFill + 0.06) continue;
+          const ang = mid - halfSpan + halfSpan * 2 * tp;
+          const px = this.snap2(cx + Math.cos(ang) * rx);
+          const py = this.snap2(cy + Math.sin(ang) * ry);
+          const sz = j === 1 || j === 2 ? 8 : 6;
+          g.fillStyle(COLORS.ink, 0.92);
+          g.fillRect(px - sz / 2 - 2, py - sz / 2 - 2, sz + 4, sz + 4);
+          g.fillStyle(hitFlash ? COLORS.white : col, 0.96);
+          g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+          if (segFill < 1 && j === 1) {
+            g.fillStyle(COLORS.ink, 0.95);
+            g.fillRect(px - 2, py - 2, 4, 4);
+          }
+        }
+      }
+      // Critical-stagger ember orbiting just outside the ring.
+      if (stagger >= 70) {
+        const ang = -Math.PI / 2 + Math.PI * (pulse ? 0.5 : 1.5);
+        g.fillStyle(COLORS.classRed, 0.95);
+        g.fillRect(this.snap2(cx + Math.cos(ang) * (rx + 10)) - 3, this.snap2(cy + Math.sin(ang) * (ry + 12)) - 3, 6, 6);
+      }
+      return;
+    }
+
+    // Not guarding: lingering stagger decays as a small cracked shield icon beside Rin.
+    if (stagger > 0.5) {
+      const ratio = 1 - stagger / GUARD_STAGGER_MAX; // remaining guard integrity
+      const sev = stagger >= 70 ? 2 : stagger >= 40 ? 1 : 0;
+      const col = sev === 2 ? COLORS.classRed : sev === 1 ? COLORS.amber : COLORS.cyan;
+      const alpha = Math.max(0.45, Math.min(1, 0.5 + stagger / 100));
+      const bob = Math.floor(this.clockMs / 260) % 2 === 0 ? 0 : -2;
+      const ix = this.snap2(p.x + 44);
+      const iy = this.snap2(p.y - p.z - 84 + bob);
+      this.drawShieldIcon(g, ix, iy, col, ratio, sev, alpha);
+    }
+  }
+
+  /** Cracked kite-shield icon beside Rin: dark die-cut backing, fill level = guard integrity, cracks by severity. */
+  private drawShieldIcon(g: Phaser.GameObjects.Graphics, ix: number, iy: number, col: number, integrity: number, sev: number, alpha: number): void {
+    const widths = [24, 24, 24, 24, 24, 24, 20, 16, 12, 8];
+    const rows = widths.length; // 10 rows × 4 px = 40 px tall, 24 px wide
+    const top = iy - rows * 2;
+    // ink die-cut backing (4 px wider + extra caps)
+    g.fillStyle(COLORS.ink, 0.92 * alpha);
+    for (let r = 0; r < rows; r++) g.fillRect(ix - widths[r]! / 2 - 4, top - 2 + r * 4, widths[r]! + 8, 4);
+    g.fillRect(ix - 10, top - 6, 20, 4);
+    g.fillRect(ix - 6, top + rows * 4 - 2, 12, 4);
+    const litRows = Math.ceil(Math.max(0, Math.min(1, integrity)) * rows);
+    for (let r = 0; r < rows; r++) {
+      const w = widths[r]!;
+      const on = r >= rows - litRows;
+      g.fillStyle(on ? col : COLORS.slate, on ? alpha : 0.45 * alpha);
+      g.fillRect(ix - w / 2, top + r * 4, w, 4);
+    }
+    // bright edge where the filled section ends
+    if (litRows > 0 && litRows < rows) {
+      const rEdge = rows - litRows;
+      g.fillStyle(COLORS.paper, 0.85 * alpha);
+      g.fillRect(ix - widths[rEdge]! / 2, top + rEdge * 4, widths[rEdge]!, 2);
+    }
+    // dark inner sheen for readability on bright floors? keep light top-left glint
+    g.fillStyle(COLORS.paper, 0.35 * alpha);
+    g.fillRect(ix - 8, top + 3, 3, 10);
+    // cracks grow with stagger severity
+    g.fillStyle(COLORS.ink, 0.96 * alpha);
+    g.fillRect(ix - 2, top - 2, 4, 8);
+    g.fillRect(ix, top + 6, 4, 6);
+    g.fillRect(ix - 4, top + 12, 6, 4);
+    g.fillRect(ix - 2, top + 16, 4, 5);
+    if (sev >= 1) {
+      g.fillRect(ix - 10, top + 10, 6, 4);
+      g.fillRect(ix - 12, top + 14, 4, 6);
+      g.fillRect(ix + 4, top + 4, 6, 4);
+    }
+    if (sev >= 2) {
+      g.fillRect(ix + 4, top + 18, 6, 4);
+      g.fillRect(ix + 6, top + 22, 4, 8);
+      g.fillRect(ix - 10, top + 24, 6, 4);
+      g.fillRect(ix - 4, top + 28, 8, 4);
+    }
+  }
+
+  /**
+   * Diegetic poise for strong enemies (poiseMax > 0):
+   *  - 6 crystal shards orbit the torso; they crack/gap and shift cyan → gold → red as poise drains
+   *  - poiseFortifyMs > 0: solid pulsing golden shell around the body with a padlock
+   *  - poise <= 0: shattered fragments scatter away (the sim emits BREAK! separately)
+   */
+  private drawEnemyPoise(g: Phaser.GameObjects.Graphics, e: Fighter): void {
+    const sf = e.isBoss ? 1.5 : e.kind === 'gilded' ? 1.08 : 1.0;
+    const cx = this.snap2(e.x);
+    const cy = this.snap2(e.y - e.z - Math.round(56 * sf));
+    const rx = Math.round((44 * sf) / 2) * 2;
+    const ry = Math.round((15 * sf) / 2) * 2;
+    const ratio = Math.max(0, Math.min(1, e.poise / Math.max(1, e.poiseMax)));
+
+    if (ratio <= 0) {
+      // Broken: fragments blown off the torso settle around the body (kept until poise restores).
+      const since = this.clockMs - (this.poiseBreakAt.get(e.id) ?? -9999);
+      const burst = Math.max(0, Math.min(1, since / 380));
+      const flicker = Math.floor(this.clockMs / 150) % 2 === 0 ? 1 : 0.72;
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI / 2 + (Math.PI * 2 * i) / 6 + 0.3;
+        const dist = 0.85 + burst * 0.85 + (i % 2) * 0.22;
+        const px = this.snap2(cx + Math.cos(ang) * rx * dist);
+        const py = this.snap2(cy + Math.sin(ang) * ry * dist + burst * 22 + (i % 3) * 4);
+        fillShard(g, px, py, i % 2 === 0 ? 0.6 : 0.45, i % 3 === 0 ? COLORS.cyan : i % 3 === 1 ? COLORS.classRed : COLORS.slate, 0.9 * flicker);
+      }
+      return;
+    }
+
+    if (e.poiseFortifyMs > 0) {
+      const pulse = Math.floor(this.clockMs / 180) % 2 === 0;
+      const srx = rx + 8;
+      const sry = Math.round((58 * sf) / 2) * 2;
+      const n = e.isBoss ? 30 : 24;
+      for (let i = 0; i < n; i++) {
+        const ang = (Math.PI * 2 * i) / n;
+        const px = this.snap2(cx + Math.cos(ang) * srx);
+        const py = this.snap2(cy + Math.sin(ang) * sry);
+        const sz = i % 4 === 0 ? 10 : 8;
+        g.fillStyle(COLORS.ink, 0.9);
+        g.fillRect(px - sz / 2 - 2, py - sz / 2 - 2, sz + 4, sz + 4);
+        g.fillStyle(i % 2 === 0 ? COLORS.classGold : COLORS.classGoldLight, pulse ? 1 : 0.74);
+        g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+      }
+      // padlock badge on the upper-right of the shell
+      const lx = this.snap2(cx + srx * 0.76);
+      const ly = this.snap2(cy - sry * 0.78);
+      g.fillStyle(COLORS.ink, 0.96);
+      g.fillRect(lx - 11, ly - 16, 22, 30);
+      g.fillStyle(COLORS.classGold, 1);
+      g.fillRect(lx - 5, ly - 11, 10, 5);
+      g.fillRect(lx - 8, ly - 8, 5, 8); g.fillRect(lx + 3, ly - 8, 5, 8);
+      g.fillRect(lx - 8, ly, 16, 12);
+      g.fillStyle(COLORS.ink, 1);
+      g.fillRect(lx - 3, ly + 3, 6, 6);
+      return;
+    }
+
+    // Six crystal shards around the torso: intact → cracked → gap, colour cyan → gold → red.
+    const col = ratio > 0.6 ? COLORS.cyan : ratio > 0.3 ? COLORS.classGold : COLORS.classRed;
+    const hitFlash = this.clockMs - (this.poiseFlash.get(e.id) ?? -9999) < 130;
+    const filled = ratio * 6;
+    const full = Math.floor(filled + 0.001);
+    const partial = filled - full;
+    for (let i = 0; i < 6; i++) {
+      const ang = -Math.PI / 2 + (Math.PI * 2 * i) / 6;
+      const px = this.snap2(cx + Math.cos(ang) * rx);
+      const py = this.snap2(cy + Math.sin(ang) * ry);
+      if (i < full) {
+        fillShard(g, px, py, 1, hitFlash ? COLORS.paper : col, 1);
+      } else if (i === full && partial > 0.08) {
+        // Cracked crystal: split halves shrink + separate as the segment depletes.
+        const sz = partial > 0.5 ? 0.72 : 0.5;
+        fillShard(g, px - 2, py - 2, sz, hitFlash ? COLORS.paper : col, 0.85, false);
+        fillShard(g, px + 2, py + 3, sz, COLORS.slate, 0.8, false);
+      } else if (i === full) {
+        // Empty socket where the next shard used to be.
+        g.fillStyle(COLORS.ink, 0.75);
+        g.fillRect(px - 4, py - 4, 8, 8);
+        g.fillStyle(COLORS.slate, 0.8);
+        g.fillRect(px - 2, py - 2, 4, 4);
+      }
+    }
+  }
+
+  /** Floating windup badge above an attacking enemy; shape + glyph encode the defense class. */
+  private drawClassBadge(g: Phaser.GameObjects.Graphics, cx: number, cy: number, cls: AttackClass, k: number): void {
+    const urgent = k > 0.66 && Math.floor(this.clockMs / 90) % 2 === 0;
+    const x = this.snap2(cx); const y = this.snap2(cy);
+    if (cls === 'normal') {
+      // Compact orange hollow diamond — deliberately quieter than the three breakers.
+      fillDiamond(g, x, y, 11, COLORS.ink, 0.92);
+      fillDiamond(g, x, y, 9, COLORS.orange, 1);
+      fillDiamond(g, x, y, 5, COLORS.ink, 0.95);
+      g.fillStyle(COLORS.orange, 1);
+      g.fillRect(x - 2, y - 2, 4, 4);
+      return;
+    }
+    if (cls === 'purple') {
+      // Roll-breaker: violet diamond + X.
+      fillDiamond(g, x, y, 15, COLORS.ink, 0.95);
+      fillDiamond(g, x, y, 13, urgent ? COLORS.classVioletLight : COLORS.classViolet, 1);
+      fillGlyph(g, 'x', x, y, COLORS.ink, 1);
+      return;
+    }
+    if (cls === 'red') {
+      // Guard-breaker: hot-red notched square + ! (blinks gold just before release).
+      fillNotchedSquare(g, x, y, 15, COLORS.ink, 0.95);
+      fillNotchedSquare(g, x, y, 13, urgent ? COLORS.classGoldLight : COLORS.classRed, 1);
+      fillGlyph(g, '!', x, y, COLORS.ink, 1);
+      return;
+    }
+    // Jump-only: gold triangle + ^.
+    fillTriangleUp(g, x, y, 16, COLORS.ink, 0.95);
+    fillTriangleUp(g, x, y, 13, urgent ? COLORS.paper : COLORS.classGold, 1);
+    fillGlyph(g, '^', x, y + 3, COLORS.ink, 1);
+  }
+
+  /** Cheap run-in juice for enemies sprinting in from off-screen: trailing speed lines + foot dust. */
+  private drawEntryFx(g: Phaser.GameObjects.Graphics, sim: CombatSim): void {
+    for (const e of sim.enemies) {
+      if (e.dead || e.state !== 'spawn' || !e.entry?.entering) continue;
+      const back = -e.facing;
+      const fx = this.snap2(e.x + back * (e.radius + 14));
+      const fy = this.snap2(e.y);
+      for (let i = 0; i < 3; i++) {
+        const phase = (Math.floor(this.clockMs / 60) + i) % 3;
+        const len = 18 + (2 - phase) * 8;
+        const ly = fy - 24 - i * 18;
+        const lx = fx + back * (4 + phase * 10);
+        g.fillStyle(COLORS.ink, 0.4);
+        g.fillRect(lx - 2, ly - 2, len + 4, 8);
+        g.fillStyle(i === 1 ? COLORS.paper : COLORS.cyan, 0.35 + (2 - phase) * 0.12);
+        g.fillRect(lx, ly, len, 4);
+      }
+      const puff = Math.floor(this.clockMs / 80) % 3;
+      for (let i = 0; i < 2; i++) {
+        const p = (puff + i) % 3;
+        const dx = this.snap2(fx + back * (p * 12));
+        const dy = this.snap2(fy - 6 - p * 4);
+        g.fillStyle(COLORS.ink, 0.45);
+        g.fillRect(dx - 2, dy - 2, 12 - p * 2, 8);
+        g.fillStyle(p === 0 ? COLORS.paper : COLORS.slate, 0.62 - p * 0.16);
+        g.fillRect(dx, dy, 8 - p * 2, 4);
+      }
+    }
+  }
+
+  /** LF2-style side-lane entry warnings: edge plates with the enemy head, inward chevrons and 1–3 countdown pips. */
+  private drawWarnings(sim: CombatSim): void {
+    const g = this.warnFx;
+    g.clear();
+    interface WarnSlot { e: Fighter; side: 'left' | 'right'; laneY: number; boss: boolean; cx: number; cy: number; bw: number; bh: number; }
+    const slots: WarnSlot[] = [];
+    for (const e of sim.enemies) {
+      if (e.dead || e.state !== 'spawn' || !e.entry) continue;
+      if (e.entry.entering || e.entry.warnMs <= 0) continue;
+      const boss = e.isBoss;
+      slots.push({
+        e, side: e.entry.side, laneY: this.snap2(e.entry.targetY), boss,
+        cx: 0, cy: 0, bw: boss ? 74 : 62, bh: boss ? 82 : 70,
+      });
+    }
+    // Stack plates per side vertically when lanes are close (never above y=170 so nothing sits near the HUD).
+    for (const side of ['left', 'right'] as const) {
+      const arr = slots.filter((s) => s.side === side).sort((a, b) => a.laneY - b.laneY);
+      let prevBottom = -Infinity;
+      for (const s of arr) {
+        let cy = Math.max(170 + s.bh / 2, s.laneY - s.bh / 2 - 4);
+        if (cy - s.bh / 2 < prevBottom + 8) cy = prevBottom + 8 + s.bh / 2;
+        if (cy + s.bh / 2 > 712) cy = 712 - s.bh / 2;
+        s.cx = side === 'left' ? 10 + s.bw / 2 : VIEW_W - 10 - s.bw / 2;
+        s.cy = this.snap2(cy);
+        prevBottom = s.cy + s.bh / 2;
+      }
+    }
+    const used = new Set<number>();
+    for (const s of slots) {
+      used.add(s.e.id);
+      const en = s.e.entry!;
+      const ratio = Math.max(0, Math.min(1, en.warnMs / Math.max(1, en.warnTotalMs)));
+      const urgent = ratio < 0.36;
+      const blinkOn = Math.floor(this.clockMs / (urgent ? 85 : 170)) % 2 === 0;
+      const col = s.boss ? COLORS.classRed : enemyInkColor(s.e.kind);
+      const accent = s.boss ? COLORS.classGold : COLORS.paper;
+      const x0 = this.snap2(s.cx - s.bw / 2);
+      const x1 = x0 + s.bw;
+      const top = this.snap2(s.cy - s.bh / 2);
+      const bottom = top + s.bh;
+      // dark die-cut back plate (4 px corner notches)
+      g.fillStyle(COLORS.ink, 0.9);
+      g.fillRect(x0 + 4, top, s.bw - 8, s.bh);
+      g.fillRect(x0, top + 4, s.bw, s.bh - 8);
+      g.fillRect(x0 + 2, top + 2, s.bw - 4, s.bh - 4);
+      g.fillStyle(s.boss ? 0x2a1220 : 0x121a2e, 0.92);
+      g.fillRect(x0 + 5, top + 5, s.bw - 10, s.bh - 10);
+      const pipH = s.boss ? 15 : 13;
+      if (s.boss) {
+        // Curator: distinct red-gold frame.
+        g.fillStyle(COLORS.classRed, 1);
+        g.fillRect(x0 + 4, top + 2, s.bw - 8, 4);
+        g.fillRect(x0 + 4, bottom - 6, s.bw - 8, 4);
+        g.fillRect(x0 + 2, top + 4, 4, s.bh - 8);
+        g.fillRect(x1 - 6, top + 4, 4, s.bh - 8);
+        g.fillStyle(blinkOn ? COLORS.classGold : COLORS.classGoldLight, 1);
+        g.fillRect(x0 + 8, top + 8, s.bw - 16, 2);
+        g.fillRect(x0 + 8, bottom - 9, s.bw - 16, 2);
+        g.fillStyle(COLORS.classGold, 1);
+        g.fillRect(x0 + 9, top + 4, 6, 4); g.fillRect(x1 - 15, top + 4, 6, 4);
+        g.fillRect(x0 + 9, bottom - 8, 6, 4); g.fillRect(x1 - 15, bottom - 8, 6, 4);
+      } else {
+        const frameCol = urgent && !blinkOn ? accent : col;
+        g.fillStyle(frameCol, urgent ? 1 : 0.92);
+        g.fillRect(x0 + 4, top + 2, s.bw - 8, 3);
+        g.fillRect(x0 + 4, bottom - 5, s.bw - 8, 3);
+        g.fillRect(x0 + 2, top + 4, 3, s.bh - 8);
+        g.fillRect(x1 - 5, top + 4, 3, s.bh - 8);
+        g.fillStyle(accent, 0.9);
+        for (const [sx, sy] of [[x0 + 4, top + 2], [x1 - 8, top + 2], [x0 + 4, bottom - 6], [x1 - 8, bottom - 6]]) {
+          g.fillRect(sx, sy, 4, 4);
+        }
+        g.fillStyle(col, 0.55);
+        g.fillRect(x0 + 6, bottom - pipH - 5, s.bw - 12, 2);
+      }
+      // countdown pips: 1–3 blocks; lit count drops with the remaining warning time.
+      const lit = Math.max(1, Math.min(3, Math.ceil(ratio * 3 - 0.001)));
+      const pw = s.boss ? 10 : 8;
+      const ph = 4;
+      const gap = 4;
+      const totalW = 3 * pw + 2 * gap;
+      const px0 = this.snap2(s.cx - totalW / 2);
+      const pipY = bottom - pipH - 2;
+      for (let i = 0; i < 3; i++) {
+        const px = px0 + i * (pw + gap);
+        g.fillStyle(COLORS.ink, 0.95);
+        g.fillRect(px - 1, pipY - 1, pw + 2, ph + 2);
+        if (i < lit) {
+          const lastLit = urgent && i === lit - 1 && !blinkOn;
+          g.fillStyle(lastLit ? accent : s.boss ? COLORS.classRed : col, 1);
+          g.fillRect(px, pipY, pw, ph);
+        } else {
+          g.fillStyle(COLORS.slate, 0.8);
+          g.fillRect(px, pipY, pw, ph);
+        }
+      }
+      // inward-pointing chevrons just inside the arena, marching in alternating brightness
+      const dir: 1 | -1 = s.side === 'left' ? 1 : -1;
+      const chevA = s.side === 'left' ? x1 + 18 : x0 - 18;
+      const chevB = s.side === 'left' ? x1 + 36 : x0 - 36;
+      const chevY = this.snap2(s.cy - 4);
+      const slide = blinkOn ? 2 : 0;
+      strokeChevronBlocks(g, chevA + dir * (slide - 2), chevY, dir, 4, COLORS.ink, 0.85);
+      strokeChevronBlocks(g, chevA + dir * slide, chevY, dir, 4, s.boss ? COLORS.classGold : accent, blinkOn ? 1 : 0.55);
+      strokeChevronBlocks(g, chevB + dir * (slide - 2), chevY, dir, 3, COLORS.ink, 0.85);
+      strokeChevronBlocks(g, chevB + dir * slide, chevY, dir, 3, col, blinkOn ? 0.55 : 1);
+      // head icon (real 28 px head crop; silhouette fallback if a variant texture is missing)
+      const headKey = headTextureKey(s.e.kind, false);
+      const fallbackKey = headTextureKey(s.e.kind, true);
+      let head = this.warnHeads.get(s.e.id);
+      if (!head) {
+        head = this.add.image(0, 0, headKey).setOrigin(0.5, 0.5).setDepth(8802);
+        this.warnHeads.set(s.e.id, head);
+      }
+      const useKey = this.textures.exists(headKey) ? headKey : fallbackKey;
+      if (head.texture.key !== useKey) head.setTexture(useKey);
+      const headCy = top + 4 + Math.floor((s.bh - 8 - pipH) / 2);
+      head.setPosition(s.cx, headCy);
+      head.setScale(s.boss ? 1.02 : 0.86);
+      head.setAlpha(urgent && !blinkOn ? 0.8 : 1);
+      head.setVisible(true);
+    }
+    for (const [id, img] of this.warnHeads) {
+      if (!used.has(id)) img.setVisible(false);
     }
   }
 
@@ -1386,8 +2476,10 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  /** In-flight visuals for delayed blasts: thrown bomb/glob, violet sky drops, gold low wave, pre-detonation cues. */
   private drawFallingBlasts(sim: CombatSim): void {
     const g = this.airFx;
+    const boss = sim.enemies.find((e) => e.kind === 'curator' && !e.dead);
     for (const b of sim.blasts) {
       const remaining = b.delayMs - b.elapsedMs;
       if (b.kind === 'bomb' && b.fromX !== undefined && b.fromY !== undefined && b.travelMs && remaining >= 0) {
@@ -1412,7 +2504,7 @@ export class BattleScene extends Phaser.Scene {
           }
         }
       } else if (b.kind === 'glob' && b.fromX !== undefined && b.fromY !== undefined && b.travelMs && remaining <= b.travelMs) {
-        const p = 1 - remaining / b.travelMs;
+        const p = 1 - Math.max(0, remaining) / b.travelMs;
         const sx = this.snap2(b.fromX + (b.x - b.fromX) * p);
         const sy = this.snap2((b.fromY - 30) + ((b.y - 44) - (b.fromY - 30)) * p - Math.sin(Math.PI * p) * 96);
         g.fillStyle(COLORS.ink, 1);
@@ -1421,15 +2513,63 @@ export class BattleScene extends Phaser.Scene {
         g.fillRect(sx - 8, sy - 8, 16, 16);
         g.fillStyle(COLORS.paper, 1);
         g.fillRect(sx - 4, sy - 4, 6, 6);
-      } else if (b.kind === 'rain' && remaining <= 420) {
-        const p = 1 - remaining / 420;
-        const sy = this.snap2(-30 + (b.y - 14 + 30) * p);
-        g.fillStyle(COLORS.magenta, 0.35);
-        g.fillRect(b.x - 4, sy - 22, 8, 22);
-        g.fillStyle(COLORS.magenta, 1);
-        g.fillRect(b.x - 8, sy - 4, 16, 16);
-        g.fillStyle(COLORS.paper, 1);
-        g.fillRect(b.x - 4, sy - 2, 6, 6);
+      } else if (b.kind === 'colorRain' && b.source === 'enemy' && remaining > 0 && remaining <= 540) {
+        // PURPLE sky drops: three violet columns falling into the marker square.
+        const p = 1 - remaining / 540;
+        const bx = this.snap2(b.x);
+        for (let j = 0; j < 3; j++) {
+          const ph = Math.max(0, Math.min(1, p * 1.18 - j * 0.07));
+          if (ph <= 0) continue;
+          const x = bx + (j - 1) * 18;
+          const sy = this.snap2(-46 + (b.y - 8 + 46) * ph);
+          g.fillStyle(COLORS.classViolet, 0.32);
+          g.fillRect(x - 2, sy - 34, 4, 30);
+          g.fillStyle(COLORS.classVioletLight, 0.5);
+          g.fillRect(x - 1, sy - 18, 2, 12);
+          g.fillStyle(COLORS.ink, 0.9);
+          g.fillRect(x - 7, sy - 7, 14, 16);
+          g.fillStyle(COLORS.classViolet, 1);
+          g.fillRect(x - 5, sy - 5, 10, 12);
+          g.fillStyle(COLORS.classVioletLight, 1);
+          g.fillRect(x - 3, sy - 1, 6, 6);
+          g.fillRect(x - 2, sy - 9, 4, 4);
+        }
+      } else if (b.kind === 'gallery' && b.source === 'enemy' && remaining > 0 && remaining <= 300) {
+        // YELLOW low wave crest rising at ground level just before the wave breaks.
+        const p = 1 - remaining / 300;
+        const dir: 1 | -1 = boss && Math.abs(b.x - boss.x) > 6 ? (b.x >= boss.x ? 1 : -1) : 1;
+        const bx = this.snap2(b.x);
+        const h = Math.max(4, Math.round((5 + 22 * (1 - Math.pow(1 - p, 2))) / 2) * 2);
+        const w = Math.round((b.radius * 1.35) / 2) * 2;
+        g.fillStyle(COLORS.classGold, 0.85);
+        g.fillRect(bx - w / 2, b.y - h, w, 4);
+        g.fillStyle(COLORS.classGold, 0.5);
+        g.fillRect(bx - w / 2 + 10, b.y - h + 4, w - 20, 4);
+        g.fillStyle(COLORS.classGoldLight, 0.95);
+        g.fillRect(bx - 10 - dir * 8, b.y - h - 4, 20, 4);
+        g.fillRect(bx - 4 - dir * 8, b.y - h - 8, 8, 4);
+        strokeChevronBlocks(g, bx - dir * 22, b.y - h / 2 - 2, dir, 2, COLORS.classGoldLight, 0.95);
+        strokeChevronBlocks(g, bx + dir * 6, b.y - h / 2 - 2, dir, 2, COLORS.classGoldLight, 0.95);
+      } else if (b.kind === 'geyser' && b.source === 'enemy' && remaining > 0 && remaining <= 320) {
+        // PURPLE pre-eruption bubbles rising inside the geyser ring.
+        const p = 1 - remaining / 320;
+        const bx = this.snap2(b.x);
+        for (let i = 0; i < 4; i++) {
+          const ph = (p * 1.6 + i * 0.27) % 1;
+          const py = this.snap2(b.y - 4 - ph * 44);
+          const px = bx + (i - 1.5) * 16;
+          const sz = i % 2 === 0 ? 8 : 6;
+          g.fillStyle(COLORS.ink, 0.75);
+          g.fillRect(px - sz / 2 - 2, py - sz / 2 - 2, sz + 4, sz + 4);
+          g.fillStyle(i % 2 === 0 ? COLORS.classViolet : COLORS.classVioletLight, 0.9);
+          g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+        }
+      } else if (b.kind === 'cross' && b.source === 'enemy' && remaining > 0 && remaining <= 300) {
+        // PURPLE pre-slash: the X inside the cross marker grows edge to edge.
+        const p = 1 - remaining / 300;
+        const bx = this.snap2(b.x); const by = this.snap2(b.y);
+        const grow = 0.4 + 0.6 * p;
+        strokeXBlocks(g, bx, by, 52 * grow, 22 * grow, COLORS.classVioletLight, 0.85, 4, 10);
       }
     }
   }
@@ -1467,6 +2607,14 @@ export class BattleScene extends Phaser.Scene {
     this.slashes.length = w;
 
     w = 0;
+    for (let i = 0; i < this.crossMarks.length; i++) {
+      const c = this.crossMarks[i]!;
+      c.life -= dt;
+      if (c.life > 0) this.crossMarks[w++] = c;
+    }
+    this.crossMarks.length = w;
+
+    w = 0;
     for (let i = 0; i < this.flashes.length; i++) {
       const f = this.flashes[i]!;
       f.life -= dt;
@@ -1497,6 +2645,15 @@ export class BattleScene extends Phaser.Scene {
           g.fillRect(px - 2, py - 2, 4, 4);
         }
       }
+    }
+
+    // crossing neon X slashes (neon_cross blast)
+    for (const c of this.crossMarks) {
+      const k = 1 - c.life / c.maxLife;
+      const alpha = 1 - k;
+      const grow = 0.55 + 0.45 * k;
+      strokeXBlocks(g, c.x, c.y, c.radius * grow, c.radius * 0.46 * grow, c.color, alpha * 0.75, 8, 14);
+      strokeXBlocks(g, c.x, c.y, c.radius * grow * 0.92, c.radius * 0.42 * grow, c.light, alpha, 4, 14);
     }
 
     // chunky dotted rings (flat ellipses of square pixels)
