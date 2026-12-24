@@ -98,30 +98,60 @@ function easeInOut(k: number): number {
 }
 
 export function guardPose(kind: EntityKind): Pose {
+  // Base: medium hero fighting stance — lead hand guards the chest, rear arm is cocked
+  // back at the hip so the two arms never merge into one mass in front of the torso.
   const base: Pose = {
-    hipDrop: 4, hipX: 0, lean: 6, headTilt: -2,
-    armB: [18, 102], armF: [42, 116],
-    legB: [-15, 4], legF: [17, 0],
+    hipDrop: 5, hipX: 0, lean: 7, headTilt: -2,
+    armB: [-46, -20], armF: [33, 126],
+    legB: [-18, 10], legF: [25, -4],
     bodyRot: 0, weaponAngle: 200, weaponVisible: false, scarf: 0, squash: 1,
   };
-  if (kind === 'curator') {
-    return applyOverride(base, {
-      hipDrop: 2, lean: 4, headTilt: 2,
-      armB: [16, 86], armF: [64, 140],
-      legB: [-13, 2], legF: [14, -2],
-      weaponAngle: 204, weaponVisible: true,
-    });
+  switch (kind) {
+    case 'dull':
+      // squat hooded thug: wide legs, heavy arms hanging out from the body
+      return applyOverride(base, {
+        hipDrop: 6, lean: 9, headTilt: 0,
+        armB: [-38, 10], armF: [30, 72],
+        legB: [-24, 12], legF: [26, -6],
+      });
+    case 'gilded':
+      // armored brute: widest stance, massive gauntlets held clear of the torso
+      return applyOverride(base, {
+        hipDrop: 8, lean: 7, headTilt: 0,
+        armB: [-46, -2], armF: [34, 82],
+        legB: [-26, 12], legF: [28, -8],
+      });
+    case 'rusher':
+      // lanky runner: forward lean, lead arm low, rear arm swept back
+      return applyOverride(base, {
+        hipDrop: 6, lean: 16, headTilt: -4,
+        armB: [-62, -30], armF: [42, 98],
+        legB: [-28, -14], legF: [34, 8],
+      });
+    case 'neon_rusher':
+      return applyOverride(base, {
+        hipDrop: 6, lean: 14, headTilt: -4,
+        armB: [-60, -26], armF: [36, 86],
+        legB: [-30, -12], legF: [34, 4],
+      });
+    case 'spitter':
+      // hunched thrower: lead hand raised with a glob, tank bulging behind
+      return applyOverride(base, {
+        hipDrop: 7, lean: 14, headTilt: 0,
+        armB: [-30, 8], armF: [66, 150],
+        legB: [-18, 8], legF: [20, 2],
+      });
+    case 'curator':
+      // upright, elongated boss; roller held like a staff in front
+      return applyOverride(base, {
+        hipDrop: 2, lean: 3, headTilt: 0,
+        armB: [-34, 18], armF: [36, 96],
+        legB: [-10, 4], legF: [12, -2],
+        weaponAngle: 198, weaponVisible: true,
+      });
+    default:
+      return base;
   }
-  if (kind === 'dull' || kind === 'gilded') {
-    return applyOverride(base, { hipDrop: 5, lean: 8, armB: [12, 82], armF: [34, 96], legB: [-17, 2], legF: [19, -4] });
-  }
-  if (kind === 'spitter') {
-    return applyOverride(base, { armB: [34, 124], armF: [58, 136], lean: 10, hipDrop: 6 });
-  }
-  if (kind === 'rusher' || kind === 'neon_rusher') {
-    return applyOverride(base, { lean: 12, hipDrop: 6, armB: [-6, 70], armF: [36, 118], legB: [-20, -2], legF: [22, 2] });
-  }
-  return base;
 }
 
 function idlePose(kind: EntityKind, g: Pose, timeMs: number): Pose {

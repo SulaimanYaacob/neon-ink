@@ -6,7 +6,7 @@ import Phaser from 'phaser';
 import type { CombatSim, EntityKind, Fighter, FighterState, SimEvent, TimedBlast, PaintZone } from './combat';
 import { COMBAT_MOVES } from './combat';
 import { FLOOR_MAX_Y, FLOOR_MIN_Y, VIEW_W, VIEW_H } from './data';
-import { RIG_META, RIG_PARTS, ensureRigTextures, rigTex, type RigPartName } from './rigs';
+import { PART_ANCHORS, RIG_META, RIG_PARTS, ensureRigTextures, rigTex, rigTexBack, type RigPartName } from './rigs';
 import { bgKey, ensureBackground, type District } from './backgrounds';
 import { computeBodyRot, computePose, type Pose } from './pose';
 
@@ -39,9 +39,14 @@ const DRAW_ORDER: Record<EntityKind, InstKey[]> = {
   dull: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
   rusher: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
   spitter: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'back', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
-  gilded: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'legUpperF', 'legLowerF', 'torso', 'accessory', 'head', 'armUpperF', 'armLowerF'],
-  neon_rusher: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
+  gilded: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
+  neon_rusher: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'accessory', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF'],
   curator: ['legUpperB', 'legLowerB', 'armUpperB', 'armLowerB', 'back', 'legUpperF', 'legLowerF', 'torso', 'head', 'armUpperF', 'armLowerF', 'weapon'],
+};
+
+/** How far the head sits above the torso top: exposes a collar/neck gap per character. */
+const NECK: Record<EntityKind, number> = {
+  rin: 8, dull: 4, rusher: 7, spitter: 5, gilded: 4, neon_rusher: 7, curator: 8,
 };
 
 export interface ViewEntity {
@@ -78,15 +83,21 @@ function partOrigin(kind: EntityKind, part: RigPartName): [number, number] {
   if (part === 'torso') return [0.5, (meta.torsoH + 26 - 8) / (meta.torsoH + 26)];
   if (part === 'head') return [0.5, 0.5];
   if (part === 'accessory') {
-    if (kind === 'rin') return [0.93, 0.5];
+    if (kind === 'rin') return [0.5, 8 / PART_ANCHORS.rinAccessory[1]];
+    if (kind === 'neon_rusher') return [0.5, 8 / PART_ANCHORS.neonRusherAccessory[1]];
     return [0.5, 0.5];
   }
   if (part === 'back') {
-    if (kind === 'curator') return [0.5, 6 / 82];
+    if (kind === 'curator') return [0.5, 8 / PART_ANCHORS.curatorBack[1]];
     return [0.5, 0.5];
   }
-  if (part === 'weapon') return [0.5, 6 / 118];
+  if (part === 'weapon') return [0.5, 8 / PART_ANCHORS.curatorWeapon[1]];
   return [0.5, 0.5];
+}
+
+type LimbPart = 'armUpper' | 'armLower' | 'legUpper' | 'legLower';
+function isLimbPart(part: RigPartName): part is LimbPart {
+  return part === 'armUpper' || part === 'armLower' || part === 'legUpper' || part === 'legLower';
 }
 
 function toView(f: Fighter): ViewEntity {
@@ -117,7 +128,6 @@ class ActorView {
   rig: Phaser.GameObjects.Container;
   kind: EntityKind;
   images: Partial<Record<InstKey, Phaser.GameObjects.Image>> = {};
-  backImages: Phaser.GameObjects.Image[] = [];
   allImages: Phaser.GameObjects.Image[] = [];
   private lastFlash = false;
   private spawnAge = 0;
@@ -139,12 +149,13 @@ class ActorView {
     for (const def of INST_DEFS) {
       if (!needed.has(def.part)) continue;
       map.set(def.key, def);
-      const img = scene.add.image(0, 0, rigTex(kind, def.part));
+      // Back limbs use darker baked textures so readability does not depend on WebGL tint.
+      const texture = def.back && isLimbPart(def.part) ? rigTexBack(kind, def.part) : rigTex(kind, def.part);
+      const img = scene.add.image(0, 0, texture);
       const [ox, oy] = partOrigin(kind, def.part);
       img.setOrigin(ox, oy).setScale(0.5);
       this.images[def.key] = img;
       this.allImages.push(img);
-      if (def.back) this.backImages.push(img);
       if (def.part === 'accessory' || def.part === 'back' || def.part === 'weapon') img.setVisible(false);
     }
     for (const key of DRAW_ORDER[kind]) {
@@ -169,9 +180,6 @@ class ActorView {
         img.clearTint();
         img.setTintMode(Phaser.TintModes.MULTIPLY);
       }
-    }
-    if (!flash) {
-      for (const img of this.backImages) img.setTint(0xa8add4).setTintMode(Phaser.TintModes.MULTIPLY);
     }
   }
 
@@ -235,8 +243,8 @@ class ActorView {
     const fw: Vec = { x: Math.cos(lean), y: Math.sin(lean) };
     const torsoTop = add(hip, mul(up, meta.torsoH));
     const shBase = add(hip, mul(up, meta.torsoH - meta.shoulderDrop));
-    const shF = add(shBase, mul(fw, 4));
-    const shB = add(shBase, mul(fw, -4));
+    const shF = add(shBase, mul(fw, meta.shoulderX));
+    const shB = add(shBase, mul(fw, -meta.shoulderX));
 
     const arm = (sh: Vec, pair: [number, number]): { elbow: Vec; hand: Vec } => {
       const elbow = add(sh, mul(forwardDir(pair[0]), meta.armUpper));
@@ -259,24 +267,22 @@ class ActorView {
     set('legUpperF', hipF.x, hipF.y, -deg(pose.legF[0]));
     set('legLowerF', kneeF.x, kneeF.y, -deg(pose.legF[1]));
 
-    // torso & head
+    // torso & head — neck gap exposes the collar so head and body never merge into one blob
     set('torso', hip.x, hip.y, lean);
-    const neck = kind === 'curator' ? 6 : 5;
-    const headPos = add(torsoTop, add(mul(up, neck), mul(fw, 1.5)));
+    const neck = NECK[kind];
+    const headPos = add(torsoTop, add(mul(up, neck), mul(fw, 2)));
     set('head', headPos.x, headPos.y, lean + deg(pose.headTilt));
 
-    // accessories
-    if (kind === 'rin') {
-      const p = add(hip, add(mul(up, meta.torsoH * 0.84), mul(fw, -7)));
-      set('accessory', p.x, p.y, deg(-pose.scarf + pose.lean * 0.4), true);
-    } else if (kind === 'gilded') {
-      const p = add(headPos, mul(up, -1));
-      set('accessory', p.x, p.y, deg(pose.lean * 0.4 + pose.headTilt * 0.3), true);
+    // one signature prop/accessory per character
+    if (kind === 'rin' || kind === 'neon_rusher') {
+      // scarf anchored behind the shoulder; tails hang down the back and stream when moving
+      const p = add(hip, add(mul(up, meta.torsoH * 0.95), mul(fw, -(meta.legW * 0.98 + 3))));
+      set('accessory', p.x, p.y, deg(-pose.scarf * 0.85 + pose.lean * 0.25), true);
     } else if (kind === 'spitter') {
-      const p = add(hip, add(mul(up, meta.torsoH * 0.58), mul(fw, -meta.legW * 0.62 - 5)));
+      const p = add(hip, add(mul(up, meta.torsoH * 0.57), mul(fw, -meta.legW * 1.15 - 10)));
       set('back', p.x, p.y, lean, true);
     } else if (kind === 'curator') {
-      const p = add(hip, add(mul(up, meta.torsoH * 0.16), mul(fw, -2)));
+      const p = add(hip, add(mul(up, meta.torsoH * 0.14), mul(fw, -3)));
       set('back', p.x, p.y, deg(pose.lean * 0.35), true);
       set('weapon', armF.hand.x, armF.hand.y, -deg(pose.weaponAngle), pose.weaponVisible);
     }
@@ -338,6 +344,28 @@ function enemyInkColor(kind?: string): number {
   }
 }
 
+export type LineupState = 'idle' | 'move' | 'attack' | 'hurt';
+
+export interface LineupOptions {
+  state?: LineupState;
+  /** paper/mask hide the shadows and use a plain backdrop for silhouette extraction. */
+  backdrop?: 'ink' | 'paper' | 'mask';
+  only?: EntityKind[];
+  scale?: number;
+  facing?: 1 | -1;
+}
+
+const LINEUP_ORDER: EntityKind[] = ['rin', 'dull', 'rusher', 'spitter', 'gilded', 'neon_rusher', 'curator'];
+const LINEUP_ATTACK: Record<EntityKind, { id: string; t: number }> = {
+  rin: { id: 'cross', t: 150 },
+  dull: { id: 'dull_swing', t: 480 },
+  rusher: { id: 'rusher_dash', t: 430 },
+  spitter: { id: 'spitter_throw', t: 650 },
+  gilded: { id: 'gilded_slam', t: 680 },
+  neon_rusher: { id: 'neon_dash', t: 330 },
+  curator: { id: 'boss_slam', t: 800 },
+};
+
 export class BattleScene extends Phaser.Scene {
   public created = false;
   private readyCallbacks: Array<() => void> = [];
@@ -351,8 +379,13 @@ export class BattleScene extends Phaser.Scene {
   private district: District = 1;
   private litAlpha = 1;
   private targetLit = 1;
-  private mode: 'showcase' | 'combat' = 'showcase';
+  private mode: 'showcase' | 'combat' | 'lineup' = 'showcase';
   private sim: CombatSim | null = null;
+  private lineupKinds: EntityKind[] = [];
+  private lineupState: LineupState = 'idle';
+  private lineupBackdrop: 'ink' | 'paper' | 'mask' = 'ink';
+  private lineupScale = 1;
+  private lineupFacing: 1 | -1 = 1;
   private shakeEnabled = true;
   private clockMs = 0;
 
@@ -430,8 +463,38 @@ export class BattleScene extends Phaser.Scene {
     this.cameras.main.shake(durationMs, 0.0016 + Math.min(4, power) * 0.0014);
   }
 
+  /**
+   * Dev/QA only (exposed under ?test=1): lays rigs out on a blank stage for contact-sheet
+   * screenshots. Never called by normal gameplay flow.
+   */
+  showLineup(opts: LineupOptions = {}): void {
+    this.mode = 'lineup';
+    this.sim = null;
+    this.clearActors();
+    this.sparks = [];
+    this.rings = [];
+    this.slashes = [];
+    this.flashes = [];
+    this.floatsClear();
+    this.lineupKinds = opts.only && opts.only.length ? [...opts.only] : [...LINEUP_ORDER];
+    this.lineupState = opts.state ?? 'idle';
+    this.lineupBackdrop = opts.backdrop ?? 'ink';
+    this.lineupScale = opts.scale ?? 1;
+    this.lineupFacing = opts.facing ?? 1;
+    if (this.showcaseActor) this.showcaseActor.root.setVisible(false);
+    this.bgBase.setVisible(false);
+    this.bgLit.setVisible(false);
+    const bg = this.lineupBackdrop === 'mask' ? '#ff00ff' : this.lineupBackdrop === 'paper' ? '#f1ece2' : '#0b1220';
+    this.cameras.main.setBackgroundColor(bg);
+    this.lineupKinds.forEach((kind, i) => this.actors.set(i, new ActorView(this, kind, 'fx_shadow')));
+  }
+
   setShowcase(district: District, lit = true): void {
     this.mode = 'showcase';
+    this.lineupKinds = [];
+    this.cameras.main.setBackgroundColor('#060911');
+    this.bgBase.setVisible(true);
+    this.bgLit.setVisible(true);
     this.sim = null;
     this.clearActors();
     this.sparks = [];
@@ -450,6 +513,10 @@ export class BattleScene extends Phaser.Scene {
 
   startCombat(sim: CombatSim): void {
     this.mode = 'combat';
+    this.lineupKinds = [];
+    this.cameras.main.setBackgroundColor('#060911');
+    this.bgBase.setVisible(true);
+    this.bgLit.setVisible(true);
     this.sim = sim;
     this.clearActors();
     if (this.showcaseActor) {
@@ -708,8 +775,45 @@ export class BattleScene extends Phaser.Scene {
 
   // ── per-frame rendering ──────────────────────────────────────────────────
 
+  private drawLineup(): void {
+    const n = this.lineupKinds.length;
+    const step = n > 1 ? Math.min(170, 1060 / (n - 1)) : 0;
+    for (let i = 0; i < n; i++) {
+      const kind = this.lineupKinds[i]!;
+      const actor = this.actors.get(i);
+      if (!actor) continue;
+      const x = 640 + (i - (n - 1) / 2) * step;
+      const view: ViewEntity = {
+        id: 0, kind, x, y: 604, z: 0, facing: this.lineupFacing, scale: this.lineupScale, radius: 24,
+        hp: 100, maxHp: 100, state: 'idle', stateMs: 0, attackId: null, attackT: 0, moving: false,
+        flashMs: 0, dead: false, deathMs: 0, invulnMs: 0, markedMs: 0, stainStacks: 0, shield: 0,
+        armor: false, elite: kind === 'gilded' || kind === 'neon_rusher', isBoss: kind === 'curator',
+      };
+      let time = this.clockMs + i * 250;
+      if (this.lineupState === 'move') {
+        view.state = 'move'; view.moving = true; time = 1200 + i * 45;
+      } else if (this.lineupState === 'attack') {
+        const atk = LINEUP_ATTACK[kind];
+        view.state = 'attack'; view.attackId = atk.id; view.attackT = atk.t; time = 0;
+      } else if (this.lineupState === 'hurt') {
+        view.state = 'hurt'; view.stateMs = 0; time = 0;
+      }
+      actor.update(view, 16.7, time);
+      if (this.lineupBackdrop !== 'ink') actor.shadow.setVisible(false);
+    }
+  }
+
   private renderVisuals(dt: number): void {
     const sim = this.sim;
+
+    if (this.mode === 'lineup') {
+      this.groundFx.clear();
+      this.airFx.clear();
+      this.bgBase.setVisible(false);
+      this.bgLit.setVisible(false);
+      this.drawLineup();
+      return;
+    }
 
     // background cross-fade — a single calm transition, no flicker or drift
     this.litAlpha += (this.targetLit - this.litAlpha) * Math.min(1, dt / 180);

@@ -39,31 +39,51 @@ Rarity accents: Common cyan, Rare gold, Epic rose. One accent is allowed to domi
 
 ## Characters (rigs)
 
-Character rig art in `src/game/rigs.ts` is built from a strict detail budget while keeping the existing skeleton, poses and hitboxes. Every fighter is assembled from 2× Canvas-baked part textures and displayed at **0.94×** global scale (`VISUAL_SCALE` in `GameScene.ts`), giving compact fighters around 110–130 px tall.
+Character rig art in `src/game/rigs.ts` is designed for **readability and definition first**. Every fighter is a 2× Canvas-baked puppet displayed at **0.94×** global scale (`VISUAL_SCALE` in `GameScene.ts`), around 110–150 px tall in combat. Poses and hitboxes live in `pose.ts`; each character has its own guard/idle stance rather than sharing one collapsed pose.
+
+![Rig sheet — idle](screenshots/roster.png)
+![Rig sheet — silhouettes](screenshots/roster-silhouette.png)
+
+**Readability rules**
+- **Silhouette test:** in solid black at gameplay size, all seven rigs must be identifiable without colour or labels. Check with `node tools/rig-sheet.mjs` (`idle-silhouette.png`).
+- **One-line definition:**
+  - Rin — teal-jacketed street artist with a top-knot ponytail, sand scarf and lead-hand stance.
+  - Dull — squat square-hooded thug with a rose visor and heavy hanging arms.
+  - Rusher — lanky rose runner with a swept-back two-point crest, cyan visor and long stride.
+  - Spitter — hunched, pointed-hood thrower with a paper mask, mint eyes and a huge tank on his back.
+  - Gilded Dull — gold-armored brute with flared angular pauldrons, an oversized gauntlet and a helmet crest.
+  - Neon Rusher — charcoal runner with a mint crest, lightning chest chevron and long streaming scarf.
+  - The Curator — tall plum-coated boss with a halo ring, ivory mask, split coat tails and a giant paint roller.
+- **Separate shoulders:** `RIG_META.shoulderX` places each arm at the torso edge (not at the spine), so arms emerge from the body and stay visible in silhouette.
+- **Baked back limbs:** far arms/legs use darker baked textures (`rigTexBack`) and sit behind the torso. Readability therefore works identically in Canvas (no tint) and WebGL.
+- **Neck gap:** `NECK` in `GameScene.ts` lifts each head 4–8 px above the torso so head, collar and body never merge into one mass.
+- **Two hands, two feet:** every idle pose shows both fists and both directional boots (boots extend toward +x/forward, never mirrored bricks). Legs are staggered; hip/knee bends give each role a distinct stance.
 
 **Detail budget**
-- Shapes: head/hair, torso, two arms, two legs, at most one signature prop or accessory.
-- One flat main tone + one flat shade tone per material, plus one neon accent (belt/sole/visor).
-- One consistent ink outline (`LINE = 3.0` texture units → ~1.4 px on the 720p stage). No gradients, specular highlights, knuckle lines, laces, zippers, pockets, straps or trim patterns.
-- Faces are minimal: one eye dot for Rin; a dark face opening and a single visor bar for hooded enemies; two eye dots on Spitter's paper mask; one rose slit on The Curator's ivory mask.
-- Hands and boots are single round or chunky shapes. No per-finger or per-panel rendering.
+- Shapes: head/hair, torso, two arms, two legs, at most one signature prop/accessory.
+- Flat fills only: one main tone + one baked shade tone per material, one neon identity accent. No gradients, highlights, laces or knuckle lines.
+- One consistent ink outline (`LINE = 3.2` texture units → ~1.5 px on the 720p stage).
+- Faces: Rin has a visible eye, brow and swept fringe; Dull/Gilded share a square hood with dark opening + rose visor bar; Rusher/Neon Rusher have a framed visor bar and swept fringe; Spitter has a paper mask with two mint eye circles; Curator has an ivory mask with one rose slit.
+- Signature props (one each): Rin's sand scarf, Spitter's tank, Gilded Dull's pauldrons + gauntlet, Neon Rusher's long scarf, Curator's halo + coat tails + roller. Dull and Rusher carry no prop.
+- Torso accents are purposeful, not random stripes: Rin's cream collar/ribbed hem, Rusher's cyan zip line, Neon Rusher's mint lightning chevron, Spitter's diagonal tank strap, Gilded Dull's faceted plates, Curator's dark coat opening + rose lapel + gold hem.
 
-| Rig | Silhouette | Flat palette + one accent |
-|---|---|---|
-| **Rin** | Bob hair + swept fringe, cropped jacket, trailing sand scarf ribbon | Teal jacket, dark pants, rose boots/belt, sand scarf |
-| **Dull** | Bulky slate hood, dark face opening, visor bar | Slate blue + rose visor/belt/soles |
-| **Rusher** | Spiky hair cap, slim frame, visor bar | Dusty rose + cyan visor/belt/soles |
-| **Spitter** | Teal hood, paper mask with mint eyes, one rounded tank | Teal + mint tank/eyes/gloves |
-| **Gilded Dull** | Dull silhouette, heavier build, gold halo arc behind the head | Sand-gold + gold halo/sole, rose visor |
-| **Neon Rusher** | Rusher silhouette, charcoal jacket | Charcoal + mint hair/visor/gloves/boots |
-| **The Curator** | Tall plum hooded coat, long coat tail, ivory mask, gold halo arc, oversized paint roller | Plum + rose belt/eye/roller, ivory mask, one gold line |
+| Rig | Proportion family | Silhouette hooks | Palette |
+|---|---|---|---|
+| **Rin** | Medium athletic (legs 24/26, torso 42, head 32) | Top-knot + swept back hair, bob fringe, lead fist, rear fist trailing at hip, scarfed back, rose boots | Teal jacket, ink trousers, paper/skin, rose boots/belt accent, sand scarf |
+| **Dull** | Short & wide (legs 19/20, torso 40, armW 21, head 37) | Square hood with peak, dark face opening, huge round arms/fists, short chunky boots | Slate hood + jacket, ink gloves/boots, rose visor + soles |
+| **Rusher** | Tall & lean (legs 27/30, torso 42, armW 13, head 30) | Two-point swept-back crest, framed cyan visor, wide sprinter stance, long legs | Dusty rose jacket/crest, ink trousers/boots, cyan visor/zip/cuffs/soles |
+| **Spitter** | Hunched medium (legs 22/24, torso 41, armW 14, head 33) | Pointed hood, big paper mask with two mint eyes, giant rounded tank behind the torso, raised throwing hand, diagonal strap | Deep teal hoodie, paper mask, mint tank/eyes/gloves/strap |
+| **Gilded Dull** | Heavy & wide (legs 22/23, torso 45, armW 24, head 39) | Dull family + angular flared gold pauldrons, raised helmet crest, oversized gauntlet block, huge fists | Ochre/gold body, bright gold armor/sole, ink gloves, rose visor |
+| **Neon Rusher** | Tall & sharp (legs 28/31, torso 42, armW 13, head 31) | Rusher family + long mint scarf tails, lightning chest chevron, mint hair/gloves/boots | Charcoal jacket, ink trousers, mint scarf/crest/visor/chevron, paper soles |
+| **The Curator** | Very tall boss (legs 34/34, torso 62, armW 24, head 46 + 26 pad) | Full halo ring, ivory mask, tall plum hood, split coat tails flaring to the floor, long roller held upright | Plum coat, deep plum tails, ivory mask/hands, rose slit/lapel/roller, gold halo/hem/cuffs/sole |
 
-**Rig conventions**
+**Pose conventions**
 - Limb textures point down from a top pivot; 0° = down, positive angles swing forward (+x). Rigs face right and mirror with `scaleX = -1`.
-- Whole-body tilt is `bodyRot`; rigs use the same pose keyframes in `pose.ts` and the same bag of part textures.
-- WebGL applies a soft white hit flash and darkens back limbs; Canvas fallback skips tint and relies on pose, flash-free feedback and numeric feedback. No gameplay-critical information depends on tint.
-- Signature props: Rin's scarf ribbon (`accessory`), Gilded Dull's halo (`accessory`), Spitter's tank (`back`), Curator's coat tail (`back`) and roller (`weapon`).
-- Shadows are soft unoutlined ellipses that shrink and fade with jump height. There is no player ground ring.
+- Guard/idle stances are per character in `guardPose`: Rin boxer guard; Dull heavy hanging arms; Rusher / Neon Rusher sprinter lean with trailing rear arm; Spitter hunched with a raised throwing hand; Gilded wide with gauntlets clear of the torso; Curator upright with the roller like a staff.
+- Whole-body fall/tilt is `bodyRot`; launched/down/dead use the same skeleton.
+- Renderer parity: WebGL adds a soft white hit flash; Canvas skips tint. Back-limb shading is baked, so no gameplay or character read depends on renderer tint.
+- Shadows are soft unoutlined ellipses that shrink/fade with jump height. There is no player ground ring.
+- **Rig QA tool:** `node tools/rig-sheet.mjs [outDir]` renders all seven rigs in idle/move/attack/hurt, a pure-silhouette row (chroma-key extraction so paper masks and halos stay in the silhouette), and per-character close-ups.
 
 ## Backdrops
 

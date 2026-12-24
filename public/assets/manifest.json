@@ -8,7 +8,7 @@
     {
       "id": "art-character-rigs",
       "kind": "code-generated",
-      "description": "LF2-simple character and enemy rig part textures, drawn with Canvas 2D at boot: flat fills, one ink outline, at most one signature prop each for Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator, plus a soft shadow texture.",
+      "description": "Silhouette-tested character and enemy rig part textures, drawn with Canvas 2D at boot: Rin, Dull, Rusher, Spitter, Gilded Dull, Neon Rusher and The Curator as flat-filled shapes with baked darker back-limb textures, one ink outline and one signature prop/accessory each, plus a soft shadow texture.",
       "source": "src/game/rigs.ts",
       "license": "Original project code"
     },

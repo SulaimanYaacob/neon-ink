@@ -1028,8 +1028,12 @@ export class App {
         case 'waveStart': {
           const n = ev.amount ?? 1;
           const isBoss = this.activeNode?.type === 'boss';
-          this.showBanner(isBoss ? 'THE CURATOR' : `WAVE ${n}`, isBoss ? '' : `${NODE_META[this.activeNode?.type ?? 'skirmish'].label}`, isBoss ? 'danger' : 'normal');
-          if (n === 1 && isBoss) this.sound.play('boss_phase');
+          // The boss bar already names The Curator; a duplicate wave banner would collide with it.
+          if (isBoss) {
+            if (n === 1) this.sound.play('boss_phase');
+          } else {
+            this.showBanner(`WAVE ${n}`, NODE_META[this.activeNode?.type ?? 'skirmish'].label, 'normal');
+          }
           break;
         }
         case 'waveClear': this.sound.play('wave_clear'); break;
@@ -1984,6 +1988,13 @@ export class App {
         audioUnlocked: app.sound.isUnlocked(),
       }),
       currentChoices: () => (app.run ? choicesForRun(app.run).map((n) => ({ id: n.id, type: n.type, district: n.district, label: n.label })) : []),
+      rigLineup: (opts: Parameters<BattleScene['showLineup']>[0] = {}) => {
+        app.sim = null;
+        app.paused = true;
+        app.hideHud();
+        app.uiRoot.innerHTML = '';
+        app.scene.showLineup(opts);
+      },
       startRun: (opts: { seed?: string; style?: StyleId; ascension?: number; skipIntro?: boolean } = {}) => app.debugStartRun(opts),
       unlockAll: () => {
         app.meta.unlocks = UNLOCKS.map((u) => u.id);

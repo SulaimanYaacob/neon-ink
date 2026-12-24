@@ -50,7 +50,7 @@ The `dist/` folder is a self-contained static site — deploy it to itch.io (HTM
   - **No lockouts:** `Esc` and controller `Start` always pause/resume and cancel menus, even when Pause is rebound. Menus always use fixed arrow/D-pad + Enter/A navigation.
   - Brief HUD hints and the pause screen reflect your active bindings and device; the full controls list lives in Pause → Options.
   - Settings are versioned in `localStorage` with safe fallback defaults; corrupt settings never brick input.
-- **Minimal neon-noir presentation:** compact, LF2-simple code-drawn fighters (flat fills, one ink outline, one signature shape each), sparse backdrops with one landmark per district, Sora + Manrope typography, negative space instead of panels, and no rain or ambient particles. Color returns to each district as you clear rooms.
+- **Minimal neon-noir presentation:** compact, silhouette-tested code-drawn fighters — flat fills, baked dark back limbs, separate shoulders, directional boots, one ink outline and one signature shape/prop each; per-character guard stances. Sparse backdrops with one landmark per district, Sora + Manrope typography, negative space instead of panels, no rain or ambient particles. Color returns to each district as you clear rooms.
 - **Responsive feel, quietly tuned:** hitstop, directional screen shake, soft hit flashes (WebGL), a handful of ink sparks, one clean slash arc, slim rings, firm single-shape telegraphs, pooled/coalesced damage numbers, a bare combo number, and synthesized SFX + two music loops.
 - **Focused interface:** title shows only Start/Continue, Hideout and Options plus one stats line. How to Play and the full controls list live inside Options. The map is a single route view with a hover detail line; HUD data sits directly on the stage with no cards; hints fade after five seconds.
 
@@ -59,6 +59,14 @@ The `dist/` folder is a self-contained static site — deploy it to itch.io (HTM
 | ![Map](docs/screenshots/map.png) **Choose your route** | ![Combat](docs/screenshots/combat.png) **Fight with style** |
 | ![Reward](docs/screenshots/reward.png) **Build your run** | ![Boss](docs/screenshots/boss.png) **Defeat The Curator** |
 | ![Controls](docs/screenshots/controls.png) **Make it yours** | ![Results](docs/screenshots/victory.png) **Take back the color** |
+
+### Character sheet
+
+Every fighter is designed as a readable silhouette at gameplay scale. Generated with `node tools/rig-sheet.mjs`:
+
+| Roster | Silhouette test |
+|---|---|
+| ![Rig roster](docs/screenshots/roster.png) | ![Rig silhouettes](docs/screenshots/roster-silhouette.png) |
 
 ---
 
@@ -127,7 +135,7 @@ D:\beat-em-up
 │     ├─ run.ts                run state, rewards, shop, refuge, meta, persistence
 │     ├─ combat.ts             deterministic 60 Hz combat simulation
 │     ├─ bot.ts                heuristic input bot for automated playtests/soak
-│     ├─ rigs.ts               LF2-simple code-drawn rig textures (flat fills, one outline)
+│     ├─ rigs.ts               silhouette-tested rig textures (flat fills, baked back limbs, one outline)
 │     ├─ pose.ts               procedural keyframe poses & body tilts
 │     ├─ backgrounds.ts        sparse drained/lit district backdrops (one landmark each)
 │     └─ GameScene.ts          Phaser scene: actor rigs, FX, HUD overlays, camera
@@ -190,13 +198,14 @@ Open `http://127.0.0.1:5173/?test=1` and use `window.__NEONINK__`:
 - `autoPlayCombat(maxMs)` — runs the heuristic bot using ordinary `InputFrame`s; returns `{ victory, ended, elapsedMs, screen, hp, ink }`.
 - `autoWinCombat()` / `autoPickReward()` — flow-test shortcuts (not used by gameplay).
 - `advanceTime(ms, frame?)` — accelerated simulation stepping for deterministic tests.
-- `currentChoices()`, `getSavedRun()`, `resetAll()`.
+- `currentChoices()`, `getSavedRun()`, `resetAll()`, `rigLineup({ state, backdrop, only, scale })` (contact-sheet debug mode).
 
 Test helpers under `tools/`:
 
 ```bash
 node tools/bot-run.mjs --seed=QA-WIN-1 --style=street --asc=0 --unlockAll --verbose
 node tools/visual-qa.mjs test-results/visual
+node tools/rig-sheet.mjs test-results/rig-sheet
 node tools/fps.mjs
 ```
 

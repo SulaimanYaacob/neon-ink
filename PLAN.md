@@ -61,7 +61,7 @@
 
 ### Presentation & audio
 
-- **Art:** 100% code-drawn, **minimal neon-noir** direction (structural minimalism pass after v1.0 feedback): 7 compact LF2-simple rigs (2 flat tones + 1 accent, one ink outline, one signature shape), 3×2 sparse backdrops (2–3 masses + 1 landmark + ≤6 lights each), no rain/puddles/seams/particles, fighters at 0.94× scale. Palette: stage `#060911`, ink `#0A0F1C`, paper `#F1ECE2`, muted `#97A2BA`, cyan `#9CE6FF`, rose `#EB9CB5` (scene `#E89AB0`), gold `#F2D79A`, mint `#A8DCC4`, amber `#F0B784`, red `#E88A96`, periwinkle `#B3BFE6`. See `docs/art-bible.md`.
+- **Art:** 100% code-drawn, **minimal neon-noir** direction (structural minimalism + character readability passes after v1.0 feedback): 7 compact, silhouette-tested rigs across 5 proportion families (Rin medium hero; Dull squat brute; Rusher/Neon tall runners; Spitter hunched thrower; Gilded heavy brute; Curator tall boss). Flat fills, baked dark back limbs, one ink outline, separate shoulders (`shoulderX`), neck gaps, directional boots; per-character guard/idle stances; one signature prop each (Rin scarf, Spitter tank, Gilded pauldrons/gauntlet, Neon Rusher long scarf, Curator halo/coat/roller). 3×2 sparse backdrops (2–3 masses + 1 landmark + ≤6 lights each), no rain/puddles/seams/particles, fighters at 0.94× scale. Palette: stage `#060911`, ink `#0A0F1C`, paper `#F1ECE2`, muted `#97A2BA`, cyan `#9CE6FF`, rose `#EB9CB5` (scene `#E89AB0`), gold `#F2D79A`, mint `#A8DCC4`, amber `#F0B784`, red `#E88A96`, periwinkle `#B3BFE6`. See `docs/art-bible.md` and `docs/screenshots/roster.png`.
 - **Typography:** Sora (display), Manrope (body), bundled locally. Titles are title-case Sora 600 with one cyan emphasis; labels are sparing small caps.
 - **Interface:** editorial, typography-led. Title = wordmark + Start/Continue, Hideout, Options + one stats line. Map = three route columns + summary strip + hover detail line (no right rail). HUD = unframed top-left bars and top-right wave/Chroma, bare combo number, four hints that fade after 5 s. Reward/Supply/Refuge = hairline rows/columns with one action each. Options holds How to Play and the full controls list.
 - **Audio:** 50+ synthesized SFX; two original procedural music loops (stage 108 BPM, boss 132 BPM); no audio files.
@@ -157,6 +157,7 @@ All soak runs: zero page/console errors, zero unhandled rejections. The bot uses
 ### Manual / human checks
 
 - Full visual pass of all screens via Playwright screenshots (title, intro, style, hideout, map steps 0/2/boss, combat in all three districts drained + lit, telegraph, pause, reward, shop, refuge, boss, results, controls keyboard/gamepad, settings, How to Play inside Options).
+- Character readability pass: `node tools/rig-sheet.mjs` contact sheets (idle, move, attack, hurt, pure silhouettes, 7 close-ups) reviewed at gameplay scale and 2× zoom; forced-WebGL roster rendered error-free to confirm baked back-limb shading matches Canvas.
 - Real-time keyboard input, pause freeze, remapped keys, and gamepad (simulated) verified in browser.
 - Real physical controller hardware test remains a user-side check (see `docs/test-plan.md`).
 

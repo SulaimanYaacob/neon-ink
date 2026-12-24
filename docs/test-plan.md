@@ -101,7 +101,8 @@ Automated coverage cannot physically press a controller or judge fun. Before shi
 - [ ] Test stick drift with deadzone 0.10 vs 0.35.
 - [ ] Verify Start pause + resume, Esc pause + resume, mapped Pause key.
 - [ ] Play a full run on Street and Flow without debug hooks; note difficulty, run length, healing, tags seen, and any unfair-feeling attack.
-- [ ] Visually check the WebGL path on a real GPU (hit flash, dark back limbs, glow) and Canvas fallback (`window.FORCE_CANVAS = true`).
+- [ ] Visually check the WebGL path on a real GPU (hit flash, baked dark back limbs, fades) and Canvas fallback (`window.FORCE_CANVAS = true`).
+- [ ] Run `node tools/rig-sheet.mjs` and confirm all seven characters remain identifiable in the silhouette row and readable in idle/move/attack/hurt before accepting any rig or pose change.
 - [ ] Try 1280×720, 1920×1080, and a narrow/short window; stage must letterbox and stay aligned.
 - [ ] Mute/turn down volumes; confirm music/SFX respect sliders after reload.
 - [ ] Refresh mid-combat (returns to prior map snapshot), refresh on reward/shop (prior map snapshot), refresh on map (Continue restores exact map/step/HP/Ink/Chroma/tags).
@@ -121,5 +122,5 @@ Automated coverage cannot physically press a controller or judge fun. Before shi
 2. Fix root cause; keep sim pure and RNG seeded.
 3. Add a regression test at the lowest level that fails before and passes after; if a UI flow broke, add/extend an E2E step.
 4. Run `npm.cmd test`, `npm.cmd run test:e2e`, `npm.cmd run build`, `npm.cmd run validate`.
-5. For visual changes, run `node tools/visual-qa.mjs` and inspect the affected screenshots.
+5. For visual changes, run `node tools/visual-qa.mjs` and inspect the affected screenshots. For rig/pose changes, run `node tools/rig-sheet.mjs` and review `idle.png`, `idle-silhouette.png`, `move.png`, `attack.png` and `hurt.png`.
 6. For combat/balance changes, run at least one `bot-run` soak and `tools/fps.mjs`, then update `docs/combat-design.md` / `PLAN.md` if numbers or results changed.

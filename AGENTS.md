@@ -13,6 +13,7 @@ Guidance for AI coding agents working in this repository.
 - `npm.cmd run validate` — asset manifest / no-external-assets check.
 - `node tools/bot-run.mjs --seed=QA-WIN-1 --style=street --asc=0 --unlockAll --verbose` — full UI + bot combat soak.
 - `node tools/visual-qa.mjs test-results/visual` / `node tools/visual-qa-boss.mjs test-results/visual` — screenshot passes.
+- `node tools/rig-sheet.mjs test-results/rig-sheet` — character contact sheets (idle/move/attack/hurt, pure silhouettes, close-ups). Run after any rig/pose change.
 - `node tools/fps.mjs` — headless title/combat FPS check.
 
 Do not rewrite git history. Stage only intended files. `test-results/` and `dist/` are ignored.
@@ -36,7 +37,7 @@ Do not rewrite git history. Stage only intended files. `test-results/` and `dist
 - 2-space indent, single quotes, semicolons; comments explain intent, not line noise.
 - UI is built with explicit HTML templates in `src/app.ts` and CSS classes in `src/styles.css`. Escape user-controlled text (`esc()`); data attributes (`data-act="..."`) drive event delegation.
 - Sound names are dispatched in `handleSimEvents` → `SoundManager.play(name)`. Add new SFX to the switch in `src/core/audio.ts`.
-- Rig part textures use 2× logical resolution and `ActorView` sets origin from `RIG_META`; parts are placed by the skeleton in `ActorView.applyPose`. `pose.ts` returns poses in degrees (forward-positive from down); left-facing is done with container `scaleX = -1` so poses face right only.
+- Rig part textures use 2× logical resolution and `ActorView` sets origin from `RIG_META`; parts are placed by the skeleton in `ActorView.applyPose`. `pose.ts` returns poses in degrees (forward-positive from down); left-facing is done with container `scaleX = -1` so poses face right only. Keep `shoulderX`, baked back-limb textures (`rigTexBack`), `NECK`, per-character `guardPose` and the one-signature-prop rule intact when editing rigs; verify every rig/pose change with `tools/rig-sheet.mjs` (all seven silhouettes must stay distinguishable).
 - Tags: update `TAGS` in `data.ts`, add hooks in `combat.ts` (`hitEnemy`, `hitPlayer`, `executeBurst`, `onMeleeActiveStart`, `startDash`, derived helpers) or `run.ts` (`grantTagToRun`, `applyCombatOutcome`, `chooseRefuge`), then add/extend tests in `tests/unit/tags.test.ts` (and E2E if meta-related).
 - When changing gameplay feel/balance, update `docs/combat-design.md` and add a short tuning note in `.logs/`.
 
